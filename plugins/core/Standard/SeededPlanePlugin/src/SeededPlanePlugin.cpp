@@ -1,0 +1,394 @@
+#include "../include/SeededPlanePlugin.h"
+#include "../include/SeededPlaneDialog.h"
+
+#include <ccGenericGLDisplay.h>
+#include <ccGLWindowInterface.h>
+#include <ccGLWindowSignalEmitter.h>
+#include <ccLog.h>
+#include <ccMainAppInterface.h>
+#include <ccPointCloud.h>
+#include <ccOctree.h>
+#include <ccOctreeProxy.h>
+#include <ccProgressDialog.h>
+
+#include <ReferenceCloud.h>
+
+#include <QMainWindow>
+
+#include <algorithm>
+
+SeededPlanePlugin::SeededPlanePlugin(QObject* parent)
+	: QObject(parent)
+	, ccStdPluginInterface(":/CC/plugin/SeededPlanePlugin/info.json")
+	, m_action(nullptr)
+	, m_dialog(nullptr)
+	, m_selectedCloud(nullptr)
+	, m_captureWindow(nullptr)
+	, m_previousInteractionMode(ccGLWindowInterface::MODE_TRANSFORM_CAMERA)
+	, m_seedVisualizationManager(nullptr)
+	, m_isCapturingSeed(false)
+{
+}
+
+void SeededPlanePlugin::onNewSelection(const ccHObject::Container& selectedEntities)
+{
+	if (!m_action)
+	{
+		return;
+	}
+
+	m_action->setEnabled(selectedEntities.size() == 1 && selectedEntities.front()->isA(CC_TYPES::POINT_CLOUD));
+}
+
+QList<QAction*> SeededPlanePlugin::getActions()
+{
+	if (!m_action)
+	{
+		m_action = new QAction(tr("Seeded Plane Tool"), this);
+		m_action->setToolTip(getDescription());
+		m_action->setIcon(getIcon());
+		connect(m_action, &QAction::triggered, this, &SeededPlanePlugin::doAction);
+	}
+
+	return { m_action };
+}
+
+void SeededPlanePlugin::doAction()
+{
+	if (!m_app)
+	{
+		return;
+	}
+
+	m_seedVisualizationManager.setApp(m_app);
+
+	const ccHObject::Container& selectedEntities = m_app->getSelectedEntities();
+	if (!m_app->haveOneSelection() || !selectedEntities.front()->isA(CC_TYPES::POINT_CLOUD))
+	{
+		ccLog::Error("[SeededPlanePlugin] Select exactly one point cloud.");
+		return;
+	}
+
+	ccPointCloud* cloud = static_cast<ccPointCloud*>(selectedEntities.front());
+	setActiveCloud(cloud);
+	ensureDialog();
+	refreshDialog();
+
+	m_dialog->show();
+	m_dialog->raise();
+	m_dialog->activateWindow();
+}
+
+void SeededPlanePlugin::ensureDialog()
+{
+	if (m_dialog)
+	{
+		return;
+	}
+
+	m_dialog = new SeededPlaneDialog(m_app->getMainWindow());
+
+	connect(m_dialog, &SeededPlaneDialog::captureSeedRequested, this, &SeededPlanePlugin::startSeedCapture);
+	connect(m_dialog, &SeededPlaneDialog::runFitForAllSeedsRequested, this, &SeededPlanePlugin::runFitForAllSeeds);
+	connect(m_dialog, &SeededPlaneDialog::clearSeedsRequested, this, &SeededPlanePlugin::clearSeeds);
+	connect(m_dialog, &SeededPlaneDialog::dialogClosed, this, [this]()
+	{
+		stopSeedCapture();
+	});
+}
+
+void SeededPlanePlugin::setActiveCloud(ccPointCloud* cloud)
+{
+	if (m_selectedCloud == cloud)
+	{
+		return;
+	}
+
+	stopSeedCapture();
+	m_selectedCloud = cloud;
+	m_seedManager.clear();
+	m_fittedPlanes.clear();
+	m_seedVisualizationManager.clear();
+
+	if (m_selectedCloud)
+	{
+		ccLog::Print(QString("[SeededPlanePlugin] Active cloud set to '%1'.").arg(m_selectedCloud->getName()));
+	}
+
+	if (m_dialog && m_selectedCloud)
+	{
+		const double diag = m_selectedCloud->getOwnBB().getDiagNormd();
+		if (diag > 0.0)
+		{
+			m_dialog->setDefaultSeedRadius(diag * 0.01);
+		}
+	}
+}
+
+void SeededPlanePlugin::refreshDialog()
+{
+	if (!m_dialog)
+	{
+		return;
+	}
+
+	m_dialog->setActiveCloudName(m_selectedCloud ? m_selectedCloud->getName() : QString());
+	m_dialog->setCaptureMode(m_isCapturingSeed);
+	m_dialog->updateSeeds(m_seedManager.seeds(), m_fittedPlanes);
+}
+
+void SeededPlanePlugin::startSeedCapture()
+{
+	if (!m_app || !m_selectedCloud)
+	{
+		ccLog::Error("[SeededPlanePlugin] No active cloud available for seed capture.");
+		return;
+	}
+
+	if (m_isCapturingSeed)
+	{
+		ccLog::Warning("[SeededPlanePlugin] Seed capture is already active.");
+		return;
+	}
+
+	m_captureWindow = m_app->getActiveGLWindow();
+	if (!m_captureWindow)
+	{
+		ccLog::Error("[SeededPlanePlugin] No active 3D window available for seed capture.");
+		return;
+	}
+
+	m_previousInteractionMode = m_captureWindow->getInteractionMode();
+	connect(m_captureWindow->signalEmitter(), &ccGLWindowSignalEmitter::leftButtonClicked, this, &SeededPlanePlugin::processViewportClick, Qt::UniqueConnection);
+	connect(m_captureWindow->signalEmitter(), &ccGLWindowSignalEmitter::aboutToClose, this, [this](ccGLWindowInterface*)
+	{
+		stopSeedCapture();
+	}, Qt::UniqueConnection);
+	m_captureWindow->setInteractionMode(ccGLWindowInterface::INTERACT_SEND_ALL_SIGNALS);
+	m_captureWindow->redraw(false);
+
+	m_isCapturingSeed = true;
+	ccLog::Print("[SeededPlanePlugin] Seed capture active. Click near the target area to place a seed.");
+
+	// TODO: Add hover preview of the current seed radius before click
+
+	refreshDialog();
+}
+
+void SeededPlanePlugin::stopSeedCapture()
+{
+	if (!m_isCapturingSeed)
+	{
+		return;
+	}
+
+	if (m_captureWindow)
+	{
+		m_captureWindow->signalEmitter()->disconnect(this);
+		m_captureWindow->setInteractionMode(m_previousInteractionMode);
+		m_captureWindow->redraw(false);
+		m_captureWindow = nullptr;
+	}
+
+	m_isCapturingSeed = false;
+	refreshDialog();
+}
+
+void SeededPlanePlugin::processViewportClick(int x, int y)
+{
+	if (!m_isCapturingSeed || !m_selectedCloud || !m_dialog)
+	{
+		return;
+	}
+
+	unsigned pickedPointIndex = 0;
+	CCVector3 anchorPoint(0, 0, 0);
+	if (!pickAnchorPoint(x, y, pickedPointIndex, anchorPoint))
+	{
+		ccLog::Warning("[SeededPlanePlugin] No point found within the current pick tolerance.");
+		return;
+	}
+
+	const double radius = m_dialog->seedRadius();
+	std::vector<CCVector3> points = captureSeedFromAnchorPoint(m_selectedCloud, anchorPoint, radius);
+	if (points.size() < 3)
+	{
+		ccLog::Warning("[SeededPlanePlugin] Seed radius did not capture enough points. Increase the radius and try again.");
+		return;
+	}
+
+	SeedRegion& seed = m_seedManager.addSeed(anchorPoint, std::move(points));
+
+	const double diag = m_selectedCloud->getOwnBB().getDiagNormd();
+	const float markerRadius = static_cast<float>(std::max(radius * 0.2, diag * 0.002));
+	if (!m_seedVisualizationManager.addSeedMarker(m_selectedCloud, seed.id, pickedPointIndex, anchorPoint, markerRadius))
+	{
+		ccLog::Warning("[SeededPlanePlugin] Seed was captured, but marker creation failed.");
+	}
+
+	// TODO: Replace radius-based seed capture with true painted brush selection
+	// TODO: Add per-seed point cloud coloring for stronger visual feedback
+	// TODO: Add seed editing (move/delete individual seed)
+	// TODO: Make marker size constant in screen pixels if supported cleanly
+
+	ccLog::Print(QString("[SeededPlanePlugin] Captured seed %1 at (%2, %3, %4) with %5 points.")
+		.arg(seed.id)
+		.arg(seed.anchorPoint.x, 0, 'f', 3)
+		.arg(seed.anchorPoint.y, 0, 'f', 3)
+		.arg(seed.anchorPoint.z, 0, 'f', 3)
+		.arg(seed.points.size()));
+
+	stopSeedCapture();
+	refreshDialog();
+}
+
+bool SeededPlanePlugin::ensureCloudOctree(ccPointCloud* cloud) const
+{
+	if (!cloud)
+	{
+		return false;
+	}
+
+	if (cloud->getOctree())
+	{
+		return true;
+	}
+
+	ccProgressDialog progressDialog(false, m_app ? m_app->getMainWindow() : nullptr);
+	ccOctree::Shared octree = cloud->computeOctree(&progressDialog);
+	if (!octree)
+	{
+		ccLog::Error("[SeededPlanePlugin] Failed to compute octree for seed capture.");
+		return false;
+	}
+
+	if (cloud->getParent() && m_app)
+	{
+		m_app->addToDB(static_cast<ccHObject*>(cloud->getOctreeProxy()), false, false, false, false);
+	}
+
+	return true;
+}
+
+bool SeededPlanePlugin::pickAnchorPoint(int x, int y, unsigned& pickedPointIndex, CCVector3& pickedPoint) const
+{
+	if (!m_selectedCloud || !m_captureWindow || !m_dialog || !ensureCloudOctree(m_selectedCloud))
+	{
+		return false;
+	}
+
+	ccGLCameraParameters camera;
+	m_captureWindow->getGLCameraParameters(camera);
+
+	const CCVector2d clickedPos(x, m_captureWindow->glHeight() - 1 - y);
+	int nearestPointIndex = -1;
+	double nearestSquareDist = -1.0;
+	const int tolerancePixels = m_dialog->pickTolerancePixels();
+
+	if (!m_selectedCloud->pointPicking(clickedPos,
+		camera,
+		nearestPointIndex,
+		nearestSquareDist,
+		tolerancePixels,
+		tolerancePixels,
+		true))
+	{
+		return false;
+	}
+
+	if (nearestPointIndex < 0)
+	{
+		return false;
+	}
+
+	pickedPointIndex = static_cast<unsigned>(nearestPointIndex);
+	pickedPoint = *m_selectedCloud->getPoint(pickedPointIndex);
+	return true;
+}
+
+std::vector<CCVector3> SeededPlanePlugin::captureSeedFromAnchorPoint(ccPointCloud* cloud, const CCVector3& pickedPoint, double seedRadius) const
+{
+	std::vector<CCVector3> points;
+
+	if (!cloud || !ensureCloudOctree(cloud) || seedRadius <= 0.0)
+	{
+		return points;
+	}
+
+	ccOctree::Shared octree = cloud->getOctree();
+	if (!octree)
+	{
+		return points;
+	}
+
+	CCCoreLib::DgmOctree::NeighboursSet neighbours;
+	const unsigned char level = octree->findBestLevelForAGivenNeighbourhoodSizeExtraction(static_cast<PointCoordinateType>(seedRadius));
+	const int neighbourCount = octree->getPointsInSphericalNeighbourhood(
+		pickedPoint,
+		static_cast<PointCoordinateType>(seedRadius),
+		neighbours,
+		level);
+
+	if (neighbourCount <= 0)
+	{
+		return points;
+	}
+
+	points.reserve(static_cast<size_t>(neighbourCount));
+	for (int i = 0; i < neighbourCount; ++i)
+	{
+		if (neighbours[static_cast<size_t>(i)].point)
+		{
+			points.push_back(*neighbours[static_cast<size_t>(i)].point);
+		}
+	}
+
+	return points;
+}
+
+void SeededPlanePlugin::runFitForAllSeeds()
+{
+	if (m_seedManager.seeds().empty())
+	{
+		ccLog::Warning("[SeededPlanePlugin] No seeds captured yet.");
+		return;
+	}
+
+	m_fittedPlanes.clear();
+	m_fittedPlanes.reserve(m_seedManager.seeds().size());
+
+	for (SeedRegion& seed : m_seedManager.seeds())
+	{
+		FittedPlane plane = m_planeFitter.fitPlane(seed.id, seed.points);
+		seed.fitted = true;
+		m_fittedPlanes.push_back(plane);
+
+		if (plane.valid)
+		{
+			const float d = -plane.normal.dot(plane.centroid);
+			ccLog::Print(QString("[SeededPlanePlugin] Seed %1 fit: %2 x + %3 y + %4 z + %5 = 0 | RMS=%6")
+				.arg(seed.id)
+				.arg(plane.normal.x, 0, 'f', 6)
+				.arg(plane.normal.y, 0, 'f', 6)
+				.arg(plane.normal.z, 0, 'f', 6)
+				.arg(d, 0, 'f', 6)
+				.arg(plane.rmsError, 0, 'f', 6));
+		}
+		else
+		{
+			ccLog::Warning(QString("[SeededPlanePlugin] Seed %1 fit failed.").arg(seed.id));
+		}
+	}
+
+	refreshDialog();
+}
+
+void SeededPlanePlugin::clearSeeds()
+{
+	stopSeedCapture();
+	m_seedManager.clear();
+	m_fittedPlanes.clear();
+	m_seedVisualizationManager.clear();
+	ccLog::Print("[SeededPlanePlugin] Cleared all captured seeds.");
+	refreshDialog();
+}

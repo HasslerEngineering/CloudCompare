@@ -19,19 +19,19 @@ namespace Example
 		}
 		
 		/*** HERE STARTS THE ACTION ***/
-	
-		// Put your code here
-		// --> you may want to start by asking for parameters (with a custom dialog, etc.)
-	
-		// This is how you can output messages
-		// Display a standard message in the console
-		appInterface->dispToConsole( "[ExamplePlugin] Hello world!", ccMainAppInterface::STD_CONSOLE_MESSAGE );
-		
-		// Display a warning message in the console
-		appInterface->dispToConsole( "[ExamplePlugin] Warning: example plugin shouldn't be used as is", ccMainAppInterface::WRN_CONSOLE_MESSAGE );
-		
-		// Display an error message in the console AND pop-up an error box
-		appInterface->dispToConsole( "Example plugin shouldn't be used - it doesn't do anything!", ccMainAppInterface::ERR_CONSOLE_MESSAGE );
+
+		const ccHObject::Container& selectedEntities = appInterface->getSelectedEntities();
+
+		if ( selectedEntities.size() == 1 && selectedEntities.front() != nullptr )
+		{
+			appInterface->dispToConsole( QString( "[ExamplePlugin] Action triggered for selected entity: %1" ).arg( selectedEntities.front()->getName() ),
+			                             ccMainAppInterface::STD_CONSOLE_MESSAGE );
+		}
+		else
+		{
+			appInterface->dispToConsole( "[ExamplePlugin] Action triggered with no single selected entity.",
+			                             ccMainAppInterface::STD_CONSOLE_MESSAGE );
+		}
 	
 		/*** HERE ENDS THE ACTION ***/
 	}

@@ -1,0 +1,17 @@
+﻿{
+  "type" : "Standard",
+  "name" : "SeededPlanePlugin",
+  "icon" : ":/CC/plugin/SeededPlanePlugin/images/icon.png",
+  "description": "Interactive plane extraction tool based on brush-selected seed regions",
+  "authors" : [
+    {
+      "name": "CloudCompare Plugin Developer"
+    }
+  ],
+  "maintainers" : [
+    {
+      "name": "CloudCompare Plugin Developer"
+    }
+  ],
+  "references" : []
+}

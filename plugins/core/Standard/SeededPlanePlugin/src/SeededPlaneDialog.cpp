@@ -1,0 +1,146 @@
+#include "../include/SeededPlaneDialog.h"
+
+#include "../include/FittedPlane.h"
+#include "../include/SeedRegion.h"
+
+#include <QCloseEvent>
+#include <QDoubleSpinBox>
+#include <QHeaderView>
+#include <QLabel>
+#include <QPushButton>
+#include <QSpinBox>
+#include <QTableWidget>
+#include <QTableWidgetItem>
+#include <QVBoxLayout>
+#include <QHBoxLayout>
+#include <QFormLayout>
+
+SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
+	: QDialog(parent)
+	, m_activeCloudLabel(new QLabel(this))
+	, m_statusLabel(new QLabel(this))
+	, m_captureButton(new QPushButton(tr("Capture Seed"), this))
+	, m_runFitButton(new QPushButton(tr("Run Fit For All Seeds"), this))
+	, m_clearSeedsButton(new QPushButton(tr("Clear Seeds"), this))
+	, m_seedRadiusSpinBox(new QDoubleSpinBox(this))
+	, m_pickToleranceSpinBox(new QSpinBox(this))
+	, m_seedTable(new QTableWidget(this))
+{
+	setWindowTitle(tr("Seeded Plane Tool"));
+	setAttribute(Qt::WA_DeleteOnClose, false);
+	resize(760, 320);
+
+	m_seedTable->setColumnCount(5);
+	m_seedTable->setHorizontalHeaderLabels(
+		{ tr("Seed ID"), tr("Number of Points"), tr("Fit Status"), tr("RMS Error"), tr("Normal") });
+	m_seedTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+	m_seedTable->setSelectionBehavior(QAbstractItemView::SelectRows);
+	m_seedTable->setSelectionMode(QAbstractItemView::SingleSelection);
+	m_seedTable->verticalHeader()->setVisible(false);
+	m_seedTable->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+
+	m_seedRadiusSpinBox->setDecimals(4);
+	m_seedRadiusSpinBox->setRange(0.0001, 1.0e9);
+	m_seedRadiusSpinBox->setValue(0.1);
+	m_seedRadiusSpinBox->setSingleStep(0.01);
+
+	m_pickToleranceSpinBox->setRange(2, 50);
+	m_pickToleranceSpinBox->setValue(10);
+
+	auto* controlsLayout = new QFormLayout();
+	controlsLayout->addRow(tr("Seed Radius"), m_seedRadiusSpinBox);
+	controlsLayout->addRow(tr("Pick Tolerance (px)"), m_pickToleranceSpinBox);
+
+	auto* buttonLayout = new QHBoxLayout();
+	buttonLayout->addWidget(m_captureButton);
+	buttonLayout->addWidget(m_runFitButton);
+	buttonLayout->addWidget(m_clearSeedsButton);
+
+	auto* layout = new QVBoxLayout(this);
+	layout->addWidget(m_activeCloudLabel);
+	layout->addLayout(controlsLayout);
+	layout->addLayout(buttonLayout);
+	layout->addWidget(m_statusLabel);
+	layout->addWidget(m_seedTable);
+
+	connect(m_captureButton, &QPushButton::clicked, this, &SeededPlaneDialog::captureSeedRequested);
+	connect(m_runFitButton, &QPushButton::clicked, this, &SeededPlaneDialog::runFitForAllSeedsRequested);
+	connect(m_clearSeedsButton, &QPushButton::clicked, this, &SeededPlaneDialog::clearSeedsRequested);
+
+	setActiveCloudName(QString());
+	setCaptureMode(false);
+}
+
+void SeededPlaneDialog::setActiveCloudName(const QString& cloudName)
+{
+	m_activeCloudLabel->setText(tr("Active cloud: %1").arg(cloudName.isEmpty() ? tr("<none>") : cloudName));
+}
+
+void SeededPlaneDialog::setCaptureMode(bool active)
+{
+	m_statusLabel->setText(active
+		? tr("Seed capture active: click near the desired anchor point in the 3D view.")
+		: tr("Ready."));
+}
+
+void SeededPlaneDialog::setDefaultSeedRadius(double radius)
+{
+	if (radius > 0.0)
+	{
+		m_seedRadiusSpinBox->setValue(radius);
+	}
+}
+
+void SeededPlaneDialog::updateSeeds(const std::vector<SeedRegion>& seeds, const std::vector<FittedPlane>& fittedPlanes)
+{
+	m_seedTable->setRowCount(static_cast<int>(seeds.size()));
+
+	for (int row = 0; row < static_cast<int>(seeds.size()); ++row)
+	{
+		const SeedRegion& seed = seeds[static_cast<size_t>(row)];
+		const FittedPlane* plane = findPlaneForSeed(seed.id, fittedPlanes);
+
+		m_seedTable->setItem(row, 0, new QTableWidgetItem(QString::number(seed.id)));
+		m_seedTable->setItem(row, 1, new QTableWidgetItem(QString::number(seed.points.size())));
+		m_seedTable->setItem(row, 2, new QTableWidgetItem(
+			plane && plane->valid ? tr("Fitted") : (seed.fitted ? tr("Failed") : tr("Pending"))));
+		m_seedTable->setItem(row, 3, new QTableWidgetItem(
+			plane && plane->valid ? QString::number(plane->rmsError, 'f', 6) : tr("-")));
+		m_seedTable->setItem(row, 4, new QTableWidgetItem(
+			plane && plane->valid
+				? QString("(%1, %2, %3)")
+					.arg(plane->normal.x, 0, 'f', 4)
+					.arg(plane->normal.y, 0, 'f', 4)
+					.arg(plane->normal.z, 0, 'f', 4)
+				: tr("-")));
+	}
+}
+
+double SeededPlaneDialog::seedRadius() const
+{
+	return m_seedRadiusSpinBox->value();
+}
+
+int SeededPlaneDialog::pickTolerancePixels() const
+{
+	return m_pickToleranceSpinBox->value();
+}
+
+void SeededPlaneDialog::closeEvent(QCloseEvent* event)
+{
+	emit dialogClosed();
+	QDialog::closeEvent(event);
+}
+
+const FittedPlane* SeededPlaneDialog::findPlaneForSeed(int seedId, const std::vector<FittedPlane>& fittedPlanes) const
+{
+	for (const FittedPlane& plane : fittedPlanes)
+	{
+		if (plane.seedId == seedId)
+		{
+			return &plane;
+		}
+	}
+
+	return nullptr;
+}
