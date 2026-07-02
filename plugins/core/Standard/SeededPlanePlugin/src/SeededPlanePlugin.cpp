@@ -2,10 +2,13 @@
 #include "../include/SeededPlaneDialog.h"
 
 #include <ccGenericGLDisplay.h>
+#include <ccGLMatrix.h>
 #include <ccGLWindowInterface.h>
 #include <ccGLWindowSignalEmitter.h>
+#include <ccHObject.h>
 #include <ccLog.h>
 #include <ccMainAppInterface.h>
+#include <ccPlane.h>
 #include <ccPointCloud.h>
 #include <ccOctree.h>
 #include <ccOctreeProxy.h>
@@ -26,6 +29,7 @@ SeededPlanePlugin::SeededPlanePlugin(QObject* parent)
 	, m_captureWindow(nullptr)
 	, m_previousInteractionMode(ccGLWindowInterface::MODE_TRANSFORM_CAMERA)
 	, m_seedVisualizationManager(nullptr)
+	, m_planeResultsRoot(nullptr)
 	, m_isCapturingSeed(false)
 {
 }
@@ -109,6 +113,7 @@ void SeededPlanePlugin::setActiveCloud(ccPointCloud* cloud)
 	m_seedManager.clear();
 	m_fittedPlanes.clear();
 	m_seedVisualizationManager.clear();
+	clearPlaneResults();
 
 	if (m_selectedCloud)
 	{
@@ -356,6 +361,7 @@ void SeededPlanePlugin::runFitForAllSeeds()
 
 	m_fittedPlanes.clear();
 	m_fittedPlanes.reserve(m_seedManager.seeds().size());
+	clearPlaneResults();
 
 	for (SeedRegion& seed : m_seedManager.seeds())
 	{
@@ -373,6 +379,28 @@ void SeededPlanePlugin::runFitForAllSeeds()
 				.arg(plane.normal.z, 0, 'f', 6)
 				.arg(d, 0, 'f', 6)
 				.arg(plane.rmsError, 0, 'f', 6));
+
+			if (m_selectedCloud && m_app)
+			{
+				if (!m_planeResultsRoot)
+				{
+					m_planeResultsRoot = new ccHObject("SeededPlane Results");
+					m_selectedCloud->addChild(m_planeResultsRoot);
+					m_app->addToDB(m_planeResultsRoot, false, false, false, false);
+				}
+
+				ccPlane* planeEntity = createPlaneEntity(seed, plane);
+				if (planeEntity)
+				{
+					planeEntity->setDisplay(m_selectedCloud->getDisplay());
+					m_planeResultsRoot->addChild(planeEntity);
+					m_app->addToDB(planeEntity, false, false, false, false);
+				}
+				else
+				{
+					ccLog::Warning(QString("[SeededPlanePlugin] Seed %1: failed to build plane entity.").arg(seed.id));
+				}
+			}
 		}
 		else
 		{
@@ -389,6 +417,62 @@ void SeededPlanePlugin::clearSeeds()
 	m_seedManager.clear();
 	m_fittedPlanes.clear();
 	m_seedVisualizationManager.clear();
+	clearPlaneResults();
 	ccLog::Print("[SeededPlanePlugin] Cleared all captured seeds.");
 	refreshDialog();
+}
+
+void SeededPlanePlugin::clearPlaneResults()
+{
+	if (m_planeResultsRoot && m_app)
+	{
+		m_app->removeFromDB(m_planeResultsRoot, true);
+	}
+
+	m_planeResultsRoot = nullptr;
+}
+
+ccPlane* SeededPlanePlugin::createPlaneEntity(const SeedRegion& seed, const FittedPlane& plane) const
+{
+	if (!plane.valid || seed.points.empty())
+	{
+		return nullptr;
+	}
+
+	// Build an orthonormal frame for the plane (X/Y axes derived from the fitted normal).
+	ccGLMatrix orientation = ccGLMatrix::FromToRotation(CCVector3(0, 0, 1), plane.normal);
+	const CCVector3 xAxis = orientation.getColumnAsVec3D(0);
+	const CCVector3 yAxis = orientation.getColumnAsVec3D(1);
+
+	// Project the seed points onto the plane's local frame to derive the extent.
+	PointCoordinateType minU = 0, maxU = 0, minV = 0, maxV = 0;
+	for (size_t i = 0; i < seed.points.size(); ++i)
+	{
+		const CCVector3 d = seed.points[i] - plane.centroid;
+		const PointCoordinateType u = d.dot(xAxis);
+		const PointCoordinateType v = d.dot(yAxis);
+
+		if (i == 0)
+		{
+			minU = maxU = u;
+			minV = maxV = v;
+		}
+		else
+		{
+			minU = std::min(minU, u);
+			maxU = std::max(maxU, u);
+			minV = std::min(minV, v);
+			maxV = std::max(maxV, v);
+		}
+	}
+
+	const PointCoordinateType width  = std::max(maxU - minU, static_cast<PointCoordinateType>(1.0e-3));
+	const PointCoordinateType height = std::max(maxV - minV, static_cast<PointCoordinateType>(1.0e-3));
+	const CCVector3 center = plane.centroid + xAxis * ((minU + maxU) / 2) + yAxis * ((minV + maxV) / 2);
+
+	orientation.setTranslation(center);
+
+	// T1 seam: geometry only. Later metadata (RMS, seed reference, SurfaceModel link)
+	// should be attached here without touching PlaneFitter.
+	return new ccPlane(width, height, &orientation, QString("Seed %1 Plane").arg(seed.id));
 }

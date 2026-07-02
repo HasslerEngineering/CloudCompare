@@ -81,12 +81,16 @@ VS2022 (die alte Qt5-Annahme aus der MVP1-Zeit ist obsolet). Plugin lädt in qCC
 Capture + Fit funktionieren. Verifiziertes Build-Recipe steht in `AGENTS.md`.
 Damit sind die T0-Risiken (Fork-Drift, Qt-Inkompatibilität) ausgeräumt.
 
-### T1 — ccPlane-Objekt erzeugen (klein)
-Aus jedem erfolgreichen `FittedPlane` eine `ccPlane`-Entität erzeugen und als Kind der
-Cloud (oder unter einem "SeededPlane Results"-Knoten) in den DB-Baum hängen. Ausdehnung
-der Ebene aus der Bounding Box der Seed-Punkte ableiten, Name mit Seed-ID.
-**Akzeptanz:** Nach "Run Fit" sichtbare, korrekt orientierte Ebenen im DB-Baum; "Clear"
-entfernt sie. **Nebeneffekt:** verifiziert den kompletten Edit/Build/Run-Loop nach der Pause.
+### T1 — ccPlane-Objekt erzeugen — ✅ ERLEDIGT (2026-07-03, validiert in qCC)
+Gefittete Ebenen erscheinen als "Seed <ID> Plane" unter "SeededPlane Results" (Kind der
+Cloud); Clear entfernt sie; erneuter Fit ersetzt den Ergebnis-Knoten (keine Duplikate).
+**Design-Entscheidung (bewusst):** "Run Fit" hat Replace-Semantik — der Results-Knoten
+ist eine abgeleitete Ansicht des aktuellen Seed-Bestands, kein Akkumulator (Idempotenz,
+keine Duplikat-Anhäufung, eindeutige Seed↔Ebene-Zuordnung).
+**Daraus abgeleitete Folgeaufgabe (Backlog, klein):** "Keep Results"-Aktion — entlässt
+die aktuellen Ergebnis-Ebenen aus dem Plugin-Besitz (Knoten umbenennen, Plugin verwaltet
+sie nicht mehr; Clear/Re-Fit fassen sie nicht mehr an). Konzeptioneller Vorgriff auf das
+SurfaceModel: der Moment, in dem flüchtige Fit-Ausgabe zu persistentem Ergebnis wird.
 
 ### T2 — Farb-Feedback via Skalarfeld (klein–mittel)
 Skalarfeld "Seed ID" auf der Cloud: alle Punkte NaN, Seed-Punkte = Seed-ID,

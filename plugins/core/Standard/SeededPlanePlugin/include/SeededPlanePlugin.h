@@ -11,6 +11,8 @@
 
 #include <vector>
 
+class ccHObject;
+class ccPlane;
 class ccPointCloud;
 class SeededPlaneDialog;
 
@@ -40,6 +42,8 @@ private:
 	std::vector<CCVector3> captureSeedFromAnchorPoint(ccPointCloud* cloud, const CCVector3& pickedPoint, double seedRadius) const;
 	void runFitForAllSeeds();
 	void clearSeeds();
+	void clearPlaneResults();
+	ccPlane* createPlaneEntity(const SeedRegion& seed, const FittedPlane& plane) const;
 
 private:
 	QAction* m_action;
@@ -51,5 +55,6 @@ private:
 	PlaneFitter m_planeFitter;
 	SeedVisualizationManager m_seedVisualizationManager;
 	std::vector<FittedPlane> m_fittedPlanes;
+	ccHObject* m_planeResultsRoot;
 	bool m_isCapturingSeed;
 };
