@@ -6,6 +6,52 @@ Roadmap: `projectPlan.md` · Agentenregeln: `AGENTS.md`
 
 ---
 
+## Eintrag 2026-07-03 — T1 ccPlane-Objekte aus gefitteten Ebenen
+
+### Erledigt
+- `SeededPlanePlugin::createPlaneEntity()` neu: baut aus `FittedPlane` (Normale +
+  Zentroid) via `ccGLMatrix::FromToRotation(Z, normal)` ein lokales Ebenen-Koordinatensystem,
+  projiziert die Seed-Punkte darauf (Bounding Box → Breite/Höhe) und erzeugt ein
+  `ccPlane` namens `Seed <ID> Plane`.
+- Neuer Knoten `SeededPlane Results` wird einmalig als Kind der aktiven Cloud angelegt
+  (`addChild` vor `addToDB`, analog zum bestehenden Octree-Proxy-Muster) und nimmt alle
+  validen Ebenen als Kinder auf.
+- `runFitForAllSeeds()` räumt den Ergebnis-Knoten vor jedem (Re-)Fit ab (`clearPlaneResults()`)
+  — keine Duplikate bei mehrfachem "Run Fit". `clearSeeds()` und Cloud-Wechsel in
+  `setActiveCloud()` entfernen ihn ebenfalls.
+- Dateien: `include/SeededPlanePlugin.h`, `src/SeededPlanePlugin.cpp`. `SeedManager`,
+  `SeedRegion`, Dialog unverändert (wie geplant).
+- Commits: `7fa228e0` (T0-Doku-Baseline), `4f046c20` (T1: Code + `projectPlan.md`-Update).
+
+### Validiert
+- Build (Release, `PLUGIN_STANDARD_SEEDED_PLANE=ON`) und Install fehlerfrei.
+- Manuell in qCC bestätigt (alle 6 Checklistenpunkte): Ebenen erscheinen korrekt orientiert/
+  begrenzt unter "SeededPlane Results"; Re-Fit erzeugt keine Duplikate; Clear entfernt Marker
+  und Ebenen; Cloud-Wechsel hinterlässt keine Altlasten; fehlgeschlagene Seeds crashen nicht
+  und blockieren die übrigen Ebenen nicht.
+
+### Befunde
+- `ccPlane`-Konstruktor: `ccPlane(xWidth, yWidth, transMat, name)` — Normale entspricht der
+  Z-Spalte der Transformation. `ccGLMatrix::FromToRotation(from, to)` liefert eine passende
+  Rotationsmatrix Z→Normale inkl. beliebiger, aber deterministischer X/Y-Achsen — ausreichend,
+  um die Seed-Punkte darauf zu projizieren und eine Bounding Box zu bilden.
+- `ccDBRoot::addElement()` (aufgerufen von `addToDB`) prüft `object->getParent()`: ist der
+  Parent vorher per `addChild()` gesetzt, wird das Kind an der richtigen Stelle im Baum
+  eingefügt statt an die Wurzel gehängt. Muster: erst `parent->addChild(obj)`, dann
+  `m_app->addToDB(obj, false, false, false, false)`.
+- Design-Entscheidung (in `projectPlan.md` T1 festgehalten): "Run Fit" hat bewusst
+  Replace-Semantik (Idempotenz, keine Akkumulation). Daraus abgeleitete Backlog-Aufgabe
+  "Keep Results" (Ergebnis-Ebenen aus Plugin-Besitz entlassen) — nicht umgesetzt, nur notiert.
+
+### Offen
+- "Keep Results"-Aktion (Backlog, siehe `projectPlan.md` T1) — kein aktueller Task.
+- T2 (Farb-Feedback Skalarfeld) ist der nächste Roadmap-Punkt.
+
+### Nächster Schritt
+- **T2** (Skalarfeld "Seed ID" auf der Cloud) gemäß `projectPlan.md` Abschnitt 4.
+
+---
+
 ## Eintrag 2026-07-03 — T0 Build-Verifikation (manuell, kein Code geändert)
 
 ### Erledigt
