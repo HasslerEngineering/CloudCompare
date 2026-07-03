@@ -1,6 +1,7 @@
 target_sources( ${PROJECT_NAME}
 	PRIVATE
 		${CMAKE_CURRENT_LIST_DIR}/FittedPlane.h
+		${CMAKE_CURRENT_LIST_DIR}/DwellWarning.h
 		${CMAKE_CURRENT_LIST_DIR}/PlaneFitter.h
 		${CMAKE_CURRENT_LIST_DIR}/RegionGrower.h
 		${CMAKE_CURRENT_LIST_DIR}/SeedColorFeedbackManager.h

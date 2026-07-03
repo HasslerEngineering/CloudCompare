@@ -10,6 +10,7 @@ add_executable( ${PROJECT_NAME}
 	${CMAKE_CURRENT_LIST_DIR}/SyntheticClouds.h
 	${CMAKE_CURRENT_LIST_DIR}/main.cpp
 	${CMAKE_CURRENT_LIST_DIR}/test_plane_fitter.cpp
+	${CMAKE_CURRENT_LIST_DIR}/test_dwell_warning.cpp
 	${CMAKE_CURRENT_LIST_DIR}/test_region_grower.cpp
 )
 

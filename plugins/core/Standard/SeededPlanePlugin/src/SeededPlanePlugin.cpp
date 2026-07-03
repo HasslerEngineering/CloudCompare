@@ -1,5 +1,6 @@
 #include "../include/SeededPlanePlugin.h"
 #include "../include/SeededPlaneDialog.h"
+#include "../include/DwellWarning.h"
 
 #include <ccColorTypes.h>
 #include <ccGenericGLDisplay.h>
@@ -36,11 +37,6 @@ namespace
 	// Dwell analysis (T5): runs only once the cursor rests, so it can afford the real
 	// getPointsInSphericalNeighbourhood() + PCA that the hover path itself must avoid.
 	constexpr int kDwellTimerIntervalMs = 200;
-	// First-pass heuristics for the "possible double surface" warning; likely needs tuning
-	// against a real two-close-parallel-walls scene. RMS is compared relative to the seed
-	// radius (scale-independent); the eigenvalue ratio is already dimensionless.
-	constexpr float kDwellRmsWarningFactor = 0.15f;
-	constexpr float kDwellEigenRatioWarningThreshold = 0.05f;
 }
 
 SeededPlanePlugin::SeededPlanePlugin(QObject* parent)
@@ -460,8 +456,7 @@ void SeededPlanePlugin::performDwellAnalysis()
 		return;
 	}
 
-	const bool warning = (plane.rmsError > kDwellRmsWarningFactor * static_cast<float>(radius))
-		|| (plane.eigenValueRatio > kDwellEigenRatioWarningThreshold);
+	const bool warning = DwellWarning::shouldWarn(plane, radius);
 	m_dialog->showDwellAnalysis(static_cast<int>(points.size()), plane.rmsError, plane.eigenValueRatio, warning);
 }
 
