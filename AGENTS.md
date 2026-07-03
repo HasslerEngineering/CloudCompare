@@ -10,6 +10,12 @@ Pfad: `plugins/core/Standard/SeededPlanePlugin` (interner Name: SeededPlanePlugi
 nicht SeedPlanePlugin). Roadmap und geklärte technische Fakten: `projectPlan.md`.
 Aktueller Sessionstand: `session-handoff.md`.
 
+**Hinweis (2026-07-04):** Das Repo enthält zwei betreute Plugins. Die Arbeitsregeln und
+das Build-Recipe dieser Datei gelten für beide:
+- **SeededPlanePlugin** — Doku (`projectPlan.md`, `session-handoff.md`) im Repo-Root.
+- **qPlaneRelations** (Flächenbeziehungen, quellenagnostisch) — Doku im Plugin-Ordner
+  `plugins/core/Standard/qPlaneRelations/`.
+
 ## Build
 
 - CMake-Option: `PLUGIN_STANDARD_SEEDED_PLANE=ON` (default OFF — ohne dieses Flag

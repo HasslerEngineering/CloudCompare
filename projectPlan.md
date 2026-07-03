@@ -324,6 +324,8 @@ keept den aktuellen Results-Root und räumt Seeds, Marker, Seed-SF sowie Undo vo
 - **SurfaceModel / Verschnitt / RelationGraph als eigenes künftiges Plugin:** Der
   quellenagnostische Verbraucher planarer Entitäten soll separat von SeededPlane geplant
   werden, nicht als Ausbau der aktuellen Plugin-internen Datenstrukturen.
+  **Gestartet als `qPlaneRelations` (2026-07-04):** eigenes Plugin mit eigener Doku unter
+  `plugins/core/Standard/qPlaneRelations/` (`projectPlan.md`, `session-handoff.md`).
 - **Zulieferer-Modell:** SeededPlanePlugin (manuell, wenige Flächen) und qRANSAC_SD
   (automatisch, viele Flächen) sind gleichberechtigte Produzenten planarer Entitäten.
 - **Design-Constraint für das künftige Plugin:** Es konsumiert planare Entitäten

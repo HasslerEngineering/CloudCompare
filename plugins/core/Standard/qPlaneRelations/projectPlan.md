@@ -1,0 +1,240 @@
+# Projektplan: qPlaneRelations für CloudCompare
+
+Stand: 2026-07-04 (M1-Planung) · Ablageort im Repo: `plugins/core/Standard/qPlaneRelations/projectPlan.md`
+Übergreifende Arbeitsregeln und Build-Recipe: `AGENTS.md` im Repo-Root (gilt repo-weit).
+Schwesterprojekt: SeededPlanePlugin (eigene Doku im Repo-Root) — dessen bewährte Muster
+(CC-freie Kernklassen, Testsuite, Metadaten-Schema, Handoff-Disziplin) gelten hier als Vorbild.
+
+---
+
+## 1. Vision
+
+**Funktional:** Ein CloudCompare-Plugin, das aus einer Selektion planarer Entitäten
+paarweise Flächenbeziehungen berechnet: Schnittkanten (als nutzbare `ccPolyline`-Geometrie,
+auf den realen Flächenkontakt geclippt), Winkel und Parallelen-Abstände. Zielgruppe ist der
+Aufmaß-zu-CAD-Workflow: Wand/Boden-Linien, Wand/Wand-Ecken, Grate/Kehlen am Dachstuhl,
+Raummaße, Winkligkeitsprüfung.
+
+**Strategischer Design-Constraint (verbindlich): Quellenagnostik.**
+Das Plugin konsumiert planare Entitäten unabhängig von ihrer Herkunft. SeededPlanePlugin
+(manuell, wenige Flächen) und qRANSAC_SD (automatisch, viele Flächen) sind gleichberechtigte
+Zulieferer. **Geometrie ist hinreichend, Metadaten sind nur Anreicherung** — das ist seit der
+F1-Recherche Fakt, nicht Hypothese: qRANSAC_SD setzt keinerlei Metadaten (siehe Abschnitt 3).
+Kein Namens-Parsing als Schnittstelle (wäre Kopplung an qRANSAC-Interna durch die Hintertür);
+keine Kopplung an SeededPlane-interne Datenstrukturen.
+
+**Fernziele (nicht M1):** Trimmen von Flächen an Schnittkanten, Treppenerkennung,
+CAD-Export, RelationGraph mit Persistenz. M1 hält den Beziehungsgraphen bewusst flüchtig.
+
+**Workflow-Ebene:** Wie beim Schwesterprojekt ist der Mensch der Validierungs-Flaschenhals.
+Deshalb wird der Rechenkern von Tag 1 an CC-/Qt-frei gebaut und testgetrieben entwickelt —
+Toleranz-Tuning läuft über die Testsuite, nicht über qCC-Klickerei.
+
+## 2. Geltungsbereich M1
+
+**In Scope:** Selektion → rekursive Sammlung planarer Entitäten → paarweise Klassifikation
+(schneidend / parallel / koplanar, mit Toleranzen) → geclippte Schnittkanten als ccPolylines
+mit Metadaten unter einem Results-Knoten → Relationstabelle im Dialog (Paar, Typ, Winkel,
+Abstand, Kantenlänge).
+
+**Out of Scope (bewusst):** Trimmen, Persistenz des Graphen, inkrementelle Updates,
+Treppenerkennung, CAD-Export, Nicht-Paar-Beziehungen (z. B. Drei-Ebenen-Eckpunkte),
+Bearbeitung der Quell-Entitäten.
+
+## 3. Geklärte technische Fakten (F1–F5-Recherche 2026-07-04, nicht erneut recherchieren)
+
+### F1 — qRANSAC_SD-Ausgabe
+| Frage | Antwort | Beleg |
+|---|---|---|
+| Objekttyp pro erkannte Ebene | `ccPlane` (via `new ccPlane(dX, dY, &glMat)`) | `plugins/core/Standard/qRANSAC_SD/src/qRANSAC_SD.cpp:716` |
+| DB-Baum-Struktur | Root-Gruppe `"Ransac Detected Shapes (<CloudName>)"` → pro Shape ein `ccPointCloud`-Segment (z. B. `"Plane_0001"`) → dessen Kind das Primitiv | `qRANSAC_SD.cpp:878-890, :724` |
+| Metadaten? | **Keine** `setMetaData()`-Aufrufe; Information nur in Namensstrings (z. B. Dip/Dip-Direction) | `qRANSAC_SD.cpp:723` |
+
+### F2 — qFacets als Referenz
+| Frage | Antwort | Beleg |
+|---|---|---|
+| Ergebnisobjekt | `ccFacet` via `ccFacet::Create()` | `libs/qCC_db/src/ccFacet.cpp:137-177` |
+| Konsumiert vorhandene Planes? | Nein, nur `ccPointCloud`-Eingabe — als Quellenmodell ungeeignet, als Formel-Referenz brauchbar | `qFacets.cpp:199` |
+| Abstand zweier paralleler Facetten | `CommputeHDistBetweenFacets()`: `min(|AB·N₁|, |AB·N₂|)` | `plugins/core/Standard/qFacets/include/facetsClassifier.h:340-502` |
+| Metadaten | `ccFacet` nutzt `setMetaData()` produktiv | `ccFacet.cpp:173` |
+
+### F3 — ccPlane-/ccFacet-Geometrie-API
+| Frage | Antwort | Beleg |
+|---|---|---|
+| Normale / Zentrum | `getNormal()`, `getCenter()` (aus `m_transformation`) | `libs/qCC_db/include/ccPlane.h:100-103, :78-81` |
+| Ebenengleichung | `getEquation(CCVector3& N, PointCoordinateType& constVal)` | `ccPlane.h:129`; `ccPlane.cpp:94-100` |
+| Ausdehnung | `getXWidth()`, `getYWidth()` | `ccPlane.h:66-75` |
+| Lokales KOS | `getTransformation()` → `ccGLMatrix` | `libs/qCC_db/include/ccGenericPrimitive.h:91-100` |
+| Eckpunkte | Kein Getter; Rekonstruktion aus `(±xWidth/2, ±yWidth/2, 0)` + Transformation | `ccPlane.cpp:46-74` |
+| ccFacet-Kontur | Echte Konturpolyline `m_contourPolyline` (statt Rechteck) | `libs/qCC_db/include/ccFacet.h:186-192` |
+
+### F4 — Utilities
+| Frage | Antwort | Beleg |
+|---|---|---|
+| Ebene-Ebene-Schnittgerade | **Nicht vorhanden** in CCCoreLib/qCC_db → selbst implementieren | Recherche negativ |
+| Winkel zwischen Ebenen | Keine Utility → Skalarprodukt der Normalen, orientierungsfrei | Ableitung aus `getNormal()` |
+| Punkt-zu-Ebene-Abstand | `computePoint2PlaneDistance()` (signiert) | `DistanceComputationTools.h:302` |
+| ccPolyline-Konstruktion | `new ccPolyline(vertices)` → `reserve()` → `addPointIndex()` → `setClosed()` | `libs/qCC_db/src/ccFacet.cpp:269-273` |
+
+### F5 — Multi-Selektion
+| Frage | Antwort | Beleg |
+|---|---|---|
+| Selektion | `m_app->getSelectedEntities()` (`ccHObject::Container&`) | `libs/CCPluginAPI/include/ccMainAppInterface.h:150` |
+| Selektionswechsel-Callback | `onNewSelection(...)` überschreiben | `ccStdPluginInterface.h:91` |
+| Typfilter | `isA()` / `isKindOf()`; `CC_TYPES::PLANE = PRIMITIVE \| CC_PLANE_BIT` | `ccObject.h:297-299, :104` |
+| Vorbild | `SeededPlanePlugin.cpp:102` (gleiche Struktur, anderer Typ) | ebd. |
+
+## 4. Architektur (entschieden)
+
+```
+qPlaneRelations/
+├── RelationEngine.{h,cpp}      # CC-/Qt-frei (nur CCCoreLib-Basistypen wie CCVector3d,
+│                               # <vector>, <cmath>) — Muster PlaneFitter/RegionGrower
+├── PlanarEntityAdapter.{h,cpp} # einzige qCC_db-Grenzschicht: ccPlane/ccFacet → PlanarSurface
+├── qPlaneRelations.{h,cpp}     # Plugin-Interface, Selektion, Orchestrierung, Ergebnis-Erzeugung
+├── ui/…, Dialogklasse          # Parameter + Relationstabelle
+└── tests/                      # eigenes Test-Executable (CMake-Option, Default OFF)
+```
+
+**Kern-Datentyp (CC-frei):**
+`PlanarSurface { Vector3 normal (normiert); double d (Ebenengleichung N·x = d);
+std::vector<Vector3> boundary (geschlossenes Randpolygon in 3D, in der Ebene liegend);
+std::string sourceName; int id; }`
+- ccPlane → Rechteck-Boundary aus Breite/Höhe + Transformation rekonstruieren (F3).
+- ccFacet → Konturpolyline übernehmen.
+
+**Relationstypen und Klassifikation (orientierungsfrei, θ = Winkel der Normalen, auf [0°, 90°] gefaltet):**
+1. **Koplanar:** θ ≤ Parallel-Winkeltoleranz UND gegenseitiger Ebenenabstand ≤ Koplanar-Abstandstoleranz. Nur Tabelleneintrag, keine Geometrie.
+2. **Parallel:** θ ≤ Parallel-Winkeltoleranz, nicht koplanar. Abstand nach qFacets-Formel `min(|AB·N₁|, |AB·N₂|)` (A, B = Flächenzentren). Nur Tabelleneintrag.
+3. **Schneidend:** sonst. Winkel + ggf. geclippte Schnittkante; Orthogonal-Flag wenn |90° − θ| ≤ Parallel-Winkeltoleranz.
+
+**Schnittkanten-Berechnung (Kernstück, verbindliche Semantik):**
+1. Unendliche Schnittgerade L beider Ebenen: Richtung `dir = N₁ × N₂` (normiert), Aufpunkt
+   über das 2×2-Gleichungssystem der beiden Ebenengleichungen (Implementierung frei,
+   Tests sind die Wahrheit).
+2. **Pro Entität ein Parameterintervall auf L** (L liegt in beiden Ebenen → pro Entität ein
+   reines 2D-Problem in deren Ebene):
+   a) Schnittpunkte von L mit den Randpolygon-Kanten bestimmen. Bei ≥ 2 Schnittpunkten:
+      Intervall `[t_min, t_max]` der Schnittpunkte (bei nicht-konvexen Konturen mit mehreren
+      Durchgängen: konvexe Hülle des Parameterbereichs — M1-Vereinfachung, dokumentieren).
+   b) Bei 0 Schnittpunkten (Gerade verfehlt das Polygon): minimalen 2D-Abstand zwischen L
+      und den Randkanten (Segment-Gerade-Abstand, nicht nur Vertex-Abstand!) berechnen.
+      Ist er ≤ Nähe-Gate: Intervall = Projektion aller Polygon-Vertices auf L. Sonst: kein
+      Intervall → keine Kante. **Grund:** fängt den Realfall "Wandunterkante liegt wegen
+      SLAM-Rauschen 2 cm neben der theoretischen Schnittlinie" ein, verwirft aber
+      Phantom-Kanten weit entfernter Flächenpaare.
+3. **Kante = Schnitt der beiden Intervalle.** Leer oder Länge ≤ ε → keine Kante.
+
+**Warum so:** Zwei nicht-parallele Ebenen schneiden sich mathematisch immer — relevant ist
+nur das Geradenstück, wo sich die *realen* Flächen treffen. Ohne Clipping+Gate erzeugte ein
+Dachstuhl mit 50 RANSAC-Ebenen ~1225 Phantom-Geraden.
+
+**Komplexität:** Paarweise O(n²) ist für realistische n (< einige hundert) unkritisch; als
+billiger Vorfilter dient ein Bounding-Box-Abstandscheck (aufgeweitet um das Nähe-Gate).
+
+**Parameter (alle im Dialog, Defaults für SLAM-Daten ±1,5 cm / MLS 5 cm):**
+| Parameter | Default | Bedeutung |
+|---|---|---|
+| Nähe-Gate | 0.05 (Cloud-Einheiten, i. d. R. m) | max. Abstand Randpolygon ↔ Schnittgerade, damit eine Kante entsteht |
+| Parallel-Winkeltoleranz | 2.0° | Klassifikationsgrenze parallel/schneidend, auch fürs Orthogonal-Flag |
+| Koplanar-Abstandstoleranz | 0.02 | max. gegenseitiger Ebenenabstand für "koplanar" |
+| Min. Kantenlänge ε | 0.01 | kürzere Kanten verwerfen (numerisches Rauschen) |
+
+**Ergebnis-Metadaten (Schema analog SeededPlane/T15, via `ccObject::setMetaData(QVariantMap, true)`):**
+- Auf jeder Kanten-Polyline: `PlaneRelations.SchemaVersion=1`, `.Type="IntersectionEdge"`,
+  `.AngleDeg`, `.Orthogonal` (bool), `.Length`, `.SourceA`/`.SourceB` (Objektnamen),
+  `.DirX/.DirY/.DirZ`.
+- Auf dem Results-Root (`"Plane Relations"`, Kind des gemeinsamen Eltern-Knotens bzw. der
+  DB-Root): `PlaneRelations.SchemaVersion`, `.CollectionType="RelationResults"`,
+  `.SourcePlugin="qPlaneRelations"`, `.EntityCount`, `.PairCount`.
+
+**Eingabe-Sammlung:** Für jede selektierte Entität rekursiv alle Kinder (inkl. ihrer selbst)
+einsammeln, die `isKindOf(CC_TYPES::PLANE)` oder `isA(CC_TYPES::FACET)` erfüllen; Duplikate
+(mehrfach überdeckte Selektion) über Objekt-Pointer dedupen. Damit funktionieren gleichwertig:
+qRANSAC-Gruppe anklicken, gekepter SeededPlane-Results-Knoten, N einzeln selektierte Planes.
+Action aktiv, sobald die Sammlung ≥ 2 planare Entitäten ergäbe (in `onNewSelection` günstig
+prüfen: Selektion nicht leer genügt als Freischaltung, exakte Zählung erst beim Start).
+
+**Ergebnis-Semantik:** Jeder Lauf ersetzt den vom Plugin verwalteten Results-Knoten
+(Replace-Semantik wie SeededPlane T1). Kein Keep/Undo in M1 — der Lauf ist nicht-destruktiv
+gegenüber den Quellen und jederzeit wiederholbar.
+
+## 5. Roadmap M1
+
+Reihenfolge verbindlich; ein Task = mindestens ein eigener Commit; Build (Release-Target)
+nach jedem Task grün; qCC-Validierung gesammelt am Ende (Mensch).
+
+### R0 — Plugin-Skelett
+Ordner `plugins/core/Standard/qPlaneRelations`, CMake-Flag
+`PLUGIN_STANDARD_QPLANE_RELATIONS` (Default OFF), Registrierung als
+`ccStdPluginInterface`, QAction (aktiv bei nicht-leerer Selektion via `onNewSelection`),
+Icon/Name/Beschreibung, leerer Dialog öffnet. Struktur/`info.json`/CMakeLists nach Vorbild
+SeededPlanePlugin. **Akzeptanz:** Build grün, Plugin lädt in qCC, Action schaltet mit Selektion.
+
+### R1 — RelationEngine + Testsuite (Kernstück, CC-frei)
+`RelationEngine` implementiert Klassifikation und Schnittkanten-Semantik aus Abschnitt 4
+vollständig auf `PlanarSurface`-Eingaben. Eigenes Test-Executable (CMake-Option
+`PLUGIN_STANDARD_QPLANE_RELATIONS_TESTS`, Default OFF, CTest-registriert, kein externes
+Framework — Muster SeededPlane-T10). **Verbindliche Testfälle:**
+1. Zwei orthogonale Rechtecke mit realem Kontakt (Wand/Boden) → genau eine Kante, Winkel 90°,
+   Orthogonal-Flag, Länge = Kontaktbreite (Toleranz 1e-6).
+2. Gleiche zwei Ebenen, aber entlang der Schnittgeraden disjunkt verschoben
+   (Intervalle überlappen nicht) → keine Kante, Relation bleibt "schneidend" in der Liste.
+3. Wand endet 1 m über dem Boden (kein Polygon-Kontakt, Abstand > Gate) → keine Kante;
+   mit Gate = 1,1 m → Kante (Gate-Wirksamkeit als Positiv/Negativ-Paar).
+4. Boden mittig von Wand gekreuzt (Schnittgerade läuft durchs Polygon-*Innere*, alle
+   Boden-Vertices weit weg) → Kante entsteht, Länge = Sehnenlänge. **Absicherung gegen den
+   Vertex-Abstand-Fehler; Kanten-Schnittpunkte statt Vertex-Distanz sind Pflicht.**
+5. Parallele Ebenen, Abstand 0,5 → Typ Parallel, Distanz 0,5 (qFacets-Formel), keine Kante.
+6. Koplanar (Versatz 0,01 < Toleranz 0,02) → Typ Koplanar.
+7. 60°-Winkel; zusätzlich eine Normale geflippt → identisches Ergebnis (Orientierungsfreiheit).
+8. Fast-parallel (θ = 1° < Toleranz 2°) → Parallel, keine numerisch fragile Kante.
+9. Nicht-konvexe Boundary (L-Form) mit Geraden-Durchgang → Kante = konvexe Hülle des
+   Parameterbereichs (M1-Semantik explizit festgenagelt).
+10. Negativ-Nachweis: eine Toleranz absichtlich verstellen → mindestens ein Test schlägt
+    nachweislich fehl (kurz im Handoff dokumentieren).
+**Akzeptanz:** alle Tests grün, Negativ-Nachweis erbracht, keine qCC-/Qt-Includes im Engine-Code.
+
+### R2 — PlanarEntityAdapter + Eingabe-Sammlung
+Rekursive Sammlung gemäß Abschnitt 4, Konvertierung ccPlane (Rechteck-Rekonstruktion,
+F3-Belege nutzen) und ccFacet (Kontur übernehmen) → `PlanarSurface`. Dedupe. Metadaten
+(falls vorhanden, z. B. `SeededPlane.RMS`) nur durchreichen, nie voraussetzen.
+**Akzeptanz:** Unit-testbar ist hier wenig (qCC_db-gebunden) — dafür Logging der gesammelten
+Entitäten (Name, Typ, Boundary-Punktzahl) für die manuelle Validierung.
+
+### R3 — Ergebnis-Erzeugung
+Kanten als `ccPolyline` (Konstruktion nach `ccFacet.cpp:269-273`), benannt
+`"Edge <A> ∩ <B>"`, unter Results-Knoten `"Plane Relations"`; Metadaten-Schema aus
+Abschnitt 4 auf Kanten und Root; Replace-Semantik beim erneuten Lauf.
+**Akzeptanz:** Kanten sichtbar, Metadaten im Properties-Panel, zweiter Lauf erzeugt keine Duplikate.
+
+### R4 — Dialog
+Parameterfelder (4 Werte mit Defaults), "Compute Relations"-Button, Relationstabelle
+(Spalten: A, B, Typ, Winkel [°], Abstand, Kantenlänge; Orthogonal-Paare markiert),
+Statuszeile ("N Entitäten, M Paare, K Kanten"). Kein Debug-Bereich nötig — die Tabelle
+IST das Produkt. **Akzeptanz:** Lauf aus dem Dialog, Tabelle konsistent zur 3D-Ansicht.
+
+### Manuelle qCC-Abnahme (gesammelt nach R4)
+1. SeededPlane-Szene: gekepten Results-Root selektieren → Lauf → Wand/Boden-Kanten korrekt,
+   Winkel plausibel.
+2. qRANSAC_SD-Szene (Dachstuhl o. ä.): Root-Gruppe selektieren → Lauf → Grate/Kehlen als
+   Kanten, KEINE Phantom-Kanten zwischen entfernten Flächen.
+3. Gemischte Selektion (SeededPlane-Planes + qRANSAC-Gruppe) → ein konsistentes Ergebnis
+   (Quellenagnostik-Nachweis).
+4. Parallel-Fall real (zwei gegenüberliegende Wände) → Abstand in Tabelle ≈ Raummaß.
+5. Toleranzen im Dialog verändern → Ergebnis reagiert nachvollziehbar.
+6. Zweiter Lauf ersetzt Ergebnisse (keine Duplikate); Quell-Entitäten unverändert.
+
+### Später (nach M1, eigene Meilensteine)
+- Drei-Ebenen-Eckpunkte (Kanten-Schnittpunkte → Raumecken als Punkte/Labels).
+- Trimmen: Quell-Flächen an Kanten beschneiden (erzeugt ccFacet-artige Konturen).
+- Export-Pfad Richtung CAD (DXF-Polylines o. ä.).
+- RelationGraph-Persistenz, inkrementelle Updates.
+- Treppenerkennung (Ur-Vision qZADTools).
+
+## 6. Arbeitsweise
+
+Repo-Root-`AGENTS.md` gilt vollständig (Batch-Regeln, Commit-Disziplin, Regel 8:
+Fakten verifizieren statt Analogieschlüsse, Kontextbudget-Stopp). Handoff-Dokument dieses
+Plugins: `plugins/core/Standard/qPlaneRelations/session-handoff.md`. Neue technische
+Befunde in Abschnitt 3 dieses Plans nachtragen. Commit-Präfix `R<Nr>:`.
