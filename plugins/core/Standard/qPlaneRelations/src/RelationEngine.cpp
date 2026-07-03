@@ -1,0 +1,320 @@
+#include "../include/RelationEngine.h"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+
+namespace
+{
+	constexpr double kPi = 3.14159265358979323846;
+	//! Guard against degenerate geometry (near-zero normals, near-parallel line solves).
+	constexpr double kDegenerateEpsilon = 1e-12;
+
+	struct Vec2
+	{
+		double x = 0.0;
+		double y = 0.0;
+	};
+
+	inline double cross2(const Vec2& a, const Vec2& b)
+	{
+		return a.x * b.y - a.y * b.x;
+	}
+
+	inline double dot2(const Vec2& a, const Vec2& b)
+	{
+		return a.x * b.x + a.y * b.y;
+	}
+
+	CCVector3d centroidOf(const std::vector<CCVector3d>& points)
+	{
+		CCVector3d sum(0, 0, 0);
+		for (const CCVector3d& p : points)
+		{
+			sum += p;
+		}
+		return points.empty() ? sum : sum / static_cast<double>(points.size());
+	}
+
+	//! Gram-Schmidt in-plane frame (same approach as SeededPlane's RegionGrower: CC-free,
+	//! any valid orthonormal frame of the plane will do).
+	void buildPlaneFrame(const CCVector3d& normal, CCVector3d& u, CCVector3d& v)
+	{
+		CCVector3d seed = (std::fabs(normal.x) < 0.9) ? CCVector3d(1, 0, 0) : CCVector3d(0, 1, 0);
+		u = seed - normal * seed.dot(normal);
+		u.normalize();
+		v = normal.cross(u);
+	}
+
+	//! Parameter interval of the (common) intersection line restricted to one surface.
+	struct LineInterval
+	{
+		bool valid = false;
+		double tMin = 0.0;
+		double tMax = 0.0;
+	};
+
+	//! Computes the parameter interval of line (linePoint + t * lineDir) against the
+	//! boundary polygon of `surface`, per the binding M1 semantics:
+	//! - >= 1 boundary-edge crossings: interval = convex hull of the crossing parameters.
+	//! - no crossing: if the min in-plane segment-to-line distance is within the proximity
+	//!   gate, interval = projection of all polygon vertices onto the line; otherwise none.
+	LineInterval computeSurfaceInterval(const PlanarSurface& surface,
+	                                    const CCVector3d& linePoint,
+	                                    const CCVector3d& lineDir,
+	                                    double proximityGate)
+	{
+		LineInterval interval;
+
+		const std::vector<CCVector3d>& boundary = surface.boundary;
+		if (boundary.size() < 3)
+		{
+			return interval;
+		}
+
+		CCVector3d u;
+		CCVector3d v;
+		buildPlaneFrame(surface.normal, u, v);
+		const CCVector3d origin = centroidOf(boundary);
+
+		auto to2D = [&](const CCVector3d& p) -> Vec2 {
+			const CCVector3d rel = p - origin;
+			return { rel.dot(u), rel.dot(v) };
+		};
+
+		// The line lies in this surface's plane (up to noise); project its anchor onto the
+		// plane so the 2D computation is exact even if the anchor is slightly off-plane.
+		const double anchorOffset = surface.normal.dot(linePoint) - surface.d;
+		const CCVector3d anchorOnPlane = linePoint - surface.normal * anchorOffset;
+		const Vec2 l0 = to2D(anchorOnPlane);
+		Vec2 dir2 = { lineDir.dot(u), lineDir.dot(v) };
+		const double dir2Norm = std::sqrt(dot2(dir2, dir2));
+		if (dir2Norm < kDegenerateEpsilon)
+		{
+			return interval;
+		}
+		dir2.x /= dir2Norm;
+		dir2.y /= dir2Norm;
+
+		// Common 3D parametrization for both surfaces of a pair (t along lineDir from
+		// linePoint), so the two intervals can be intersected directly.
+		auto tOf3D = [&](const CCVector3d& p) -> double {
+			return (p - linePoint).dot(lineDir);
+		};
+
+		double tMin = std::numeric_limits<double>::max();
+		double tMax = std::numeric_limits<double>::lowest();
+		bool anyCrossing = false;
+		double minLineDistance = std::numeric_limits<double>::max();
+
+		const size_t n = boundary.size();
+		for (size_t i = 0; i < n; ++i)
+		{
+			const Vec2 e0 = to2D(boundary[i]);
+			const Vec2 e1 = to2D(boundary[(i + 1) % n]);
+			const Vec2 edge = { e1.x - e0.x, e1.y - e0.y };
+
+			const double denom = cross2(dir2, edge);
+			if (std::fabs(denom) > kDegenerateEpsilon)
+			{
+				const Vec2 toE0 = { e0.x - l0.x, e0.y - l0.y };
+				const double s = -cross2(dir2, toE0) / denom;
+				if (s >= 0.0 && s <= 1.0)
+				{
+					const Vec2 q2 = { e0.x + s * edge.x, e0.y + s * edge.y };
+					const CCVector3d q3 = origin + u * q2.x + v * q2.y;
+					const double t = tOf3D(q3);
+					tMin = std::min(tMin, t);
+					tMax = std::max(tMax, t);
+					anyCrossing = true;
+				}
+			}
+
+			// Perpendicular in-plane distance of both endpoints to the infinite line. For a
+			// segment that does not cross the line this is exactly the segment-to-line
+			// distance (a crossing segment would have been caught above / has distance 0).
+			const double d0 = std::fabs(cross2(dir2, { e0.x - l0.x, e0.y - l0.y }));
+			const double d1 = std::fabs(cross2(dir2, { e1.x - l0.x, e1.y - l0.y }));
+			minLineDistance = std::min(minLineDistance, std::min(d0, d1));
+		}
+
+		if (anyCrossing)
+		{
+			interval.valid = true;
+			interval.tMin = tMin;
+			interval.tMax = tMax;
+			return interval;
+		}
+
+		// Proximity gate: the polygon misses the theoretical intersection line, but only
+		// barely (e.g. a wall's lower boundary sits 2 cm off the floor plane because of
+		// SLAM noise). Accept it and span the projection of the whole polygon.
+		if (minLineDistance <= proximityGate)
+		{
+			for (const CCVector3d& p : boundary)
+			{
+				const double t = tOf3D(p);
+				tMin = std::min(tMin, t);
+				tMax = std::max(tMax, t);
+			}
+			interval.valid = true;
+			interval.tMin = tMin;
+			interval.tMax = tMax;
+		}
+
+		return interval;
+	}
+}
+
+namespace RelationEngine
+{
+	PlaneRelation computePairRelation(const PlanarSurface& a, const PlanarSurface& b,
+	                                  const RelationParams& params)
+	{
+		PlaneRelation relation;
+
+		CCVector3d n1 = a.normal;
+		CCVector3d n2 = b.normal;
+		n1.normalize();
+		n2.normalize();
+
+		// Orientation-free angle, folded to [0 deg, 90 deg].
+		const double cosTheta = std::min(1.0, std::fabs(n1.dot(n2)));
+		relation.angleDeg = std::acos(cosTheta) * 180.0 / kPi;
+
+		if (relation.angleDeg <= params.parallelAngleToleranceDeg)
+		{
+			// Parallel or coplanar: distance per qFacets' formula min(|AB.N1|, |AB.N2|).
+			const CCVector3d centerA = centroidOf(a.boundary);
+			const CCVector3d centerB = centroidOf(b.boundary);
+			const CCVector3d ab = centerB - centerA;
+			relation.distance = std::min(std::fabs(ab.dot(n1)), std::fabs(ab.dot(n2)));
+			relation.type = (relation.distance <= params.coplanarDistanceTolerance)
+			                    ? RelationType::Coplanar
+			                    : RelationType::Parallel;
+			return relation;
+		}
+
+		relation.type = RelationType::Intersecting;
+		relation.orthogonal = std::fabs(90.0 - relation.angleDeg) <= params.parallelAngleToleranceDeg;
+
+		// Infinite intersection line: direction n1 x n2; anchor from the 2x2 system of the
+		// two plane equations, solved in the { n1, n2 } basis.
+		CCVector3d dir = n1.cross(n2);
+		if (dir.norm() < kDegenerateEpsilon)
+		{
+			return relation; // numerically parallel after all -- no edge
+		}
+		dir.normalize();
+
+		const double n12 = n1.dot(n2);
+		const double det = 1.0 - n12 * n12;
+		if (std::fabs(det) < kDegenerateEpsilon)
+		{
+			return relation;
+		}
+		// Normalize the plane constants to the normalized normals.
+		const double d1 = a.d / a.normal.norm();
+		const double d2 = b.d / b.normal.norm();
+		const double alpha = (d1 - d2 * n12) / det;
+		const double beta = (d2 - d1 * n12) / det;
+		const CCVector3d linePoint = n1 * alpha + n2 * beta;
+
+		const LineInterval intervalA = computeSurfaceInterval(a, linePoint, dir, params.proximityGate);
+		const LineInterval intervalB = computeSurfaceInterval(b, linePoint, dir, params.proximityGate);
+		if (!intervalA.valid || !intervalB.valid)
+		{
+			return relation;
+		}
+
+		const double tMin = std::max(intervalA.tMin, intervalB.tMin);
+		const double tMax = std::min(intervalA.tMax, intervalB.tMax);
+		const double length = tMax - tMin;
+		if (length <= params.minEdgeLength)
+		{
+			return relation;
+		}
+
+		relation.hasEdge = true;
+		relation.edgeStart = linePoint + dir * tMin;
+		relation.edgeEnd = linePoint + dir * tMax;
+		relation.edgeDirection = dir;
+		relation.edgeLength = length;
+		return relation;
+	}
+
+	std::vector<PlaneRelation> computeRelations(const std::vector<PlanarSurface>& surfaces,
+	                                            const RelationParams& params)
+	{
+		std::vector<PlaneRelation> relations;
+		const size_t count = surfaces.size();
+		if (count < 2)
+		{
+			return relations;
+		}
+
+		// Cheap prefilter for the O(n^2) loop: axis-aligned bounding boxes, widened by the
+		// proximity gate on both sides. If an edge exists, some point of each boundary lies
+		// within the gate of a common line point, so the box gap is at most 2 * gate.
+		struct Box
+		{
+			CCVector3d minCorner;
+			CCVector3d maxCorner;
+		};
+		std::vector<Box> boxes(count);
+		for (size_t i = 0; i < count; ++i)
+		{
+			Box& box = boxes[i];
+			box.minCorner = CCVector3d(std::numeric_limits<double>::max(),
+			                           std::numeric_limits<double>::max(),
+			                           std::numeric_limits<double>::max());
+			box.maxCorner = CCVector3d(std::numeric_limits<double>::lowest(),
+			                           std::numeric_limits<double>::lowest(),
+			                           std::numeric_limits<double>::lowest());
+			for (const CCVector3d& p : surfaces[i].boundary)
+			{
+				for (int k = 0; k < 3; ++k)
+				{
+					box.minCorner.u[k] = std::min(box.minCorner.u[k], p.u[k]);
+					box.maxCorner.u[k] = std::max(box.maxCorner.u[k], p.u[k]);
+				}
+			}
+		}
+
+		auto boxGap = [](const Box& a, const Box& b) -> double {
+			double squared = 0.0;
+			for (int k = 0; k < 3; ++k)
+			{
+				const double gap = std::max({ 0.0,
+				                              a.minCorner.u[k] - b.maxCorner.u[k],
+				                              b.minCorner.u[k] - a.maxCorner.u[k] });
+				squared += gap * gap;
+			}
+			return std::sqrt(squared);
+		};
+
+		for (size_t i = 0; i + 1 < count; ++i)
+		{
+			for (size_t j = i + 1; j < count; ++j)
+			{
+				PlaneRelation relation;
+				if (boxGap(boxes[i], boxes[j]) > 2.0 * params.proximityGate)
+				{
+					// Too far apart for any real edge -- classify only (no clipping math).
+					RelationParams classifyOnly = params;
+					classifyOnly.proximityGate = -1.0; // no interval can pass the gate
+					relation = computePairRelation(surfaces[i], surfaces[j], classifyOnly);
+				}
+				else
+				{
+					relation = computePairRelation(surfaces[i], surfaces[j], params);
+				}
+				relation.indexA = static_cast<int>(i);
+				relation.indexB = static_cast<int>(j);
+				relations.push_back(relation);
+			}
+		}
+
+		return relations;
+	}
+}
