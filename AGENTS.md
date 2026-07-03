@@ -51,11 +51,11 @@ Hinweise:
 
 | Datei | Zuständigkeit |
 |---|---|
-| `SeededPlanePlugin.cpp` | Plugin-Registrierung, QAction, Selektionslogik, Capture-Orchestrierung, Hover-Vorschau (T4b); TODO-Kommentare bei :284-285 |
-| `SeededPlaneDialog.cpp` | UI: Radius/Toleranz, Buttons, Seed-Tabelle |
+| `SeededPlanePlugin.cpp` | Plugin-Registrierung, QAction, Selektionslogik, Capture-Orchestrierung, Hover-Vorschau (T4b), Dwell-Timer-Analyse (T5); TODO-Kommentare bei :284-285 |
+| `SeededPlaneDialog.cpp` | UI: Radius/Toleranz, Buttons, Seed-Tabelle, Dwell-Analyse-Anzeige (T5) |
 | `SeedManager` | Datenhaltung: SeedRegion (ID, Ankerpunkt, Punktliste, Fit-Status) |
 | `SeedVisualizationManager.cpp` | Marker (ccSphere + cc2DLabel) unter Wurzelknoten "SeededPlane Seed Markers" |
-| `PlaneFitter.cpp` | PCA-Fit: Kovarianz, CCCoreLib::Jacobi, RMS. Kein cloud->computeNormals() — Normale ist ausschließlich die PCA-Ebenennormale pro Seed |
+| `PlaneFitter.cpp` | PCA-Fit: Kovarianz, CCCoreLib::Jacobi, RMS, Eigenwertverhältnis (min/max, T5). Kein cloud->computeNormals() — Normale ist ausschließlich die PCA-Ebenennormale pro Seed |
 
 Architekturregel: Algorithmik (PlaneFitter, künftig Region Growing) so weit wie möglich
 frei von CloudCompare-/Qt-Abhängigkeiten halten; UI-/Plugin-Glue nicht in die
@@ -136,11 +136,31 @@ Algorithmik mischen. Ziel ist spätere isolierte Testbarkeit.
   ungedrosselte Events (keine OS-/Qt-seitige Drosselung dieser Events) in einen wachsenden
   Verarbeitungsrückstand laufen (spürbarer, mehrsekündiger Lag, der sich erst nach
   Mausstillstand auflöst). Fix: einfaches Zeit-Gate (`QElapsedTimer`, Event verwerfen wenn
-  `elapsed() < 50 ms`) direkt im Hover-Slot, vor dem Pick. Empirisch getestet: 30 ms noch
-  spürbar nachlaufend, 250 ms sichtbar schlechter (arbeitet erkennbar veraltete
-  Zwischenpositionen ab, bevor es zur aktuellen aufschließt), 50 ms war der Sweet Spot.
+  `elapsed() < X ms`) direkt im Hover-Slot, vor dem Pick.
+  **Feinabstimmung noch offen (Stand T5, 2026-07-03):** 30 ms wurde im T4b-Test noch als
+  spürbar nachlaufend beurteilt, 250 ms deutlich schlechter (sichtbares Abarbeiten
+  veralteter Zwischenpositionen); aktuell im Code auf 50 ms gesetzt. Nach dem T5-Test
+  (mit Dwell-Timer-Last zusätzlich zum Hover-Pfad) wurde 30 ms erneut als besser
+  empfunden als 50 ms. Wert ist als Konstante `kSeedPreviewMinIntervalMs` in
+  `SeededPlanePlugin.cpp` schnell änderbar — beim nächsten Durchgang neu bewerten/anpassen,
+  bevor eine feste Empfehlung hier eingetragen wird.
   Regel für künftige Hover-Features mit Pick-pro-Event: Zeit-Gate von Anfang an einplanen,
   nicht erst bei spürbarem Lag nachrüsten.
+
+### Dwell-Analyse-Fakten (aus T5, 2026-07-03)
+
+- `PlaneFitter::fitPlane()` berechnet die Kovarianz-Eigenwertzerlegung ohnehin schon für die
+  Normale — das Eigenwertverhältnis (min/max, `FittedPlane::eigenValueRatio`) fällt praktisch
+  kostenlos mit ab (`std::max_element` über den bereits vorhandenen `eigenValues`-Vektor).
+  Kein Grund, für die Dwell-Analyse eine zweite/eigene PCA zu schreiben.
+- Der Dwell-Timer läuft komplett außerhalb des throttled Hover-Pfads (eigener `QTimer`,
+  `singleShot`, 200 ms, Neustart bei jeder gültigen Hover-Position) — die teure
+  `getPointsInSphericalNeighbourhood()`-Abfrage passiert nur einmal, wenn der Cursor
+  wirklich ruht, verteuert also die reine Mausbewegung nicht.
+- Warnschwellen (RMS relativ zum Seed-Radius, Eigenwertverhältnis absolut) sind bewusst als
+  erste Heuristik markiert (`kDwellRmsWarningFactor = 0.15f`,
+  `kDwellEigenRatioWarningThreshold = 0.05f` in `SeededPlanePlugin.cpp`) — noch nicht an
+  einer echten Zwei-Wände-Szene feinjustiert.
 
 ## Arbeitsregeln
 

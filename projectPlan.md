@@ -124,15 +124,21 @@ Hover-Slot vor dem Pick.
 verschwindet bei Drag, leerem Raum und Capture-Ende; Radius-Änderung im Dialog wirkt live;
 kein Zustandsleck (Modus, Entity) nach Ende — alle Punkte manuell in qCC bestätigt.
 
-### T5 — Hover-Vorschau Stufe 2: Dwell-Analyse (mittel)
-Zwei-Wände-Frühwarnung, ohne den Hover-Pfad zu verteuern: **Dwell-Timer** (~200 ms
-QTimer, bei jeder Bewegung neu gestartet). Erst wenn der Cursor ruht:
-`getPointsInSphericalNeighbourhood()` + Schnell-PCA auf der Nachbarschaft → Punktanzahl,
-RMS und Eigenwertverhältnis im Dialog anzeigen; optional Nachbarschaftspunkte transient
-highlighten. Bewegung → Anzeige invalidieren.
+### T5 — Hover-Vorschau Stufe 2: Dwell-Analyse — ✅ ERLEDIGT (2026-07-03, validiert in qCC)
+Zwei-Wände-Frühwarnung, ohne den Hover-Pfad zu verteuern: `QTimer` (200 ms, `singleShot`),
+bei jeder gültigen Hover-Position neu gestartet, Anzeige sofort invalidiert. Erst wenn der
+Cursor ruht: `getPointsInSphericalNeighbourhood()` (bestehendes `captureSeedFromAnchorPoint()`
+wiederverwendet) + `PlaneFitter::fitPlane()` (jetzt inkl. Eigenwertverhältnis) → Punktanzahl,
+RMS und Eigenwertverhältnis im Dialog. Nachbarschaftspunkte-Highlighting (im Plan als
+"optional" markiert) nicht umgesetzt, um den Scope klein zu halten.
 **Akzeptanz:** Beim ruhenden Cursor über zwei nahen parallelen Ebenen ist die Warnung
 (hoher RMS / schlechtes Eigenwertverhältnis) sichtbar, bevor geklickt wird; flüssiges
-Bewegen bleibt unbeeinträchtigt.
+Bewegen bleibt unbeeinträchtigt — manuell in qCC bestätigt (8 Checklistenpunkte).
+**Offen (Feinabstimmung, kein Blocker):** Warnschwellen (`kDwellRmsWarningFactor = 0.15f`,
+`kDwellEigenRatioWarningThreshold = 0.05f`) sind ein erster Richtwert. Außerdem hat der
+T5-Test ergeben, dass der T4b-Hover-Throttle-Wert (aktuell 50 ms) mit der zusätzlichen
+Dwell-Timer-Last erneut auf 30 ms zurückgestuft werden sollte — im nächsten Durchgang
+mitändern (siehe `AGENTS.md`, Hover-Vorschau-Fakten).
 
 ### T6 — Seed löschen (klein)
 Tabellenzeile wählen → Seed aus SeedManager entfernen, Marker + SF-Einträge + ggf.
