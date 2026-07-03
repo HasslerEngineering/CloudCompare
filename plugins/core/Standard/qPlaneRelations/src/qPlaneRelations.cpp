@@ -2,6 +2,7 @@
 #include "../include/PlanarEntityAdapter.h"
 #include "../include/PlaneRelationsDialog.h"
 
+#include <ccColorTypes.h>
 #include <ccHObject.h>
 #include <ccLog.h>
 #include <ccMainAppInterface.h>
@@ -26,12 +27,24 @@ namespace
 	const char* kMetaDirX = "PlaneRelations.DirX";
 	const char* kMetaDirY = "PlaneRelations.DirY";
 	const char* kMetaDirZ = "PlaneRelations.DirZ";
+	// R6: edge extension metadata.
+	const char* kMetaExtended = "PlaneRelations.Extended";
+	const char* kMetaClippedLength = "PlaneRelations.ClippedLength";
+
+	// Corner-point metadata (R6).
+	const char* kMetaSourceC = "PlaneRelations.SourceC";
+	const char* kMetaEdgeCount = "PlaneRelations.EdgeCount";
 
 	// Results-Root metadata.
 	const char* kMetaCollectionType = "PlaneRelations.CollectionType";
 	const char* kMetaSourcePlugin = "PlaneRelations.SourcePlugin";
 	const char* kMetaEntityCount = "PlaneRelations.EntityCount";
 	const char* kMetaPairCount = "PlaneRelations.PairCount";
+	const char* kMetaCornerCount = "PlaneRelations.CornerCount";
+
+	//! R6: corner points must stand out clearly against edges/source geometry.
+	constexpr unsigned kCornerPointSize = 8;
+	const ccColor::Rgb kCornerColor = ccColor::Rgb(255, 0, 255); // magenta
 
 	CCVector3 toCCVector3(const CCVector3d& v)
 	{
@@ -149,9 +162,38 @@ ccPolyline* qPlaneRelations::createEdgeEntity(const PlaneRelation& relation,
 	metadata[kMetaDirX] = relation.edgeDirection.x;
 	metadata[kMetaDirY] = relation.edgeDirection.y;
 	metadata[kMetaDirZ] = relation.edgeDirection.z;
+	metadata[kMetaExtended] = (relation.extendedStart || relation.extendedEnd);
+	metadata[kMetaClippedLength] = relation.clippedLength;
 	edge->setMetaData(metadata, true);
 
 	return edge;
+}
+
+ccPointCloud* qPlaneRelations::createCornerEntity(const CornerPoint& corner, const QString& nameA,
+                                                  const QString& nameB, const QString& nameC) const
+{
+	ccPointCloud* cloud = new ccPointCloud();
+	if (!cloud->reserve(1))
+	{
+		delete cloud;
+		return nullptr;
+	}
+	cloud->addPoint(toCCVector3(corner.position));
+	cloud->setName(QString("Corner %1 ∩ %2 ∩ %3").arg(nameA, nameB, nameC));
+	cloud->setPointSize(kCornerPointSize);
+	cloud->setColor(kCornerColor);
+	cloud->showColors(true);
+
+	QVariantMap metadata;
+	metadata[kMetaSchemaVersion] = kPlaneRelationsMetadataSchemaVersion;
+	metadata[kMetaType] = QStringLiteral("CornerPoint");
+	metadata[kMetaSourceA] = nameA;
+	metadata[kMetaSourceB] = nameB;
+	metadata[kMetaSourceC] = nameC;
+	metadata[kMetaEdgeCount] = corner.edgeCount;
+	cloud->setMetaData(metadata, true);
+
+	return cloud;
 }
 
 void qPlaneRelations::computeAndBuildResults(const RelationParams& params)
@@ -198,7 +240,11 @@ void qPlaneRelations::computeAndBuildResults(const RelationParams& params)
 		surfaces.push_back(item.surface);
 	}
 
-	const std::vector<PlaneRelation> relations = RelationEngine::computeRelations(surfaces, params);
+	std::vector<PlaneRelation> relations = RelationEngine::computeRelations(surfaces, params);
+	// R5/R6: corner points are computed from (and can extend) the pairwise edges above --
+	// must run before the edges are turned into ccPolylines, so the extended geometry is
+	// what actually gets built.
+	const std::vector<CornerPoint> corners = RelationEngine::computeCornerPoints(surfaces, relations, params);
 
 	ccHObject* root = new ccHObject("Plane Relations");
 	int edgeCount = 0;
@@ -234,6 +280,21 @@ void qPlaneRelations::computeAndBuildResults(const RelationParams& params)
 		}
 	}
 
+	int cornerCount = 0;
+	for (const CornerPoint& corner : corners)
+	{
+		const QString nameA = collected[corner.indexA].entity->getName();
+		const QString nameB = collected[corner.indexB].entity->getName();
+		const QString nameC = collected[corner.indexC].entity->getName();
+
+		ccPointCloud* cornerEntity = createCornerEntity(corner, nameA, nameB, nameC);
+		if (cornerEntity)
+		{
+			root->addChild(cornerEntity);
+			++cornerCount;
+		}
+	}
+
 	if (m_dialog)
 	{
 		m_dialog->setRelationRows(tableRows);
@@ -245,19 +306,25 @@ void qPlaneRelations::computeAndBuildResults(const RelationParams& params)
 	rootMetadata[kMetaSourcePlugin] = QStringLiteral("qPlaneRelations");
 	rootMetadata[kMetaEntityCount] = static_cast<int>(collected.size());
 	rootMetadata[kMetaPairCount] = static_cast<int>(relations.size());
+	rootMetadata[kMetaCornerCount] = cornerCount;
 	root->setMetaData(rootMetadata, true);
 
 	m_app->addToDB(root);
 	m_resultsRoot = root;
 
-	// Status line wording per projectPlan.md Abschnitt 5/R4: "N Entitaeten, M Paare, K Kanten".
-	ccLog::Print(QString("[qPlaneRelations] %1 Entitaeten, %2 Paare, %3 Kanten.")
+	// Status line wording per projectPlan.md Abschnitt 5/R4+R6: "N Entitaeten, M Paare,
+	// K Kanten, C Ecken".
+	ccLog::Print(QString("[qPlaneRelations] %1 Entitaeten, %2 Paare, %3 Kanten, %4 Ecken.")
 	                 .arg(collected.size())
 	                 .arg(relations.size())
-	                 .arg(edgeCount));
+	                 .arg(edgeCount)
+	                 .arg(cornerCount));
 	if (m_dialog)
 	{
-		m_dialog->setStatusMessage(
-		    tr("%1 Entitaeten, %2 Paare, %3 Kanten.").arg(collected.size()).arg(relations.size()).arg(edgeCount));
+		m_dialog->setStatusMessage(tr("%1 Entitaeten, %2 Paare, %3 Kanten, %4 Ecken.")
+		                               .arg(collected.size())
+		                               .arg(relations.size())
+		                               .arg(edgeCount)
+		                               .arg(cornerCount));
 	}
 }

@@ -7,6 +7,7 @@
 #include <QAction>
 
 class ccHObject;
+class ccPointCloud;
 class ccPolyline;
 class PlaneRelationsDialog;
 
@@ -36,6 +37,8 @@ private:
 	void computeAndBuildResults(const RelationParams& params);
 	ccPolyline* createEdgeEntity(const PlaneRelation& relation,
 	                             const QString& nameA, const QString& nameB) const;
+	ccPointCloud* createCornerEntity(const CornerPoint& corner, const QString& nameA,
+	                                 const QString& nameB, const QString& nameC) const;
 
 	QAction* m_action;
 	PlaneRelationsDialog* m_dialog;

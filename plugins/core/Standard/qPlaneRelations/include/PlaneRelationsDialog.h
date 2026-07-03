@@ -7,6 +7,7 @@
 
 #include <vector>
 
+class QCheckBox;
 class QDoubleSpinBox;
 class QLabel;
 class QPushButton;
@@ -38,7 +39,7 @@ public:
 	explicit PlaneRelationsDialog(QWidget* parent = nullptr);
 
 	void setStatusMessage(const QString& message);
-	//! Reads the four parameter fields (defaults per projectPlan.md Abschnitt 4).
+	//! Reads the parameter fields (defaults per projectPlan.md Abschnitt 4/R5).
 	RelationParams relationParams() const;
 	void setRelationRows(const std::vector<RelationTableRow>& rows);
 
@@ -50,6 +51,8 @@ private:
 	QDoubleSpinBox* m_parallelAngleSpin;
 	QDoubleSpinBox* m_coplanarDistanceSpin;
 	QDoubleSpinBox* m_minEdgeLengthSpin;
+	QDoubleSpinBox* m_maxCornerDistanceSpin;
+	QCheckBox* m_extendEdgesCheck;
 	QPushButton* m_computeButton;
 	QTableWidget* m_table;
 	QLabel* m_statusLabel;

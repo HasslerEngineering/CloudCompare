@@ -1,5 +1,6 @@
 #include "../include/PlaneRelationsDialog.h"
 
+#include <QCheckBox>
 #include <QDoubleSpinBox>
 #include <QFormLayout>
 #include <QHBoxLayout>
@@ -58,17 +59,22 @@ PlaneRelationsDialog::PlaneRelationsDialog(QWidget* parent)
 	, m_parallelAngleSpin(makeToleranceSpinBox(this, 2.0, 90.0))
 	, m_coplanarDistanceSpin(makeToleranceSpinBox(this, 0.02, 100.0))
 	, m_minEdgeLengthSpin(makeToleranceSpinBox(this, 0.01, 100.0))
+	, m_maxCornerDistanceSpin(makeToleranceSpinBox(this, 1.0, 1000.0))
+	, m_extendEdgesCheck(new QCheckBox(tr("Extend edges to corners"), this))
 	, m_computeButton(new QPushButton(tr("Compute Relations"), this))
 	, m_table(new QTableWidget(this))
 	, m_statusLabel(new QLabel(this))
 {
 	setWindowTitle(tr("Plane Relations"));
+	m_extendEdgesCheck->setChecked(true);
 
 	QFormLayout* paramLayout = new QFormLayout();
 	paramLayout->addRow(tr("Proximity gate"), m_proximityGateSpin);
 	paramLayout->addRow(tr("Parallel angle tolerance [deg]"), m_parallelAngleSpin);
 	paramLayout->addRow(tr("Coplanar distance tolerance"), m_coplanarDistanceSpin);
 	paramLayout->addRow(tr("Min. edge length"), m_minEdgeLengthSpin);
+	paramLayout->addRow(tr("Max. corner distance"), m_maxCornerDistanceSpin);
+	paramLayout->addRow(QString(), m_extendEdgesCheck);
 
 	QHBoxLayout* buttonLayout = new QHBoxLayout();
 	buttonLayout->addStretch();
@@ -104,6 +110,8 @@ RelationParams PlaneRelationsDialog::relationParams() const
 	params.parallelAngleToleranceDeg = m_parallelAngleSpin->value();
 	params.coplanarDistanceTolerance = m_coplanarDistanceSpin->value();
 	params.minEdgeLength = m_minEdgeLengthSpin->value();
+	params.maxCornerDistance = m_maxCornerDistanceSpin->value();
+	params.extendEdges = m_extendEdgesCheck->isChecked();
 	return params;
 }
 
