@@ -14,6 +14,7 @@
 #include <QTimer>
 
 #include <map>
+#include <deque>
 #include <vector>
 
 class ccHObject;
@@ -59,6 +60,9 @@ private:
 	void clearSeeds();
 	void removeSeed(int seedId);
 	void keepResults();
+	void undo();
+	void pushUndoSnapshot();
+	void restoreVisualsFromSeedState();
 	void rebuildSeedColorFeedback();
 	void setMarkersVisible(bool visible);
 	void clearPlaneResults();
@@ -79,6 +83,7 @@ private:
 	std::vector<FittedPlane> m_fittedPlanes;
 	ccHObject* m_planeResultsRoot;
 	std::map<int, ccPlane*> m_planeEntitiesBySeed;
+	std::deque<SeedManager> m_undoStack;
 	int m_keptResultsCount;
 	ccSphere* m_seedRadiusPreview;
 	QElapsedTimer m_seedPreviewThrottle;

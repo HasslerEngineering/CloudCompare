@@ -17,9 +17,11 @@
 #include <ccSphere.h>
 
 #include <QMainWindow>
+#include <QMessageBox>
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace
 {
@@ -131,6 +133,7 @@ void SeededPlanePlugin::ensureDialog()
 	connect(m_dialog, &SeededPlaneDialog::clearSeedsRequested, this, &SeededPlanePlugin::clearSeeds);
 	connect(m_dialog, &SeededPlaneDialog::removeSeedRequested, this, &SeededPlanePlugin::removeSeed);
 	connect(m_dialog, &SeededPlaneDialog::keepResultsRequested, this, &SeededPlanePlugin::keepResults);
+	connect(m_dialog, &SeededPlaneDialog::undoRequested, this, &SeededPlanePlugin::undo);
 	connect(m_dialog, &SeededPlaneDialog::showMarkersToggled, this, &SeededPlanePlugin::setMarkersVisible);
 	connect(m_dialog, &SeededPlaneDialog::seedRadiusChanged, this, &SeededPlanePlugin::updateSeedPreviewRadius);
 	connect(m_dialog, &SeededPlaneDialog::dialogClosed, this, [this]()
@@ -155,6 +158,7 @@ void SeededPlanePlugin::setActiveCloud(ccPointCloud* cloud)
 
 	m_selectedCloud = cloud;
 	m_seedManager.clear();
+	m_undoStack.clear();
 	m_fittedPlanes.clear();
 	m_seedVisualizationManager.clear();
 	clearPlaneResults();
@@ -186,6 +190,7 @@ void SeededPlanePlugin::refreshDialog()
 	m_dialog->updateSeeds(m_seedManager.seeds(), m_fittedPlanes);
 	m_dialog->setShowMarkers(m_seedVisualizationManager.markersVisible());
 	m_dialog->setKeepResultsEnabled(m_planeResultsRoot != nullptr);
+	m_dialog->setUndoEnabled(!m_undoStack.empty());
 }
 
 void SeededPlanePlugin::startSeedCapture()
@@ -292,6 +297,7 @@ void SeededPlanePlugin::processViewportClick(int x, int y)
 		return;
 	}
 
+	pushUndoSnapshot();
 	SeedRegion& seed = m_seedManager.addSeed(anchorPoint, std::move(points), pointIndices);
 
 	if (!m_seedVisualizationManager.addSeedMarker(m_selectedCloud, seed.id, pickedPointIndex))
@@ -579,6 +585,8 @@ void SeededPlanePlugin::runFitForAllSeedsImpl(bool forceRefit)
 		return;
 	}
 
+	pushUndoSnapshot();
+
 	const std::vector<FittedPlane> previousPlanes = m_fittedPlanes;
 	m_fittedPlanes.clear();
 	m_fittedPlanes.reserve(m_seedManager.seeds().size());
@@ -747,6 +755,22 @@ void SeededPlanePlugin::runFitForAllSeedsImpl(bool forceRefit)
 
 void SeededPlanePlugin::clearSeeds()
 {
+	const size_t seedCount = m_seedManager.seeds().size();
+	if (seedCount == 0)
+	{
+		return;
+	}
+
+	if (QMessageBox::question(m_app ? m_app->getMainWindow() : nullptr,
+		tr("Clear Seeds"),
+		tr("Entfernt %1 Seeds und die aktuellen Ergebnis-Ebenen — fortfahren?").arg(seedCount),
+		QMessageBox::Yes | QMessageBox::No,
+		QMessageBox::No) != QMessageBox::Yes)
+	{
+		return;
+	}
+
+	pushUndoSnapshot();
 	stopSeedCapture();
 	m_seedManager.clear();
 	m_fittedPlanes.clear();
@@ -800,11 +824,14 @@ void SeededPlanePlugin::removePlaneResult(int seedId)
 
 void SeededPlanePlugin::removeSeed(int seedId)
 {
-	if (!m_seedManager.removeSeedById(seedId))
+	if (!m_seedManager.findSeedById(seedId))
 	{
 		ccLog::Warning(QString("[SeededPlanePlugin] Seed %1 not found (already removed?).").arg(seedId));
 		return;
 	}
+
+	pushUndoSnapshot();
+	m_seedManager.removeSeedById(seedId);
 
 	m_seedVisualizationManager.removeSeedMarker(seedId);
 
@@ -854,6 +881,117 @@ void SeededPlanePlugin::keepResults()
 	m_planeEntitiesBySeed.clear();
 
 	refreshDialog();
+}
+
+void SeededPlanePlugin::pushUndoSnapshot()
+{
+	constexpr size_t kUndoDepth = 10;
+	if (m_undoStack.size() == kUndoDepth)
+	{
+		m_undoStack.pop_front();
+	}
+	m_undoStack.push_back(m_seedManager);
+	if (m_dialog)
+	{
+		m_dialog->setUndoEnabled(true);
+	}
+}
+
+void SeededPlanePlugin::undo()
+{
+	if (m_undoStack.empty())
+	{
+		return;
+	}
+
+	stopSeedCapture();
+	m_seedManager = std::move(m_undoStack.back());
+	m_undoStack.pop_back();
+	restoreVisualsFromSeedState();
+	ccLog::Print("[SeededPlanePlugin] Restored previous plugin state.");
+	refreshDialog();
+}
+
+void SeededPlanePlugin::restoreVisualsFromSeedState()
+{
+	m_fittedPlanes.clear();
+	m_seedVisualizationManager.clear();
+	clearPlaneResults();
+	if (m_selectedCloud)
+	{
+		m_seedColorFeedback.clear(m_selectedCloud);
+	}
+
+	for (SeedRegion& seed : m_seedManager.seeds())
+	{
+		if (m_selectedCloud && !seed.originalPointIndices.empty())
+		{
+			unsigned markerIndex = seed.originalPointIndices.front();
+			double bestDistance = std::numeric_limits<double>::max();
+			for (unsigned index : seed.originalPointIndices)
+			{
+				if (index >= m_selectedCloud->size())
+				{
+					continue;
+				}
+				const double distance = (*m_selectedCloud->getPoint(index) - seed.anchorPoint).norm2d();
+				if (distance < bestDistance)
+				{
+					bestDistance = distance;
+					markerIndex = index;
+				}
+			}
+			m_seedVisualizationManager.addSeedMarker(m_selectedCloud, seed.id, markerIndex);
+		}
+
+		if (!seed.fitted || !seed.fitParameters.valid)
+		{
+			continue;
+		}
+
+		seed.points = seed.originalPoints;
+		seed.pointIndices = seed.originalPointIndices;
+		FittedPlane plane = m_planeFitter.fitPlane(seed.id, seed.points);
+
+		if (plane.valid && seed.fitParameters.regionGrowingEnabled && m_selectedCloud
+			&& ensureCloudOctree(m_selectedCloud))
+		{
+			RegionGrowingParams params;
+			params.growthRadius = seed.fitParameters.growthRadius;
+			params.maxNormalDistance = seed.fitParameters.effectiveNormalDistance;
+			params.maxArea = seed.fitParameters.maxArea;
+			params.maxNormalAngleDeg = seed.fitParameters.maxNormalAngleDeg;
+			ccOctree::Shared octree = m_selectedCloud->getOctree();
+			RegionGrowingResult grown = m_regionGrower.grow(octree.data(), seed.id, seed.pointIndices, params);
+			if (grown.finalFit.valid && grown.points.size() > seed.points.size())
+			{
+				seed.points = std::move(grown.points);
+				seed.pointIndices = std::move(grown.pointIndices);
+				plane = grown.finalFit;
+			}
+		}
+
+		m_fittedPlanes.push_back(plane);
+		if (plane.valid && m_selectedCloud && m_app)
+		{
+			if (!m_planeResultsRoot)
+			{
+				m_planeResultsRoot = new ccHObject("SeededPlane Results");
+				m_selectedCloud->addChild(m_planeResultsRoot);
+				m_app->addToDB(m_planeResultsRoot, false, false, false, false);
+			}
+			ccPlane* planeEntity = createPlaneEntity(seed, plane);
+			if (planeEntity)
+			{
+				planeEntity->setDisplay(m_selectedCloud->getDisplay());
+				m_planeResultsRoot->addChild(planeEntity);
+				m_app->addToDB(planeEntity, false, false, false, false);
+				m_planeEntitiesBySeed[seed.id] = planeEntity;
+			}
+		}
+	}
+
+	rebuildSeedColorFeedback();
 }
 
 void SeededPlanePlugin::rebuildSeedColorFeedback()

@@ -55,6 +55,7 @@ public:
 
 	//! Enables/disables the "Keep Results" button (no fitted results to keep otherwise).
 	void setKeepResultsEnabled(bool enabled);
+	void setUndoEnabled(bool enabled);
 
 signals:
 	void captureSeedRequested();
@@ -63,6 +64,7 @@ signals:
 	void clearSeedsRequested();
 	void removeSeedRequested(int seedId);
 	void keepResultsRequested();
+	void undoRequested();
 	void showMarkersToggled(bool visible);
 	void seedRadiusChanged(double radius);
 	void dialogClosed();
@@ -86,6 +88,7 @@ private:
 	QPushButton* m_clearSeedsButton;
 	QPushButton* m_removeSeedButton;
 	QPushButton* m_keepResultsButton;
+	QPushButton* m_undoButton;
 	QDoubleSpinBox* m_seedRadiusSpinBox;
 	QSpinBox* m_pickToleranceSpinBox;
 	QCheckBox* m_showMarkersCheckBox;
