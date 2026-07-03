@@ -179,7 +179,7 @@ gewachsene Region widerspiegeln, ohne dass `createPlaneEntity()` angefasst werde
 bleiben außerhalb der Distanzschwelle draußen, da die Front nur über die Kugelnachbarschaft
 bereits akzeptierter Punkte wächst und die Lücke zwischen den Wänden nicht überspringt.
 
-### T9 — Region-Growing-Parameter-Rework (mittel)
+### T9 — Region-Growing-Parameter-Rework — ✅ ERLEDIGT (2026-07-03, validiert in qCC)
 Nutzerfeedback nach T7-Validierung. Fünf zusammenhängende Änderungen:
 **(a) Wachstumsradius entkoppeln:** Der In-Ebene-Suchradius der FIFO-Front ist derzeit
 hart an den Seed-Radius gekoppelt. Neues Dialogfeld "Wachstumsradius" (0 = Seed-Radius
@@ -208,6 +208,7 @@ stillschweigend die Schwelle von Seed 1), sondern nur als Anzeige-Label
 **Akzeptanz:** Kantentest Wand/Boden: großer Wachstumsradius + enger Normalabstand →
 Region endet sauber an der Kante; Flächenlimit stoppt das Wachstum hart; doppeltes
 "Run Fit" ändert Punktzahl nicht mehr; Single-Shot (Checkbox aus) unverändert.
+Alle 6 Punkte der manuellen qCC-Prüfcheckliste wurden am 2026-07-03 bestätigt.
 
 ### T10 — Unit-Tests für PlaneFitter und RegionGrower (mittel)
 Erst jetzt möglich, weil beide Klassen CC-/Qt-frei sind. Eigenständiges Test-Executable
@@ -226,11 +227,45 @@ fehl, wenn man eine Schwelle absichtlich verstellt (kurzer Negativ-Nachweis im H
 **Zweck:** Schwellen-Tuning und künftige Algorithmus-Änderungen ohne manuelle
 qCC-Validierungsrunden — der Mensch ist aktuell der Flaschenhals, nicht die Agent-Kapazität.
 
+### T11 — Inkrementelles Fitten (mittel)
+`SeedRegion` speichert nach einem erfolgreichen Fit die effektiv verwendeten Parameter:
+Normalabstand, Wachstumsradius, Flächenlimit, Winkel-Gate und Growing an/aus. "Run Fit For
+All Seeds" überspringt Seeds mit gültigem Ergebnis und unveränderten Parametern; alle
+anderen werden gemäß T9-Idempotenz von ihrer Original-Region aus neu gefittet. Ergebnis-
+Ebenen übersprungener Seeds bleiben unangetastet: Replace-Semantik gilt pro Seed über die
+vorhandene `seedId → ccPlane*`-Map, nicht mehr pauschal für den Results-Knoten. Neuer Button
+"Refit All" erzwingt die Neuberechnung aller Seeds. Log-Ausgabe: "fitted N, skipped M".
+
+### T12 — Wachstums-Gates gegen Schnittlinien-Kriechen (mittel)
+Beim Expandieren eines Front-Punkts wird dessen ohnehin abgefragte Kugelnachbarschaft genau
+einmal per Patch-PCA (`PlaneFitter`) geprüft. Expansion nur, wenn der orientierungsfreie
+Winkel zwischen Patch- und Regionsnormale höchstens `maxNormalAngleDeg` beträgt (Dialog,
+Default 20°, 0 = aus) und das Patch-Eigenwertverhältnis höchstens der internen, an T5
+orientierten Planaritätsschwelle entspricht. Patches mit weniger als 3 Punkten passieren
+das Gate nicht; keine PCA pro Kandidat. `RegionGrower` bleibt CC-/Qt-frei. Tests: Fall 7
+zwei sich mit 60° schneidende Ebenen ohne Übertritt; Fall 8 ein 170°-Knick, mit Gate
+getrennt und mit 0°-Gate zusammengewachsen, inklusive Negativ-Nachweis.
+
+### T13 — Clear-Schutz und Snapshot-Undo (mittel)
+"Clear Seeds" fragt bei mindestens einem Seed per `QMessageBox` nach. Plugin-interner
+Undo-Stack (Tiefe 10) speichert Snapshots des vollständigen `SeedManager`-Zustands vor
+Capture, Remove, Clear und Run Fit/Refit All. "Undo" stellt Seeds einschließlich Original-
+Indizes und T11-Fit-Parametern wieder her und baut Marker, Farbfeedback und gültige Ergebnis-
+Ebenen durch idempotentes Re-Fit neu auf. Kein Redo, kein CloudCompare-weites Undo; bereits
+gekepte Results-Knoten bleiben außerhalb des Plugin-Besitzes und des Undo-Scopes. Der
+Button ist bei leerem Stack deaktiviert.
+
 ### Später (eigene Meilensteine, erst nach T0–T7 planen)
 - **SurfaceModel + Batch-Auswertung (Ur-Vision):** gefittete Ebenen als eigenständige
   Ergebnisobjekte mit Metadaten; "Evaluate All Seeds"-Workflow über alle Seeds.
 - **RelationGraph / Flächenbeziehungen (Ur-Vision):** Nachbarschaften, Winkel, Schnittkanten
   zwischen gefitteten Flächen; Fernziele Trimmen, Treppenerkennung, CAD-Export.
+  **Design-Constraint für RelationGraph/Verschnitt:** Quellenagnostisch: arbeitet auf einer
+  Menge planarer Entitäten unabhängig von deren Herkunft — SeededPlanePlugin (manuell,
+  wenige Flächen) und qRANSAC_SD-Ausgabe (automatisch, viele Flächen) sind gleichberechtigte
+  Zulieferer; keine Kopplung an SeededPlane-interne Datenstrukturen.
+- **Stab-/Profil-Tool:** Zwei Punkte → Profilvorschlag → extrudierter Körper →
+  Feinausrichtung. Bewusst ein separates künftiges Plugin, nicht Teil von SeededPlane.
 - **Pinsel-Selektion (Ur-Vision der Interaktion):** eigener Paint-Modus mit gesperrter
   Kamera; durch Hover-Vorschau deutlich weniger dringend, aber ursprünglich als
   Kerninteraktion gedacht — bei Wiederaufnahme qBroom-Drag-Pfad als Referenz.
