@@ -1,0 +1,132 @@
+#include "../include/PlanarEntityAdapter.h"
+
+#include <ccFacet.h>
+#include <ccPlane.h>
+#include <ccPolyline.h>
+
+#include <unordered_set>
+
+namespace PlanarEntityAdapter
+{
+	bool fromPlane(const ccPlane* plane, PlanarSurface& surface)
+	{
+		if (!plane)
+		{
+			return false;
+		}
+
+		const CCVector3 normal = plane->getNormal();
+		const CCVector3 center = plane->getCenter();
+
+		surface.normal = CCVector3d(normal.x, normal.y, normal.z);
+		surface.normal.normalize();
+		surface.d = surface.normal.dot(CCVector3d(center.x, center.y, center.z));
+
+		// Rectangle corners exactly as ccPlane::buildUp() creates them (A B C D =
+		// (-x,-y) (-x,+y) (+x,+y) (+x,-y) in local coordinates), mapped through the
+		// primitive's accumulated transformation.
+		const PointCoordinateType halfX = plane->getXWidth() / 2;
+		const PointCoordinateType halfY = plane->getYWidth() / 2;
+		const ccGLMatrix& trans = plane->getTransformation();
+
+		const CCVector3 localCorners[4] = {
+			CCVector3(-halfX, -halfY, 0),
+			CCVector3(-halfX, halfY, 0),
+			CCVector3(halfX, halfY, 0),
+			CCVector3(halfX, -halfY, 0),
+		};
+
+		surface.boundary.clear();
+		surface.boundary.reserve(4);
+		for (const CCVector3& local : localCorners)
+		{
+			const CCVector3 world = trans * local;
+			surface.boundary.emplace_back(world.x, world.y, world.z);
+		}
+
+		surface.sourceName = plane->getName().toStdString();
+		surface.id = static_cast<int>(plane->getUniqueID());
+		return true;
+	}
+
+	bool fromFacet(const ccFacet* facet, PlanarSurface& surface)
+	{
+		if (!facet)
+		{
+			return false;
+		}
+
+		const ccPolyline* contour = facet->getContour();
+		if (!contour || contour->size() < 3)
+		{
+			return false;
+		}
+
+		// [a,b,c,d] with ax+by+cz=d; (a,b,c) is unit (least-squares fit convention).
+		const PointCoordinateType* eq = facet->getPlaneEquation();
+		surface.normal = CCVector3d(eq[0], eq[1], eq[2]);
+		surface.normal.normalize();
+		surface.d = eq[3];
+
+		surface.boundary.clear();
+		surface.boundary.reserve(contour->size());
+		for (unsigned i = 0; i < contour->size(); ++i)
+		{
+			const CCVector3* p = contour->getPoint(i);
+			surface.boundary.emplace_back(p->x, p->y, p->z);
+		}
+
+		surface.sourceName = facet->getName().toStdString();
+		surface.id = static_cast<int>(facet->getUniqueID());
+		return true;
+	}
+
+	namespace
+	{
+		void collectRecursive(ccHObject* entity,
+		                      std::unordered_set<ccHObject*>& seen,
+		                      std::vector<CollectedEntity>& result)
+		{
+			if (!entity || seen.count(entity) != 0)
+			{
+				return;
+			}
+			seen.insert(entity);
+
+			if (entity->isKindOf(CC_TYPES::PLANE))
+			{
+				CollectedEntity collected;
+				collected.entity = entity;
+				if (fromPlane(static_cast<ccPlane*>(entity), collected.surface))
+				{
+					result.push_back(std::move(collected));
+				}
+			}
+			else if (entity->isA(CC_TYPES::FACET))
+			{
+				CollectedEntity collected;
+				collected.entity = entity;
+				if (fromFacet(static_cast<ccFacet*>(entity), collected.surface))
+				{
+					result.push_back(std::move(collected));
+				}
+			}
+
+			for (unsigned i = 0; i < entity->getChildrenNumber(); ++i)
+			{
+				collectRecursive(entity->getChild(i), seen, result);
+			}
+		}
+	}
+
+	std::vector<CollectedEntity> collect(const ccHObject::Container& selection)
+	{
+		std::vector<CollectedEntity> result;
+		std::unordered_set<ccHObject*> seen;
+		for (ccHObject* entity : selection)
+		{
+			collectRecursive(entity, seen, result);
+		}
+		return result;
+	}
+}
