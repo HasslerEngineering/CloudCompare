@@ -363,7 +363,9 @@ void SeededPlanePlugin::finalizeAndClose()
 
 	if (!m_seedManager.seeds().empty())
 	{
-		runFitForAllSeedsImpl(false);
+		// T20: only fit seeds without any result yet; kept or parameter-stale seeds keep
+		// their last visible plane untouched (see projectPlan.md T20).
+		runFitForAllSeedsImpl(false, /*onlyResultlessSeeds=*/true);
 		if (m_planeResultsRoot)
 		{
 			keepResults();
@@ -712,7 +714,7 @@ void SeededPlanePlugin::refitAllSeeds()
 	runFitForAllSeedsImpl(true);
 }
 
-void SeededPlanePlugin::runFitForAllSeedsImpl(bool forceRefit)
+void SeededPlanePlugin::runFitForAllSeedsImpl(bool forceRefit, bool onlyResultlessSeeds)
 {
 	if (m_seedManager.seeds().empty())
 	{
@@ -761,9 +763,19 @@ void SeededPlanePlugin::runFitForAllSeedsImpl(bool forceRefit)
 
 		const auto previousPlaneIt = std::find_if(previousPlanes.begin(), previousPlanes.end(),
 			[&seed](const FittedPlane& plane) { return plane.seedId == seed.id && plane.valid; });
-		if (!forceRefit && seed.fitted && paramsMatch
-			&& previousPlaneIt != previousPlanes.end()
-			&& m_planeEntitiesBySeed.find(seed.id) != m_planeEntitiesBySeed.end())
+
+		// T20: the close path's implicit fit (onlyResultlessSeeds) must never touch a seed
+		// that already has a result, whether it's still plugin-tracked or was handed off via
+		// Keep Results (which clears m_planeEntitiesBySeed but leaves seed.fitted/fitParameters
+		// untouched -- see projectPlan.md T19 "Duplikat-Raetsel"). Applying new parameters to a
+		// parameter-stale-but-fitted seed is exclusively the explicit buttons' job, so this mode
+		// ignores paramsMatch and the tracked-entity lookup entirely.
+		const bool skipSeed = onlyResultlessSeeds
+			? (seed.fitted && previousPlaneIt != previousPlanes.end())
+			: (!forceRefit && seed.fitted && paramsMatch
+				&& previousPlaneIt != previousPlanes.end()
+				&& m_planeEntitiesBySeed.find(seed.id) != m_planeEntitiesBySeed.end());
+		if (skipSeed)
 		{
 			m_fittedPlanes.push_back(*previousPlaneIt);
 			++keptCount;

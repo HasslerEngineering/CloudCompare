@@ -65,7 +65,12 @@ private:
 	std::vector<CCVector3> captureSeedFromAnchorPoint(ccPointCloud* cloud, const CCVector3& pickedPoint, double seedRadius, std::vector<unsigned>& pointIndices) const;
 	void runFitForAllSeeds();
 	void refitAllSeeds();
-	void runFitForAllSeedsImpl(bool forceRefit);
+	//! T20: onlyResultlessSeeds restricts the skip condition to seed.fitted alone (no
+	//! paramsMatch/tracked-entity check) -- used by the T17 close path so it never refits
+	//! a kept-and-untracked or merely parameter-stale seed. forceRefit and
+	//! onlyResultlessSeeds are mutually exclusive modes; the "Update Fits"/"Refit All"
+	//! buttons never pass onlyResultlessSeeds=true.
+	void runFitForAllSeedsImpl(bool forceRefit, bool onlyResultlessSeeds = false);
 	void clearSeeds();
 	void removeSeed(int seedId);
 	void keepResults();
