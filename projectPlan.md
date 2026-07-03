@@ -1,6 +1,6 @@
 # Projektplan: SeededPlanePlugin für CloudCompare
 
-Stand: 2026-07-02 · Ersetzt das alte Handoff-Dokument aus der ExamplePlugin-Phase (obsolet).
+Stand: 2026-07-03 (nach Validierung T6/T6b/T7) · Ersetzt das alte Handoff-Dokument aus der ExamplePlugin-Phase (obsolet).
 
 ---
 
@@ -28,7 +28,11 @@ mit kontrolliertem Vorgehen: kleine reversible Änderungen, klare Validierung, s
 Dokumentations- und Commit-Disziplin (Lehre aus Phase 1: alles landete in einem einzigen
 Commit `052333f9`, die Historie ist als Wissensquelle wertlos).
 
-## 2. Ist-Zustand (verifiziert durch Code-Analyse, Milestone 2.5)
+## 2. Ist-Zustand — HISTORISCH (Milestone 2.5, Stand vor T0–T7)
+
+**Hinweis:** Dieser Abschnitt beschreibt den Wiederaufnahme-Zustand vom 2026-07-02.
+Der aktuelle Funktionsumfang ergibt sich aus den ✅-Einträgen der Roadmap (Abschnitt 4);
+die "Fehlt"-Liste unten ist bis auf Pinsel-Selektion, Persistenz, Undo und Tests abgearbeitet.
 
 Ort: `plugins/core/Standard/SeededPlanePlugin` · Build-Flag: `PLUGIN_STANDARD_SEEDED_PLANE=ON` (default OFF)
 
@@ -135,12 +139,11 @@ RMS und Eigenwertverhältnis im Dialog. Nachbarschaftspunkte-Highlighting (im Pl
 (hoher RMS / schlechtes Eigenwertverhältnis) sichtbar, bevor geklickt wird; flüssiges
 Bewegen bleibt unbeeinträchtigt — manuell in qCC bestätigt (8 Checklistenpunkte).
 **Offen (Feinabstimmung, kein Blocker):** Warnschwellen (`kDwellRmsWarningFactor = 0.15f`,
-`kDwellEigenRatioWarningThreshold = 0.05f`) sind ein erster Richtwert. Außerdem hat der
-T5-Test ergeben, dass der T4b-Hover-Throttle-Wert (aktuell 50 ms) mit der zusätzlichen
-Dwell-Timer-Last erneut auf 30 ms zurückgestuft werden sollte — im nächsten Durchgang
-mitändern (siehe `AGENTS.md`, Hover-Vorschau-Fakten).
+`kDwellEigenRatioWarningThreshold = 0.05f`) sind ein erster Richtwert. Der Hover-Throttle
+wurde in der Batch-Session auf 30 ms gesetzt (Commit `1710c204`) und mit den
+T6/T7-Änderungen auf großer Wolke validiert.
 
-### T6 — Seed löschen — ✅ ERLEDIGT (2026-07-03, Build grün, Validierung ausstehend)
+### T6 — Seed löschen — ✅ ERLEDIGT (2026-07-03, validiert in qCC)
 Button "Remove Seed" (nur aktiv bei Tabellenselektion) entfernt Seed aus `SeedManager`,
 Marker (`SeedVisualizationManager` trackt Marker jetzt per Seed-ID in einer Map für
 gezieltes Entfernen) und ggf. `ccPlane`-Ergebnis-Ebene (Plugin trackt `seedId → ccPlane*`;
@@ -150,13 +153,13 @@ erneutes `applySeed()` je Seed) statt nur die Punkte des gelöschten Seeds zu in
 wegen "letzter gewinnt" könnten die sonst fälschlich einem verbleibenden Seed gehören.
 Seed-IDs bleiben stabil.
 
-### T6b — Keep Results — ✅ ERLEDIGT (2026-07-03, Build grün, Validierung ausstehend)
+### T6b — Keep Results — ✅ ERLEDIGT (2026-07-03, validiert in qCC)
 Button "Keep Results" (nur aktiv wenn Ergebnisse vorhanden) benennt den aktuellen
 "SeededPlane Results"-Knoten um (`SeededPlane Results (kept #<laufende Nr>)`) und setzt
 den internen Root-Zeiger sowie die Seed→Plane-Map zurück — Clear/Re-Fit fassen den Knoten
 danach nicht mehr an, der nächste Fit erzeugt einen frischen Results-Knoten.
 
-### T7 — Region Growing — ✅ ERLEDIGT (2026-07-03, Build grün, Validierung ausstehend)
+### T7 — Region Growing — ✅ ERLEDIGT (2026-07-03, validiert in qCC inkl. Zwei-Wände-Kernfall)
 `PlaneFitter` bestätigt frei von CloudCompare-/Qt-Abhängigkeiten (nur `<Jacobi.h>`,
 `<SquareMatrix.h>`, `<algorithm>`, `<cmath>` — reines CCCoreLib). Neue Klasse `RegionGrower`
 folgt demselben Muster: nur `CCCoreLib::DgmOctree` + `PlaneFitter`/`FittedPlane`, kein
@@ -172,9 +175,56 @@ Max-Punkte-Feld (0 = unbegrenzt). Bei erfolgreichem Wachstum ersetzen die gewach
 Punkte/Indizes `seed.points`/`seed.pointIndices` direkt, wodurch Tabellenpunktzahl,
 "Seed ID"-Farb-SF (erneutes `applySeed()`) und `ccPlane`-Ausdehnung automatisch die
 gewachsene Region widerspiegeln, ohne dass `createPlaneEntity()` angefasst werden musste.
-**Akzeptanz (fachlich, noch nicht am echten Zwei-Wände-Fall validiert):** Rückwand-Punkte
+**Akzeptanz (manuell validiert, inkl. Zwei-Wände-Kernfall):** Rückwand-Punkte
 bleiben außerhalb der Distanzschwelle draußen, da die Front nur über die Kugelnachbarschaft
 bereits akzeptierter Punkte wächst und die Lücke zwischen den Wänden nicht überspringt.
+
+### T9 — Region-Growing-Parameter-Rework (mittel)
+Nutzerfeedback nach T7-Validierung. Fünf zusammenhängende Änderungen:
+**(a) Wachstumsradius entkoppeln:** Der In-Ebene-Suchradius der FIFO-Front ist derzeit
+hart an den Seed-Radius gekoppelt. Neues Dialogfeld "Wachstumsradius" (0 = Seed-Radius
+verwenden), als eigener `RegionGrower`-Parameter. Motivation: großzügig in der Ebene
+suchen dürfen, ohne den Capture-Radius zu ändern.
+**(b) Schwelle klar benennen:** Die bestehende "Distanzschwelle" ist bereits der
+Punkt-zu-Ebene-Abstand entlang der Normalen — UI-Label und interne Benennung auf
+"Max. Normalabstand" ändern (Semantik unverändert). Zusammen mit (a) wird das
+Akzeptanzvolumen eine flache Scheibe (in der Ebene weit, senkrecht eng) — hält Kanten
+sauber, weil Punkte der Nachbarfläche am Kantenband nicht mehr eingesammelt werden.
+**(c) Max. Fläche statt Max. Punkte:** UI-Feld "Max. Fläche [Einheiten², bei Wolken in
+Metern = m²]" (0 = unbegrenzt) ersetzt das Max-Punkte-Feld. Definition: Fläche der
+2D-Bounding-Box der auf die aktuelle Fit-Ebene projizierten Regionspunkte — dieselbe
+Basis wie die spätere ccPlane-Ausdehnung, das Limit entspricht also dem sichtbaren
+Ergebnis. Inkrementell zwischen Refits erweitern, bei jedem Refit aus allen
+Regionspunkten neu berechnen (Ebenen-Frame ändert sich). Interner Iterations-/Punkte-
+Hardcap bleibt als Sicherheitsnetz bestehen (nicht mehr im UI).
+**(d) Idempotenz:** Original-Capture-Indizes in `SeedRegion` getrennt aufbewahren;
+Wachstum startet bei jedem "Run Fit" von der Original-Region, nicht von der zuvor
+gewachsenen — wiederholtes Fitten liefert identische Ergebnisse (T1-Designentscheidung
+"Replace-Semantik/Idempotenz" gilt damit auch für Growing).
+**(e) Auto-Schwellen-Anzeige statt Rückschreibung:** Der automatisch bestimmte
+Normalabstand wird nicht mehr ins Eingabefeld zurückgeschrieben (sonst erbt Seed 2
+stillschweigend die Schwelle von Seed 1), sondern nur als Anzeige-Label
+("zuletzt verwendet: …") dargestellt; Eingabefeld 0/Auto bleibt 0.
+**Akzeptanz:** Kantentest Wand/Boden: großer Wachstumsradius + enger Normalabstand →
+Region endet sauber an der Kante; Flächenlimit stoppt das Wachstum hart; doppeltes
+"Run Fit" ändert Punktzahl nicht mehr; Single-Shot (Checkbox aus) unverändert.
+
+### T10 — Unit-Tests für PlaneFitter und RegionGrower (mittel)
+Erst jetzt möglich, weil beide Klassen CC-/Qt-frei sind. Eigenständiges Test-Executable
+(neue CMake-Option `PLUGIN_STANDARD_SEEDED_PLANE_TESTS`, Default OFF), verlinkt nur
+CCCoreLib + die beiden Klassen — kein Qt, kein qCC, kein externes Test-Framework
+(schlichte Check-Helfer + Rückgabecode genügen, gern CTest-registriert).
+Synthetische Wolken als Testfälle: (1) perfekte Ebene → Normale exakt, RMS ≈ 0;
+(2) verrauschte Ebene → RMS ≈ Rauschamplitude, Eigenwertverhältnis klein;
+(3) zwei parallele Ebenen im Abstand > Normalabstand → Growing bleibt vollständig auf
+der Startseite; (4) 90°-Kante (zwei senkrechte Ebenen) mit großem Wachstumsradius und
+engem Normalabstand → kein Punkt der zweiten Ebene in der Region (testet T9 direkt);
+(5) Flächenlimit → Wachstum stoppt, Fläche ≤ Limit; (6) Idempotenz → zweiter Lauf von
+der Original-Region liefert identische Punktmenge.
+**Akzeptanz:** Tests bauen über die CMake-Option, laufen grün, und schlagen nachweislich
+fehl, wenn man eine Schwelle absichtlich verstellt (kurzer Negativ-Nachweis im Handoff).
+**Zweck:** Schwellen-Tuning und künftige Algorithmus-Änderungen ohne manuelle
+qCC-Validierungsrunden — der Mensch ist aktuell der Flaschenhals, nicht die Agent-Kapazität.
 
 ### Später (eigene Meilensteine, erst nach T0–T7 planen)
 - **SurfaceModel + Batch-Auswertung (Ur-Vision):** gefittete Ebenen als eigenständige
@@ -188,7 +238,8 @@ bereits akzeptierter Punkte wächst und die Lücke zwischen den Wänden nicht ü
 
 ## 5. Arbeitsweise (verbindlich)
 
-1. Ein Task pro Session, kein Scope-Creep. Erkenntnisse für spätere Tasks nur notieren.
+1. Tasks einzeln oder als Batch-Session gemäß Auftrag (verbindliche Details:
+   `AGENTS.md`, Arbeitsregel 1); kein Scope-Creep. Erkenntnisse für spätere Tasks nur notieren.
 2. Vor jeder Implementierung: betroffene Dateien lesen, Plan in 3–5 Sätzen formulieren,
    erst dann editieren.
 3. Nach jeder Implementierung: Build, manuelle Validierung in qCC (Mensch), Commit mit

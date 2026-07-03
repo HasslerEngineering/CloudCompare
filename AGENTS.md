@@ -141,13 +141,10 @@ da `ccOctree : public QObject, public CCCoreLib::DgmOctree`), ohne dass RegionGr
   Verarbeitungsrückstand laufen (spürbarer, mehrsekündiger Lag, der sich erst nach
   Mausstillstand auflöst). Fix: einfaches Zeit-Gate (`QElapsedTimer`, Event verwerfen wenn
   `elapsed() < X ms`) direkt im Hover-Slot, vor dem Pick.
-  **Feinabstimmung noch offen (Stand T5, 2026-07-03):** 30 ms wurde im T4b-Test noch als
-  spürbar nachlaufend beurteilt, 250 ms deutlich schlechter (sichtbares Abarbeiten
-  veralteter Zwischenpositionen); aktuell im Code auf 50 ms gesetzt. Nach dem T5-Test
-  (mit Dwell-Timer-Last zusätzlich zum Hover-Pfad) wurde 30 ms erneut als besser
-  empfunden als 50 ms. Wert ist als Konstante `kSeedPreviewMinIntervalMs` in
-  `SeededPlanePlugin.cpp` schnell änderbar — beim nächsten Durchgang neu bewerten/anpassen,
-  bevor eine feste Empfehlung hier eingetragen wird.
+  **Stand:** aktuell **30 ms** (`kSeedPreviewMinIntervalMs` in `SeededPlanePlugin.cpp`,
+  Commit `1710c204`), mit den T6/T7-Änderungen auf großer Wolke validiert. Empirische
+  Historie: 250 ms deutlich zu träge (sichtbares Abarbeiten veralteter Zwischenpositionen),
+  50 ms in Kombination mit der Dwell-Timer-Last schlechter als 30 ms.
   Regel für künftige Hover-Features mit Pick-pro-Event: Zeit-Gate von Anfang an einplanen,
   nicht erst bei spürbarem Lag nachrüsten.
 

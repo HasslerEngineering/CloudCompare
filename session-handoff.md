@@ -6,6 +6,40 @@ Roadmap: `projectPlan.md` · Agentenregeln: `AGENTS.md`
 
 ---
 
+## Eintrag 2026-07-03 — Validierung der Batch-Session + Planung T9/T10 (kein Code geändert)
+
+### Erledigt
+- **Manuelle qCC-Validierung der kompletten Batch-Session durch den Menschen:** alle
+  18 Checklistenpunkte (Tuning, T6, T6b, T7 inkl. Zwei-Wände-Kernfall Punkt 11 und
+  SF-Rebuild-Kernfall Punkt 3) bestanden. T6/T6b/T7 sind damit voll validiert
+  (in `projectPlan.md` nachgezogen).
+- Doku-Sync (Planungssession, extern): vier Drift-Punkte behoben — AGENTS.md
+  Throttle-Absatz (stand fälschlich noch auf "50 ms aktuell", Code ist seit `1710c204`
+  auf 30 ms), projectPlan.md Abschnitt 5 Regel 1 (Batch-Regel angeglichen),
+  T5-"Offen"-Hinweis (Throttle erledigt), Abschnitt 2 als historisch markiert.
+- Neue Tasks **T9** (Region-Growing-Parameter-Rework nach Nutzerfeedback:
+  Wachstumsradius entkoppeln, Schwelle als "Max. Normalabstand" benennen, Max. Fläche
+  statt Max. Punkte, Idempotenz via Original-Capture-Indizes, Auto-Schwelle als Anzeige
+  statt Rückschreibung) und **T10** (Unit-Tests PlaneFitter/RegionGrower, CC-frei)
+  in `projectPlan.md` spezifiziert.
+
+### Validiert
+- Siehe oben — gesamte Batch-Session in qCC bestätigt.
+
+### Befunde
+- Nutzerfeedback aus der T7-Praxis: In-Ebene-Suchradius und Normalabstand müssen
+  getrennt steuerbar sein (Kanten-Sauberkeit bei großem Suchradius); Flächenlimit ist
+  die praxisgerechtere Wachstumsgrenze als Punktzahl. → T9-Spec.
+
+### Offen
+- T9 und T10 (nächste Batch-Session).
+- Dwell-Warnschwellen (T5) weiterhin ungetunt — nach T10 per Test justierbar.
+
+### Nächster Schritt
+- Batch-Session T9 → T10 gemäß `projectPlan.md` Abschnitt 4.
+
+---
+
 ## Eintrag 2026-07-03 — Batch-Session: Tuning, T6, T6b, T7 (Region Growing)
 
 **Wichtig:** Dies ist eine Batch-Session gemäß der neuen Arbeitsregel in `AGENTS.md`
