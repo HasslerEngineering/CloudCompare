@@ -34,6 +34,13 @@ struct RelationParams
 	double coplanarDistanceTolerance = 0.02;
 	//! Edges shorter than this are discarded as numerical noise.
 	double minEdgeLength = 0.01;
+	//! Max distance a candidate three-plane corner point may have from any of its triple's
+	//! existing edges (point-to-segment distance) to be accepted. Also implicitly bounds how
+	//! far an edge can be extended in computeCornerPoints()'s stage 2.
+	double maxCornerDistance = 1.0;
+	//! Stage 2 of computeCornerPoints(): extend each intersecting pair's clipped edge toward
+	//! the nearest accepted corner point beyond either end. Never shortens an edge.
+	bool extendEdges = true;
 };
 
 enum class RelationType
@@ -62,6 +69,25 @@ struct PlaneRelation
 	CCVector3d edgeEnd;
 	CCVector3d edgeDirection;
 	double edgeLength = 0.0;
+
+	//! Set once at edge creation (M1 clipping), before any computeCornerPoints() stage-2
+	//! extension -- the final (possibly extended) length is edgeLength.
+	double clippedLength = 0.0;
+	//! Whether computeCornerPoints() moved edgeStart/edgeEnd outward to reach a corner.
+	bool extendedStart = false;
+	bool extendedEnd = false;
+};
+
+//! A validated three-plane intersection point (see RelationEngine::computeCornerPoints).
+struct CornerPoint
+{
+	CCVector3d position;
+	//! Indices into the input surface vector; always indexA < indexB < indexC.
+	int indexA = -1;
+	int indexB = -1;
+	int indexC = -1;
+	//! How many of the triple's three pairwise relations have hasEdge == true (2 or 3).
+	int edgeCount = 0;
 };
 
 namespace RelationEngine
@@ -73,4 +99,13 @@ namespace RelationEngine
 	//! Classifies and (for intersecting pairs) clips a single pair. Exposed for tests.
 	PlaneRelation computePairRelation(const PlanarSurface& a, const PlanarSurface& b,
 	                                  const RelationParams& params);
+
+	//! Computes validated three-plane corner points from already-computed pairwise
+	//! `relations` (as produced by computeRelations() on the same `surfaces`), and -- if
+	//! params.extendEdges -- extends each intersecting pair's edge outward to the nearest
+	//! accepted corner beyond either end (never shortens). Mutates `relations` in place
+	//! (edge geometry/extension flags only, never indices/type/angle/distance).
+	std::vector<CornerPoint> computeCornerPoints(const std::vector<PlanarSurface>& surfaces,
+	                                             std::vector<PlaneRelation>& relations,
+	                                             const RelationParams& params);
 }

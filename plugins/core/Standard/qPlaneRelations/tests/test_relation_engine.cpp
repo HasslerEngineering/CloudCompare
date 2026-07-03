@@ -50,6 +50,42 @@ namespace
 	{
 		return makeRect(CCVector3d(0, 0, 0), CCVector3d(0, 0, 1), CCVector3d(1, 0, 0), 2.0, 2.0, "floor");
 	}
+
+	//! R5 cube-corner fixtures: floor (z=0, full [-2,2]) meets wallSide (y=0 plane, x in
+	//! [-1,1]) and wallOther (x=0 plane, y in [-1,1]) at the origin. All three normals are
+	//! mutually orthogonal, so |det| = 1 -- always passes the corner degeneracy gate.
+	PlanarSurface makeWallSide(double zMin = 0.0, double zMax = 2.0)
+	{
+		const double zCenter = (zMin + zMax) / 2.0;
+		const double zHalf = (zMax - zMin) / 2.0;
+		return makeRect(CCVector3d(0, 0, zCenter), CCVector3d(0, 1, 0), CCVector3d(1, 0, 0), 1.0, zHalf, "wallSide");
+	}
+
+	PlanarSurface makeWallOther(double yMin, double yMax, double zMin = 0.0, double zMax = 2.0)
+	{
+		const double yCenter = (yMin + yMax) / 2.0;
+		const double yHalf = (yMax - yMin) / 2.0;
+		const double zCenter = (zMin + zMax) / 2.0;
+		const double zHalf = (zMax - zMin) / 2.0;
+		return makeRect(CCVector3d(0, yCenter, zCenter), CCVector3d(1, 0, 0), CCVector3d(0, 1, 0), yHalf, zHalf, "wallOther");
+	}
+
+	//! Finds the relation for the pair (a,b) (by boundary/name-independent surface index) in a
+	//! `computeRelations()` result -- tests pass surfaces in a known order, so indices are
+	//! simply the position in that input vector.
+	const PlaneRelation* findRelation(const std::vector<PlaneRelation>& relations, int a, int b)
+	{
+		const int lo = std::min(a, b);
+		const int hi = std::max(a, b);
+		for (const PlaneRelation& r : relations)
+		{
+			if (r.indexA == lo && r.indexB == hi)
+			{
+				return &r;
+			}
+		}
+		return nullptr;
+	}
 }
 
 // Spec test case 4 (written first on purpose): the intersection line runs through the
@@ -242,4 +278,260 @@ TEST_CASE(RelationEngine_NonConvexBoundary_ConvexHullInterval)
 	    (approxVec(relation.edgeStart, CCVector3d(0, 2.5, 0)) &&
 	     approxVec(relation.edgeEnd, CCVector3d(2.5, 0, 0)));
 	CHECK(matches, "edge endpoints must span the outer crossings");
+}
+
+// --- R5: corner points + edge extension --------------------------------------------------
+
+// E1: cube corner, full contact -- three mutually orthogonal squares meeting exactly at the
+// origin. Exactly one corner, edgeCount 3, no extension anywhere (two of the three edges
+// already contain the corner as an *interior* point, the third has it exactly at one end).
+TEST_CASE(RelationEngine_CubeCorner_FullContact_SingleCornerNoExtension)
+{
+	const PlanarSurface floor = makeFloor();
+	const PlanarSurface wallSide = makeWallSide();
+	const PlanarSurface wallOther = makeWallOther(-1.0, 1.0);
+
+	std::vector<PlaneRelation> relations =
+	    RelationEngine::computeRelations({ floor, wallSide, wallOther }, defaultParams());
+	const std::vector<CornerPoint> corners =
+	    RelationEngine::computeCornerPoints({ floor, wallSide, wallOther }, relations, defaultParams());
+
+	CHECK(corners.size() == 1, "exactly one corner expected, got " << corners.size());
+	CHECK(approxVec(corners[0].position, CCVector3d(0, 0, 0)), "corner at the origin");
+	CHECK(corners[0].edgeCount == 3, "all three pairs have real contact, got " << corners[0].edgeCount);
+
+	const PlaneRelation* floorWallSide = findRelation(relations, 0, 1);
+	const PlaneRelation* floorWallOther = findRelation(relations, 0, 2);
+	const PlaneRelation* wallWall = findRelation(relations, 1, 2);
+	CHECK(floorWallSide && floorWallSide->hasEdge && !floorWallSide->extendedStart && !floorWallSide->extendedEnd,
+	      "floor-wallSide edge must stay exactly as clipped");
+	CHECK(floorWallOther && floorWallOther->hasEdge && !floorWallOther->extendedStart && !floorWallOther->extendedEnd,
+	      "floor-wallOther edge must stay exactly as clipped");
+	CHECK(wallWall && wallWall->hasEdge && !wallWall->extendedStart && !wallWall->extendedEnd,
+	      "wallSide-wallOther edge must stay exactly as clipped (corner exactly at its end)");
+	CHECK(approx(floorWallSide->edgeLength, floorWallSide->clippedLength), "no extension: length == clippedLength");
+	CHECK(approx(floorWallOther->edgeLength, floorWallOther->clippedLength), "no extension: length == clippedLength");
+	CHECK(approx(wallWall->edgeLength, wallWall->clippedLength), "no extension: length == clippedLength");
+}
+
+// E2: incomplete wall -- wallOther is shortened along its own edge direction (y in [0.2,1]
+// instead of [-1,1]), so the floor-wallOther edge stops 0.2 short of the corner. The corner is
+// still accepted (topological gate: floor-wallSide and floor-wallOther both have edges) and the
+// affected edge is extended to reach it; the unaffected floor-wallSide edge is untouched.
+TEST_CASE(RelationEngine_IncompleteWall_CornerAcceptedAndEdgeExtended)
+{
+	const PlanarSurface floor = makeFloor();
+	const PlanarSurface wallSide = makeWallSide();
+	const PlanarSurface wallOther = makeWallOther(0.2, 1.0);
+
+	std::vector<PlaneRelation> relations =
+	    RelationEngine::computeRelations({ floor, wallSide, wallOther }, defaultParams());
+	const std::vector<CornerPoint> corners =
+	    RelationEngine::computeCornerPoints({ floor, wallSide, wallOther }, relations, defaultParams());
+
+	CHECK(corners.size() == 1, "corner must still be accepted, got " << corners.size());
+	CHECK(approxVec(corners[0].position, CCVector3d(0, 0, 0)), "corner at the origin");
+	CHECK(corners[0].edgeCount == 2, "only floor-wallSide and floor-wallOther have contact, got " << corners[0].edgeCount);
+
+	const PlaneRelation* floorWallOther = findRelation(relations, 0, 2);
+	CHECK(floorWallOther && floorWallOther->hasEdge, "floor-wallOther must have an edge");
+	CHECK(approx(floorWallOther->clippedLength, 0.8), "pre-extension length 0.8, got " << floorWallOther->clippedLength);
+	CHECK(approx(floorWallOther->edgeLength, 1.0), "extended to reach the corner, got " << floorWallOther->edgeLength);
+	CHECK(floorWallOther->extendedStart != floorWallOther->extendedEnd, "exactly one end must be extended");
+	const bool reachesCorner = approxVec(floorWallOther->edgeStart, CCVector3d(0, 0, 0)) ||
+	                           approxVec(floorWallOther->edgeEnd, CCVector3d(0, 0, 0));
+	CHECK(reachesCorner, "one endpoint must now be exactly the corner");
+
+	const PlaneRelation* floorWallSide = findRelation(relations, 0, 1);
+	CHECK(floorWallSide && !floorWallSide->extendedStart && !floorWallSide->extendedEnd,
+	      "floor-wallSide already contains the corner as an interior point -- must stay untouched");
+	CHECK(approx(floorWallSide->edgeLength, floorWallSide->clippedLength), "floor-wallSide length unchanged");
+}
+
+// E3: degenerate triple -- three planes sharing one common intersection line (the z-axis,
+// "book pages" opened at different angles). All three normals are coplanar (zero z-component),
+// so |det| == 0 even though all three pairs individually have real edges (edgeCount would be 3
+// if the topological gate were checked alone) -- no unique corner exists.
+TEST_CASE(RelationEngine_DegenerateTriple_CommonLine_NoCorner)
+{
+	PlanarSurface planeY0 = makeRect(CCVector3d(0, 0, 1), CCVector3d(0, 1, 0), CCVector3d(1, 0, 0), 1.0, 1.0);
+	PlanarSurface planeX0 = makeRect(CCVector3d(0, 0, 1), CCVector3d(1, 0, 0), CCVector3d(0, 1, 0), 1.0, 1.0);
+	PlanarSurface planeXY = makeRect(CCVector3d(0, 0, 1), CCVector3d(1, -1, 0), CCVector3d(1, 1, 0), 1.0, 1.0);
+
+	std::vector<PlaneRelation> relations =
+	    RelationEngine::computeRelations({ planeY0, planeX0, planeXY }, defaultParams());
+	const std::vector<CornerPoint> corners =
+	    RelationEngine::computeCornerPoints({ planeY0, planeX0, planeXY }, relations, defaultParams());
+
+	CHECK(corners.empty(), "coplanar normals (common line) must fail the determinant gate, got " << corners.size());
+}
+
+// E4: two parallel planes (A,B) plus a querende plane C that touches both (edges A-C and B-C
+// exist, satisfying the topological gate on its own) -- the determinant gate must still reject,
+// since two of the three normals are parallel (linearly dependent rows).
+TEST_CASE(RelationEngine_ParallelPairInTriple_DetGateRejectsDespiteEdges)
+{
+	const PlanarSurface floorA = makeFloor();
+	const PlanarSurface ceilingB =
+	    makeRect(CCVector3d(0, 0, 5), CCVector3d(0, 0, 1), CCVector3d(1, 0, 0), 2.0, 2.0);
+	// Tall wall spanning z in [-0.5, 5.5]: reaches both A (z=0) and B (z=5) with real contact.
+	const PlanarSurface wallC = makeWallSide(-0.5, 5.5);
+
+	std::vector<PlaneRelation> relations =
+	    RelationEngine::computeRelations({ floorA, ceilingB, wallC }, defaultParams());
+	const PlaneRelation* ac = findRelation(relations, 0, 2);
+	const PlaneRelation* bc = findRelation(relations, 1, 2);
+	CHECK(ac && ac->hasEdge, "A-C must have real contact (topological gate precondition)");
+	CHECK(bc && bc->hasEdge, "B-C must have real contact (topological gate precondition)");
+
+	const std::vector<CornerPoint> corners =
+	    RelationEngine::computeCornerPoints({ floorA, ceilingB, wallC }, relations, defaultParams());
+	CHECK(corners.empty(), "parallel A/B must fail the determinant gate despite 2 real edges, got " << corners.size());
+}
+
+// E5: only one real edge in the triple (the third surface is far away, its pairings have no
+// edge) -- the topological gate (>= 2 edges) must reject, independent of the determinant.
+TEST_CASE(RelationEngine_OnlyOneRealEdge_TopologicalGateRejects)
+{
+	const PlanarSurface floor = makeFloor();
+	const PlanarSurface wallSide = makeWallSide();
+	// Small square far away, orientation unrelated to floor/wallSide (not parallel to either).
+	const CCVector3d farNormal(1.0 / std::sqrt(3.0), 1.0 / std::sqrt(3.0), 1.0 / std::sqrt(3.0));
+	const PlanarSurface farAway = makeRect(CCVector3d(50, 50, 50), farNormal, CCVector3d(1, -1, 0), 1.0, 1.0);
+
+	std::vector<PlaneRelation> relations =
+	    RelationEngine::computeRelations({ floor, wallSide, farAway }, defaultParams());
+	const PlaneRelation* floorWallSide = findRelation(relations, 0, 1);
+	CHECK(floorWallSide && floorWallSide->hasEdge, "floor-wallSide must have real contact");
+
+	const std::vector<CornerPoint> corners =
+	    RelationEngine::computeCornerPoints({ floor, wallSide, farAway }, relations, defaultParams());
+	CHECK(corners.empty(), "only 1 of 3 pairs has an edge -- topological gate must reject, got " << corners.size());
+}
+
+// E6: MaxCornerDistance positive/negative pair. wallOther is shortened so the floor-wallOther
+// edge's near end sits 1.05 units from the corner -- rejected at the default threshold (1.0),
+// accepted once the threshold is raised past 1.05.
+TEST_CASE(RelationEngine_MaxCornerDistance_PositiveNegativePair)
+{
+	const PlanarSurface floor = makeFloor();
+	const PlanarSurface wallSide = makeWallSide();
+	const PlanarSurface wallOther = makeWallOther(1.05, 2.0);
+
+	{
+		std::vector<PlaneRelation> relations =
+		    RelationEngine::computeRelations({ floor, wallSide, wallOther }, defaultParams());
+		const std::vector<CornerPoint> corners =
+		    RelationEngine::computeCornerPoints({ floor, wallSide, wallOther }, relations, defaultParams());
+		CHECK(corners.empty(), "default maxCornerDistance (1.0) must reject a 1.05 gap, got " << corners.size());
+	}
+	{
+		RelationParams params = defaultParams();
+		params.maxCornerDistance = 1.1;
+		std::vector<PlaneRelation> relations =
+		    RelationEngine::computeRelations({ floor, wallSide, wallOther }, params);
+		const std::vector<CornerPoint> corners =
+		    RelationEngine::computeCornerPoints({ floor, wallSide, wallOther }, relations, params);
+		CHECK(corners.size() == 1, "raised threshold (1.1) must accept the 1.05 gap");
+	}
+}
+
+// E7: a wall-wall edge that is shared by two triples (floor+walls at the bottom, ceiling+walls
+// at the top) -- both ends of the wallSide-wallOther edge are short of their respective corner
+// and must be extended independently, one at each end.
+TEST_CASE(RelationEngine_SharedWallWallEdge_ExtendedAtBothEnds)
+{
+	const PlanarSurface floor = makeFloor();
+	const PlanarSurface ceiling =
+	    makeRect(CCVector3d(0, 0, 2), CCVector3d(0, 0, 1), CCVector3d(1, 0, 0), 2.0, 2.0);
+	const PlanarSurface wallSide = makeWallSide(-0.5, 2.5);
+	// wallOther only spans z in [0.3,1.7] -- short of both the floor corner (z=0) and the
+	// ceiling corner (z=2), so it never touches floor or ceiling directly.
+	const PlanarSurface wallOther = makeWallOther(-1.0, 1.0, 0.3, 1.7);
+
+	std::vector<PlanarSurface> surfaces = { floor, ceiling, wallSide, wallOther };
+	std::vector<PlaneRelation> relations = RelationEngine::computeRelations(surfaces, defaultParams());
+	const std::vector<CornerPoint> corners =
+	    RelationEngine::computeCornerPoints(surfaces, relations, defaultParams());
+
+	CHECK(corners.size() == 2, "bottom (floor,wallSide,wallOther) and top (ceiling,wallSide,wallOther), got " << corners.size());
+
+	const PlaneRelation* wallWall = findRelation(relations, 2, 3);
+	CHECK(wallWall && wallWall->hasEdge, "wallSide-wallOther must have an edge");
+	CHECK(approx(wallWall->clippedLength, 1.4), "pre-extension length 1.4, got " << wallWall->clippedLength);
+	CHECK(wallWall->extendedStart && wallWall->extendedEnd, "both ends must be extended (two independent corners)");
+	CHECK(approx(wallWall->edgeLength, 2.0), "extended to span the full floor-to-ceiling height, got " << wallWall->edgeLength);
+	const bool spansFloorToCeiling =
+	    (approxVec(wallWall->edgeStart, CCVector3d(0, 0, 0)) && approxVec(wallWall->edgeEnd, CCVector3d(0, 0, 2))) ||
+	    (approxVec(wallWall->edgeStart, CCVector3d(0, 0, 2)) && approxVec(wallWall->edgeEnd, CCVector3d(0, 0, 0)));
+	CHECK(spansFloorToCeiling, "endpoints must be exactly the two corners");
+
+	// The floor-wallSide / ceiling-wallSide edges already contain their corner as an interior
+	// point (wallSide spans the full height) -- must remain untouched.
+	const PlaneRelation* floorWallSide = findRelation(relations, 0, 2);
+	const PlaneRelation* ceilingWallSide = findRelation(relations, 1, 2);
+	CHECK(floorWallSide && !floorWallSide->extendedStart && !floorWallSide->extendedEnd, "floor-wallSide untouched");
+	CHECK(ceilingWallSide && !ceilingWallSide->extendedStart && !ceilingWallSide->extendedEnd, "ceiling-wallSide untouched");
+}
+
+// E8: corner point strictly interior to an edge's interval -- must never shorten it. Reuses the
+// cube-corner fixture, where the floor-wallSide and floor-wallOther edges already contain the
+// corner as an interior point (t = 1 out of length 2), and asserts that explicitly.
+TEST_CASE(RelationEngine_CornerInsideInterval_NeverShortens)
+{
+	const PlanarSurface floor = makeFloor();
+	const PlanarSurface wallSide = makeWallSide();
+	const PlanarSurface wallOther = makeWallOther(-1.0, 1.0);
+
+	std::vector<PlaneRelation> relations =
+	    RelationEngine::computeRelations({ floor, wallSide, wallOther }, defaultParams());
+	RelationEngine::computeCornerPoints({ floor, wallSide, wallOther }, relations, defaultParams());
+
+	const PlaneRelation* floorWallSide = findRelation(relations, 0, 1);
+	const PlaneRelation* floorWallOther = findRelation(relations, 0, 2);
+	CHECK(floorWallSide && approx(floorWallSide->edgeLength, 2.0) && !floorWallSide->extendedStart && !floorWallSide->extendedEnd,
+	      "interior corner must not change floor-wallSide's length");
+	CHECK(floorWallOther && approx(floorWallOther->edgeLength, 2.0) && !floorWallOther->extendedStart && !floorWallOther->extendedEnd,
+	      "interior corner must not change floor-wallOther's length");
+}
+
+// E9: extendEdges = false -- corners are still computed, but edges stay exactly as M1-clipped.
+TEST_CASE(RelationEngine_ExtendEdgesDisabled_EdgesStayClipped)
+{
+	const PlanarSurface floor = makeFloor();
+	const PlanarSurface wallSide = makeWallSide();
+	const PlanarSurface wallOther = makeWallOther(0.2, 1.0);
+
+	RelationParams params = defaultParams();
+	params.extendEdges = false;
+	std::vector<PlaneRelation> relations =
+	    RelationEngine::computeRelations({ floor, wallSide, wallOther }, params);
+	const std::vector<CornerPoint> corners =
+	    RelationEngine::computeCornerPoints({ floor, wallSide, wallOther }, relations, params);
+
+	CHECK(corners.size() == 1, "corners must still be computed with the flag off");
+
+	const PlaneRelation* floorWallOther = findRelation(relations, 0, 2);
+	CHECK(floorWallOther && approx(floorWallOther->edgeLength, 0.8), "edge stays at the M1-clipped length, got " << floorWallOther->edgeLength);
+	CHECK(!floorWallOther->extendedStart && !floorWallOther->extendedEnd, "no extension flags set when the flag is off");
+	CHECK(approx(floorWallOther->edgeLength, floorWallOther->clippedLength), "length == clippedLength when disabled");
+}
+
+// Negative-proof companion (R5): tighten maxCornerDistance below the E2 gap (0.2) so the
+// otherwise-accepted incomplete-wall corner is rejected -- proves the test actually exercises
+// the distance gate rather than always passing.
+TEST_CASE(RelationEngine_R5NegativeProof_TightMaxCornerDistanceRejects)
+{
+	const PlanarSurface floor = makeFloor();
+	const PlanarSurface wallSide = makeWallSide();
+	const PlanarSurface wallOther = makeWallOther(0.2, 1.0);
+
+	RelationParams params = defaultParams();
+	params.maxCornerDistance = 0.1; // < the 0.2 gap in the E2 fixture
+	std::vector<PlaneRelation> relations =
+	    RelationEngine::computeRelations({ floor, wallSide, wallOther }, params);
+	const std::vector<CornerPoint> corners =
+	    RelationEngine::computeCornerPoints({ floor, wallSide, wallOther }, relations, params);
+
+	CHECK(corners.empty(), "maxCornerDistance=0.1 must reject the 0.2 gap (negative proof)");
 }

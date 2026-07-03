@@ -3,12 +3,22 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <unordered_map>
 
 namespace
 {
 	constexpr double kPi = 3.14159265358979323846;
 	//! Guard against degenerate geometry (near-zero normals, near-parallel line solves).
 	constexpr double kDegenerateEpsilon = 1e-12;
+	//! R5: numeric non-degeneracy gate for three-plane intersections. |det(N_A,N_B,N_C)|
+	//! (normals normalized) must reach at least this value; catches both near-parallel pairs
+	//! within the triple and three normals that are merely coplanar (e.g. three planes
+	//! sharing one common intersection line -- "book pages" -- have no unique corner).
+	constexpr double kCornerDegenerateDetThreshold = 0.01;
+	//! R5: tolerance for "is this corner parameter within the existing edge interval, or
+	//! strictly beyond it" -- keeps an exactly-at-the-boundary corner from being reclassified
+	//! as "beyond" by floating-point noise (which would trigger a spurious extension).
+	constexpr double kExtensionEpsilon = 1e-9;
 
 	struct Vec2
 	{
@@ -164,6 +174,27 @@ namespace
 
 		return interval;
 	}
+
+	//! Minimal distance from point `p` to the 3D segment [a,b].
+	double distancePointToSegment(const CCVector3d& p, const CCVector3d& a, const CCVector3d& b)
+	{
+		const CCVector3d ab = b - a;
+		const double abLengthSq = ab.dot(ab);
+		double t = 0.0;
+		if (abLengthSq > kDegenerateEpsilon)
+		{
+			t = (p - a).dot(ab) / abLengthSq;
+			t = std::max(0.0, std::min(1.0, t));
+		}
+		const CCVector3d closest = a + ab * t;
+		return (p - closest).norm();
+	}
+
+	//! Flat key for an (i,j) pair with i<j, for the relation lookup map in computeCornerPoints.
+	inline uint64_t pairKey(int i, int j)
+	{
+		return (static_cast<uint64_t>(i) << 32) | static_cast<uint32_t>(j);
+	}
 }
 
 namespace RelationEngine
@@ -240,6 +271,7 @@ namespace RelationEngine
 		relation.edgeEnd = linePoint + dir * tMax;
 		relation.edgeDirection = dir;
 		relation.edgeLength = length;
+		relation.clippedLength = length;
 		return relation;
 	}
 
@@ -316,5 +348,177 @@ namespace RelationEngine
 		}
 
 		return relations;
+	}
+
+	std::vector<CornerPoint> computeCornerPoints(const std::vector<PlanarSurface>& surfaces,
+	                                             std::vector<PlaneRelation>& relations,
+	                                             const RelationParams& params)
+	{
+		std::vector<CornerPoint> corners;
+		const size_t count = surfaces.size();
+		if (count < 3)
+		{
+			return corners;
+		}
+
+		// Lookup relations by (i,j), i<j -- computeRelations() produces exactly one entry per
+		// pair, but we don't assume a specific ordering here (defensive against future callers
+		// passing a filtered/reordered relations vector).
+		std::unordered_map<uint64_t, size_t> relationByPair;
+		relationByPair.reserve(relations.size());
+		for (size_t r = 0; r < relations.size(); ++r)
+		{
+			relationByPair[pairKey(relations[r].indexA, relations[r].indexB)] = r;
+		}
+
+		// Stage 1: validated three-plane corner points.
+		for (size_t i = 0; i + 2 < count; ++i)
+		{
+			CCVector3d nA = surfaces[i].normal;
+			nA.normalize();
+
+			for (size_t j = i + 1; j + 1 < count; ++j)
+			{
+				CCVector3d nB = surfaces[j].normal;
+				nB.normalize();
+
+				for (size_t k = j + 1; k < count; ++k)
+				{
+					CCVector3d nC = surfaces[k].normal;
+					nC.normalize();
+
+					// Gate 1: numeric non-degeneracy (also catches any two parallel normals
+					// within the triple, since that makes two rows linearly dependent).
+					const double det = nA.dot(nB.cross(nC));
+					if (std::fabs(det) < kCornerDegenerateDetThreshold)
+					{
+						continue;
+					}
+
+					// Gate 2: topological plausibility -- at least 2 of the 3 pairs must have
+					// a real edge (proof of actual surface contact). Deliberately not gated on
+					// polygon proximity: the use case is exactly the corner *beyond*
+					// incompletely grown polygons.
+					const auto itAB = relationByPair.find(pairKey(static_cast<int>(i), static_cast<int>(j)));
+					const auto itAC = relationByPair.find(pairKey(static_cast<int>(i), static_cast<int>(k)));
+					const auto itBC = relationByPair.find(pairKey(static_cast<int>(j), static_cast<int>(k)));
+					const bool hasAB = itAB != relationByPair.end() && relations[itAB->second].hasEdge;
+					const bool hasAC = itAC != relationByPair.end() && relations[itAC->second].hasEdge;
+					const bool hasBC = itBC != relationByPair.end() && relations[itBC->second].hasEdge;
+					const int edgeCount = (hasAB ? 1 : 0) + (hasAC ? 1 : 0) + (hasBC ? 1 : 0);
+					if (edgeCount < 2)
+					{
+						continue;
+					}
+
+					// Three-plane intersection point (Cramer's rule via cross products),
+					// following the same equation convention as PlanarSurface::d
+					// (normal . x = d).
+					const double dA = surfaces[i].d;
+					const double dB = surfaces[j].d;
+					const double dC = surfaces[k].d;
+					const CCVector3d position =
+					    (nB.cross(nC) * dA + nC.cross(nA) * dB + nA.cross(nB) * dC) / det;
+
+					// Gate 3: distance sanity against every existing edge of this triple.
+					bool withinDistance = true;
+					if (hasAB)
+					{
+						const PlaneRelation& r = relations[itAB->second];
+						withinDistance &= distancePointToSegment(position, r.edgeStart, r.edgeEnd) <= params.maxCornerDistance;
+					}
+					if (hasAC)
+					{
+						const PlaneRelation& r = relations[itAC->second];
+						withinDistance &= distancePointToSegment(position, r.edgeStart, r.edgeEnd) <= params.maxCornerDistance;
+					}
+					if (hasBC)
+					{
+						const PlaneRelation& r = relations[itBC->second];
+						withinDistance &= distancePointToSegment(position, r.edgeStart, r.edgeEnd) <= params.maxCornerDistance;
+					}
+					if (!withinDistance)
+					{
+						continue;
+					}
+
+					CornerPoint corner;
+					corner.position = position;
+					corner.indexA = static_cast<int>(i);
+					corner.indexB = static_cast<int>(j);
+					corner.indexC = static_cast<int>(k);
+					corner.edgeCount = edgeCount;
+					corners.push_back(corner);
+				}
+			}
+		}
+
+		// Stage 2: extend each intersecting edge outward to the nearest accepted corner
+		// beyond either end. Never shortens (a corner within the interval is a no-op).
+		if (params.extendEdges)
+		{
+			for (PlaneRelation& relation : relations)
+			{
+				if (!relation.hasEdge)
+				{
+					continue;
+				}
+
+				bool extendStart = false;
+				double bestStartT = 0.0;
+				bool extendEnd = false;
+				double bestEndT = relation.edgeLength;
+
+				for (const CornerPoint& corner : corners)
+				{
+					const bool referencesPair =
+					    (corner.indexA == relation.indexA || corner.indexB == relation.indexA || corner.indexC == relation.indexA)
+					    && (corner.indexA == relation.indexB || corner.indexB == relation.indexB || corner.indexC == relation.indexB);
+					if (!referencesPair)
+					{
+						continue;
+					}
+
+					// Corner points lie exactly on this pair's intersection line by
+					// construction, so a direct projection onto edgeDirection is exact.
+					const double t = (corner.position - relation.edgeStart).dot(relation.edgeDirection);
+					if (t < -kExtensionEpsilon)
+					{
+						if (!extendStart || t > bestStartT)
+						{
+							bestStartT = t;
+							extendStart = true;
+						}
+					}
+					else if (t > relation.edgeLength + kExtensionEpsilon)
+					{
+						if (!extendEnd || t < bestEndT)
+						{
+							bestEndT = t;
+							extendEnd = true;
+						}
+					}
+				}
+
+				if (extendStart || extendEnd)
+				{
+					const CCVector3d originalStart = relation.edgeStart;
+					const CCVector3d dir = relation.edgeDirection;
+					if (extendStart)
+					{
+						relation.edgeStart = originalStart + dir * bestStartT;
+						relation.extendedStart = true;
+					}
+					if (extendEnd)
+					{
+						relation.edgeEnd = originalStart + dir * bestEndT;
+						relation.extendedEnd = true;
+					}
+					relation.edgeLength = (relation.edgeEnd - relation.edgeStart).norm();
+				}
+			}
+		}
+
+		return corners;
 	}
 }
