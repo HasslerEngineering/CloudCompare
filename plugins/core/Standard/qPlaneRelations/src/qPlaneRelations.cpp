@@ -92,15 +92,25 @@ void qPlaneRelations::doAction()
 	if (!m_dialog)
 	{
 		m_dialog = new PlaneRelationsDialog(m_app->getMainWindow());
+		connect(m_dialog, &PlaneRelationsDialog::computeRequested, this, &qPlaneRelations::onComputeRequested);
 	}
 
-	// R3: run with engine defaults. R4 wires the dialog's parameter fields and the
-	// "Compute Relations" button to this same pipeline.
-	computeAndBuildResults(RelationParams{});
+	// Initial run with the dialog's current (default) parameters; "Compute Relations"
+	// re-runs with whatever the user has changed since.
+	computeAndBuildResults(m_dialog->relationParams());
 
 	m_dialog->show();
 	m_dialog->raise();
 	m_dialog->activateWindow();
+}
+
+void qPlaneRelations::onComputeRequested()
+{
+	if (!m_dialog)
+	{
+		return;
+	}
+	computeAndBuildResults(m_dialog->relationParams());
 }
 
 ccPolyline* qPlaneRelations::createEdgeEntity(const PlaneRelation& relation,
@@ -192,21 +202,41 @@ void qPlaneRelations::computeAndBuildResults(const RelationParams& params)
 
 	ccHObject* root = new ccHObject("Plane Relations");
 	int edgeCount = 0;
+	std::vector<RelationTableRow> tableRows;
+	tableRows.reserve(relations.size());
 	for (const PlaneRelation& relation : relations)
 	{
+		const QString nameA = collected[relation.indexA].entity->getName();
+		const QString nameB = collected[relation.indexB].entity->getName();
+
+		RelationTableRow row;
+		row.nameA = nameA;
+		row.nameB = nameB;
+		row.type = relation.type;
+		row.angleDeg = relation.angleDeg;
+		row.hasDistance = (relation.type != RelationType::Intersecting);
+		row.distance = relation.distance;
+		row.hasEdge = relation.hasEdge;
+		row.edgeLength = relation.edgeLength;
+		row.orthogonal = relation.orthogonal;
+		tableRows.push_back(row);
+
 		if (!relation.hasEdge)
 		{
 			continue;
 		}
 
-		const QString nameA = collected[relation.indexA].entity->getName();
-		const QString nameB = collected[relation.indexB].entity->getName();
 		ccPolyline* edge = createEdgeEntity(relation, nameA, nameB);
 		if (edge)
 		{
 			root->addChild(edge);
 			++edgeCount;
 		}
+	}
+
+	if (m_dialog)
+	{
+		m_dialog->setRelationRows(tableRows);
 	}
 
 	QVariantMap rootMetadata;
@@ -220,13 +250,14 @@ void qPlaneRelations::computeAndBuildResults(const RelationParams& params)
 	m_app->addToDB(root);
 	m_resultsRoot = root;
 
-	ccLog::Print(QString("[qPlaneRelations] %1 entities, %2 pairs, %3 edges.")
+	// Status line wording per projectPlan.md Abschnitt 5/R4: "N Entitaeten, M Paare, K Kanten".
+	ccLog::Print(QString("[qPlaneRelations] %1 Entitaeten, %2 Paare, %3 Kanten.")
 	                 .arg(collected.size())
 	                 .arg(relations.size())
 	                 .arg(edgeCount));
 	if (m_dialog)
 	{
 		m_dialog->setStatusMessage(
-		    tr("%1 entities, %2 pairs, %3 edges.").arg(collected.size()).arg(relations.size()).arg(edgeCount));
+		    tr("%1 Entitaeten, %2 Paare, %3 Kanten.").arg(collected.size()).arg(relations.size()).arg(edgeCount));
 	}
 }

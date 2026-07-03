@@ -1,19 +1,131 @@
 #include "../include/PlaneRelationsDialog.h"
 
+#include <QDoubleSpinBox>
+#include <QFormLayout>
+#include <QHBoxLayout>
+#include <QHeaderView>
 #include <QLabel>
+#include <QPushButton>
+#include <QTableWidget>
+#include <QTableWidgetItem>
 #include <QVBoxLayout>
 
+namespace
+{
+	enum Column
+	{
+		ColumnA = 0,
+		ColumnB,
+		ColumnType,
+		ColumnAngle,
+		ColumnDistance,
+		ColumnEdgeLength,
+		ColumnOrthogonal,
+		ColumnCount
+	};
+
+	QString typeToString(RelationType type)
+	{
+		switch (type)
+		{
+		case RelationType::Coplanar:
+			return QObject::tr("Coplanar");
+		case RelationType::Parallel:
+			return QObject::tr("Parallel");
+		case RelationType::Intersecting:
+		default:
+			return QObject::tr("Intersecting");
+		}
+	}
+
+	QDoubleSpinBox* makeToleranceSpinBox(QWidget* parent, double defaultValue, double maxValue)
+	{
+		QDoubleSpinBox* spin = new QDoubleSpinBox(parent);
+		spin->setDecimals(4);
+		spin->setRange(0.0, maxValue);
+		spin->setSingleStep(0.01);
+		spin->setValue(defaultValue);
+		return spin;
+	}
+}
+
 PlaneRelationsDialog::PlaneRelationsDialog(QWidget* parent)
-	: QDialog(parent)
+	// Non-modal tool dialog with a main-window parent: QDialog(parent, Qt::Tool), not a
+	// plain QDialog(parent) -- see AGENTS.md T18 (plain QDialog can end up hidden behind
+	// the main window on synchronous DB/redraw updates).
+	: QDialog(parent, Qt::Tool)
+	, m_proximityGateSpin(makeToleranceSpinBox(this, 0.05, 100.0))
+	, m_parallelAngleSpin(makeToleranceSpinBox(this, 2.0, 90.0))
+	, m_coplanarDistanceSpin(makeToleranceSpinBox(this, 0.02, 100.0))
+	, m_minEdgeLengthSpin(makeToleranceSpinBox(this, 0.01, 100.0))
+	, m_computeButton(new QPushButton(tr("Compute Relations"), this))
+	, m_table(new QTableWidget(this))
 	, m_statusLabel(new QLabel(this))
 {
 	setWindowTitle(tr("Plane Relations"));
 
-	QVBoxLayout* layout = new QVBoxLayout(this);
-	layout->addWidget(m_statusLabel);
+	QFormLayout* paramLayout = new QFormLayout();
+	paramLayout->addRow(tr("Proximity gate"), m_proximityGateSpin);
+	paramLayout->addRow(tr("Parallel angle tolerance [deg]"), m_parallelAngleSpin);
+	paramLayout->addRow(tr("Coplanar distance tolerance"), m_coplanarDistanceSpin);
+	paramLayout->addRow(tr("Min. edge length"), m_minEdgeLengthSpin);
+
+	QHBoxLayout* buttonLayout = new QHBoxLayout();
+	buttonLayout->addStretch();
+	buttonLayout->addWidget(m_computeButton);
+
+	m_table->setColumnCount(ColumnCount);
+	m_table->setHorizontalHeaderLabels({ tr("A"), tr("B"), tr("Type"), tr("Angle [deg]"),
+	                                    tr("Distance"), tr("Edge Length"), tr("Orthogonal") });
+	m_table->horizontalHeader()->setStretchLastSection(true);
+	m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+	m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
+
+	QVBoxLayout* mainLayout = new QVBoxLayout(this);
+	mainLayout->addLayout(paramLayout);
+	mainLayout->addLayout(buttonLayout);
+	mainLayout->addWidget(m_table);
+	mainLayout->addWidget(m_statusLabel);
+
+	resize(640, 420);
+
+	connect(m_computeButton, &QPushButton::clicked, this, &PlaneRelationsDialog::computeRequested);
 }
 
 void PlaneRelationsDialog::setStatusMessage(const QString& message)
 {
 	m_statusLabel->setText(message);
+}
+
+RelationParams PlaneRelationsDialog::relationParams() const
+{
+	RelationParams params;
+	params.proximityGate = m_proximityGateSpin->value();
+	params.parallelAngleToleranceDeg = m_parallelAngleSpin->value();
+	params.coplanarDistanceTolerance = m_coplanarDistanceSpin->value();
+	params.minEdgeLength = m_minEdgeLengthSpin->value();
+	return params;
+}
+
+void PlaneRelationsDialog::setRelationRows(const std::vector<RelationTableRow>& rows)
+{
+	m_table->setRowCount(static_cast<int>(rows.size()));
+
+	for (int row = 0; row < static_cast<int>(rows.size()); ++row)
+	{
+		const RelationTableRow& data = rows[row];
+
+		m_table->setItem(row, ColumnA, new QTableWidgetItem(data.nameA));
+		m_table->setItem(row, ColumnB, new QTableWidgetItem(data.nameB));
+		m_table->setItem(row, ColumnType, new QTableWidgetItem(typeToString(data.type)));
+		m_table->setItem(row, ColumnAngle, new QTableWidgetItem(QString::number(data.angleDeg, 'f', 2)));
+		m_table->setItem(row, ColumnDistance,
+		                 new QTableWidgetItem(data.hasDistance ? QString::number(data.distance, 'f', 4)
+		                                                       : QStringLiteral("-")));
+		m_table->setItem(row, ColumnEdgeLength,
+		                 new QTableWidgetItem(data.hasEdge ? QString::number(data.edgeLength, 'f', 4)
+		                                                    : QStringLiteral("-")));
+		m_table->setItem(row, ColumnOrthogonal,
+		                 new QTableWidgetItem(data.orthogonal ? QStringLiteral("Yes") : QString()));
+	}
 }

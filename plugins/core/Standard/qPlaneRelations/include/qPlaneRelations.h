@@ -26,6 +26,9 @@ public:
 	void onNewSelection(const ccHObject::Container& selectedEntities) override;
 	QList<QAction*> getActions() override;
 
+protected slots:
+	void onComputeRequested();
+
 private:
 	void doAction();
 	//! Collects the current selection, runs the RelationEngine and (re-)builds the
