@@ -194,6 +194,18 @@ da `ccOctree : public QObject, public CCCoreLib::DgmOctree`), ohne dass RegionGr
   leerläuft (kein Kandidat mehr innerhalb der Distanzschwelle), beendet die
   `while`-Schleife ganz natürlich.
 
+### Metadata-Fakten (aus T15, 2026-07-03)
+
+- Strukturierte Objekt-Metadaten hängen an `ccObject`/`ccHObject` via
+  `setMetaData(key, QVariant)`, `setMetaData(QVariantMap, overwrite)`,
+  `getMetaData()`, `hasMetaData()`, `removeMetaData()` (`ccObject.h/.cpp`). Kein
+  eigenes Plugin-Format erfinden, solange `QVariant`-Werte reichen.
+- qCC zeigt diese Metadaten im Properties-Panel automatisch unter **"Meta data"** an
+  (`ccPropertiesTreeDelegate::fillWithMetaData`). Werte werden dort nach String
+  konvertiert; numerische/boolesche `QVariant`s sind also sichtbar, ohne zusätzliche UI.
+- Für mehrere Schlüssel in einem Rutsch ist `setMetaData(QVariantMap, true)` der richtige
+  Weg: existierende Schlüssel werden überschrieben, andere bleiben unangetastet.
+
 ## Arbeitsregeln
 
 1. **Tasks einzeln ODER als Batch-Session gemäß Auftrag.** In Batch-Sessions gilt: ein

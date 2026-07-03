@@ -67,6 +67,8 @@ private:
 	void setMarkersVisible(bool visible);
 	void clearPlaneResults();
 	void removePlaneResult(int seedId);
+	void applyResultsRootMetadata(ccHObject* root, bool kept = false, int keptIndex = 0) const;
+	void applyPlaneMetadata(ccPlane* planeEntity, const SeedRegion& seed, const FittedPlane& plane) const;
 	ccPlane* createPlaneEntity(const SeedRegion& seed, const FittedPlane& plane) const;
 
 private:

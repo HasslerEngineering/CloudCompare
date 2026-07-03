@@ -263,20 +263,31 @@ Ebenen durch idempotentes Re-Fit neu auf. Kein Redo, kein CloudCompare-weites Un
 gekepte Results-Knoten bleiben außerhalb des Plugin-Besitzes und des Undo-Scopes. Der
 Button ist bei leerem Stack deaktiviert.
 
-### T14 — Production UI Cleanup (klein)
+### T14 — Production UI Cleanup — ✅ IMPLEMENTIERT (2026-07-03, Build grün; manuelle qCC-Validierung ausstehend)
 Nur UI-/Sprachbereinigung, keine Algorithmusänderung. Ziele: "Run Fit For All Seeds" in
 "Update Fits" umbenennen, Statussprache von "fitted/skipped" auf "updated/kept" drehen,
 die Debug-Tabelle standardmäßig einklappen/aus dem Hauptfluss nehmen, den Dwell-Hinweis
 kompakter machen und den Dialog im Alltagszustand sichtbar beruhigen. Remove Seed bleibt
 über den Details-Bereich bzw. die Tabellenselektion erreichbar. Regressionen auf T11–T13
 (Update/Refit, Undo/Clear, Keep Results, Hover/Dwell) manuell gegenprüfen.
+**Implementiert:** Buttontext jetzt "Update Fits"; normaler Lauf meldet/loggt
+"updated N, kept M"; `Refit All` bleibt separat. Die Seed-Tabelle steckt in einem
+standardmäßig eingeklappten "Debug Details"-Bereich; Remove Seed blieb daran gekoppelt und
+liegt deshalb ebenfalls dort. Dwell-Hinweis auf kompaktere "Hover pause"-Sprache gekürzt;
+Warnungen bleiben rot/fett.
 
-### T15 — Plane Result Metadata for Future Surface Consumers (klein)
+### T15 — Plane Result Metadata for Future Surface Consumers — ✅ IMPLEMENTIERT (2026-07-03, Build grün; manuelle qCC-Validierung ausstehend)
 SeededPlane erzeugt weiter dieselben `ccPlane`-Ergebnisobjekte, ergänzt sie aber um ein
 stabiles namespaced Metadata-Schema auf Plane-Ebene und am aktuellen Results-Root. Ziel ist
 eine robuste Maschinen-Schnittstelle für spätere quellenagnostische Folge-Plugins, ohne
 jetzt schon ein SurfaceModel-/Verschnitt-Plugin oder einen RelationGraph zu bauen. Keep
 Results muss Metadaten erhalten; Undo/Rebuild muss sie beim Neuaufbau erneut korrekt setzen.
+**Implementiert:** `ccPlane`-Ergebnisse tragen jetzt `SeededPlane.*`-Metadaten für Schema-
+Version, Typ, Quelle, Seed-ID, Punktzahl, RMS, Normale, Zentroid sowie die effektiv
+verwendeten Growing-Parameter. Der aktuelle Results-Root trägt ebenfalls `SeededPlane.*`
+(`SchemaVersion`, `CollectionType`, `SourcePlugin`); bei Keep Results kommen `Kept=true`
+und `KeptIndex` hinzu. Umsetzung basiert direkt auf `ccObject::setMetaData(QVariantMap, true)`,
+also ohne Namensparser und ohne Kopplung an ein künftiges Folge-Plugin.
 
 ### Später (eigene Meilensteine, erst nach T0–T7 planen)
 - **SurfaceModel / Verschnitt / RelationGraph als eigenes künftiges Plugin:** Der

@@ -19,6 +19,7 @@
 
 #include <QMainWindow>
 #include <QMessageBox>
+#include <QVariantMap>
 
 #include <algorithm>
 #include <cmath>
@@ -37,6 +38,32 @@ namespace
 	// Dwell analysis (T5): runs only once the cursor rests, so it can afford the real
 	// getPointsInSphericalNeighbourhood() + PCA that the hover path itself must avoid.
 	constexpr int kDwellTimerIntervalMs = 200;
+
+	constexpr int kSeededPlaneMetadataSchemaVersion = 1;
+	const char* kMetaSchemaVersion = "SeededPlane.SchemaVersion";
+	const char* kMetaEntityType = "SeededPlane.EntityType";
+	const char* kMetaCollectionType = "SeededPlane.CollectionType";
+	const char* kMetaSourcePlugin = "SeededPlane.SourcePlugin";
+	const char* kMetaSourceKind = "SeededPlane.SourceKind";
+	const char* kMetaSeedId = "SeededPlane.SeedId";
+	const char* kMetaPointCount = "SeededPlane.PointCount";
+	const char* kMetaRmsError = "SeededPlane.RmsError";
+	const char* kMetaNormalX = "SeededPlane.NormalX";
+	const char* kMetaNormalY = "SeededPlane.NormalY";
+	const char* kMetaNormalZ = "SeededPlane.NormalZ";
+	const char* kMetaCentroidX = "SeededPlane.CentroidX";
+	const char* kMetaCentroidY = "SeededPlane.CentroidY";
+	const char* kMetaCentroidZ = "SeededPlane.CentroidZ";
+	const char* kMetaGrowingEnabled = "SeededPlane.GrowingEnabled";
+	const char* kMetaMaxNormalDistance = "SeededPlane.MaxNormalDistance";
+	const char* kMetaMaxNormalDistanceAuto = "SeededPlane.MaxNormalDistanceAuto";
+	const char* kMetaGrowthRadius = "SeededPlane.GrowthRadius";
+	const char* kMetaMaxArea = "SeededPlane.MaxArea";
+	const char* kMetaMaxNormalAngleDeg = "SeededPlane.MaxNormalAngleDeg";
+	const char* kMetaSourceCloudName = "SeededPlane.SourceCloudName";
+	const char* kMetaSourceCloudId = "SeededPlane.SourceCloudUniqueId";
+	const char* kMetaKept = "SeededPlane.Kept";
+	const char* kMetaKeptIndex = "SeededPlane.KeptIndex";
 }
 
 SeededPlanePlugin::SeededPlanePlugin(QObject* parent)
@@ -716,6 +743,7 @@ void SeededPlanePlugin::runFitForAllSeedsImpl(bool forceRefit)
 				if (!m_planeResultsRoot)
 				{
 					m_planeResultsRoot = new ccHObject("SeededPlane Results");
+					applyResultsRootMetadata(m_planeResultsRoot);
 					m_selectedCloud->addChild(m_planeResultsRoot);
 					m_app->addToDB(m_planeResultsRoot, false, false, false, false);
 				}
@@ -723,6 +751,7 @@ void SeededPlanePlugin::runFitForAllSeedsImpl(bool forceRefit)
 				ccPlane* planeEntity = createPlaneEntity(seed, plane);
 				if (planeEntity)
 				{
+					applyPlaneMetadata(planeEntity, seed, plane);
 					planeEntity->setDisplay(m_selectedCloud->getDisplay());
 					m_planeResultsRoot->addChild(planeEntity);
 					m_app->addToDB(planeEntity, false, false, false, false);
@@ -878,6 +907,7 @@ void SeededPlanePlugin::keepResults()
 
 	++m_keptResultsCount;
 	m_planeResultsRoot->setName(QString("SeededPlane Results (kept #%1)").arg(m_keptResultsCount));
+	applyResultsRootMetadata(m_planeResultsRoot, true, m_keptResultsCount);
 
 	ccLog::Print(QString("[SeededPlanePlugin] Kept current results as '%1'; the plugin no longer manages them.")
 		.arg(m_planeResultsRoot->getName()));
@@ -983,12 +1013,14 @@ void SeededPlanePlugin::restoreVisualsFromSeedState()
 			if (!m_planeResultsRoot)
 			{
 				m_planeResultsRoot = new ccHObject("SeededPlane Results");
+				applyResultsRootMetadata(m_planeResultsRoot);
 				m_selectedCloud->addChild(m_planeResultsRoot);
 				m_app->addToDB(m_planeResultsRoot, false, false, false, false);
 			}
 			ccPlane* planeEntity = createPlaneEntity(seed, plane);
 			if (planeEntity)
 			{
+				applyPlaneMetadata(planeEntity, seed, plane);
 				planeEntity->setDisplay(m_selectedCloud->getDisplay());
 				m_planeResultsRoot->addChild(planeEntity);
 				m_app->addToDB(planeEntity, false, false, false, false);
@@ -1013,6 +1045,67 @@ void SeededPlanePlugin::rebuildSeedColorFeedback()
 	{
 		m_seedColorFeedback.applySeed(m_selectedCloud, seed.id, seed.pointIndices);
 	}
+}
+
+void SeededPlanePlugin::applyResultsRootMetadata(ccHObject* root, bool kept /*= false*/, int keptIndex /*= 0*/) const
+{
+	if (!root)
+	{
+		return;
+	}
+
+	QVariantMap metadata;
+	metadata.insert(kMetaSchemaVersion, kSeededPlaneMetadataSchemaVersion);
+	metadata.insert(kMetaCollectionType, QStringLiteral("SeededPlaneResults"));
+	metadata.insert(kMetaSourcePlugin, QStringLiteral("SeededPlanePlugin"));
+	metadata.insert(kMetaKept, kept);
+	if (kept)
+	{
+		metadata.insert(kMetaKeptIndex, keptIndex);
+	}
+	else
+	{
+		root->removeMetaData(kMetaKeptIndex);
+	}
+
+	root->setMetaData(metadata, true);
+}
+
+void SeededPlanePlugin::applyPlaneMetadata(ccPlane* planeEntity, const SeedRegion& seed, const FittedPlane& plane) const
+{
+	if (!planeEntity)
+	{
+		return;
+	}
+
+	QVariantMap metadata;
+	metadata.insert(kMetaSchemaVersion, kSeededPlaneMetadataSchemaVersion);
+	metadata.insert(kMetaEntityType, QStringLiteral("PlanarSurface"));
+	metadata.insert(kMetaSourcePlugin, QStringLiteral("SeededPlanePlugin"));
+	metadata.insert(kMetaSourceKind, QStringLiteral("ManualSeed"));
+	metadata.insert(kMetaSeedId, seed.id);
+	metadata.insert(kMetaPointCount, static_cast<qulonglong>(seed.points.size()));
+	metadata.insert(kMetaRmsError, static_cast<double>(plane.rmsError));
+	metadata.insert(kMetaNormalX, static_cast<double>(plane.normal.x));
+	metadata.insert(kMetaNormalY, static_cast<double>(plane.normal.y));
+	metadata.insert(kMetaNormalZ, static_cast<double>(plane.normal.z));
+	metadata.insert(kMetaCentroidX, static_cast<double>(plane.centroid.x));
+	metadata.insert(kMetaCentroidY, static_cast<double>(plane.centroid.y));
+	metadata.insert(kMetaCentroidZ, static_cast<double>(plane.centroid.z));
+	metadata.insert(kMetaGrowingEnabled, seed.fitParameters.regionGrowingEnabled);
+	metadata.insert(kMetaMaxNormalDistance, seed.fitParameters.effectiveNormalDistance);
+	metadata.insert(kMetaMaxNormalDistanceAuto, seed.fitParameters.normalDistanceAuto);
+	metadata.insert(kMetaGrowthRadius, seed.fitParameters.growthRadius);
+	metadata.insert(kMetaMaxArea, seed.fitParameters.maxArea);
+	metadata.insert(kMetaMaxNormalAngleDeg, seed.fitParameters.maxNormalAngleDeg);
+
+	if (m_selectedCloud)
+	{
+		metadata.insert(kMetaSourceCloudName, m_selectedCloud->getName());
+		metadata.insert(kMetaSourceCloudId, static_cast<qulonglong>(m_selectedCloud->getUniqueID()));
+	}
+
+	planeEntity->setMetaData(metadata, true);
 }
 
 ccPlane* SeededPlanePlugin::createPlaneEntity(const SeedRegion& seed, const FittedPlane& plane) const
@@ -1055,7 +1148,5 @@ ccPlane* SeededPlanePlugin::createPlaneEntity(const SeedRegion& seed, const Fitt
 
 	orientation.setTranslation(center);
 
-	// T1 seam: geometry only. Later metadata (RMS, seed reference, SurfaceModel link)
-	// should be attached here without touching PlaneFitter.
 	return new ccPlane(width, height, &orientation, QString("Seed %1 Plane").arg(seed.id));
 }

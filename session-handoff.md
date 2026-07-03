@@ -6,6 +6,88 @@ Roadmap: `projectPlan.md` · Agentenregeln: `AGENTS.md`
 
 ---
 
+## Eintrag 2026-07-03 — Batch-Session: Schritt 0 + T14 + T15
+
+### Erledigt
+- Schritt 0: Doku-Stand nach manueller qCC-Abnahme von T11/T12/T13 nachgezogen.
+  Commit `c651f34a` (`Docs: record T11-T13 validation and next tasks`).
+- T14: Production-UI bereinigt. "Run Fit For All Seeds" heißt jetzt **"Update Fits"**,
+  normaler Lauf meldet/loggt **`updated N, kept M`**, `Refit All` bleibt separat. Die
+  Seed-Tabelle samt Remove-Seed-Funktion liegt jetzt in einem standardmäßig eingeklappten
+  **"Debug Details"**-Bereich; der Hauptdialog startet sichtbar kompakter. Dwell-Text auf
+  kürzere "Hover pause"-Sprache reduziert, Warnungen bleiben klar sichtbar.
+  Commit `70f25937`.
+- T15: Ergebnis-`ccPlane`s und der aktuelle Results-Root tragen jetzt ein stabiles
+  `SeededPlane.*`-Metadata-Schema. Planes bekommen SchemaVersion, EntityType, SourcePlugin,
+  SourceKind, SeedId, PointCount, RmsError, NormalX/Y/Z, CentroidX/Y/Z,
+  GrowingEnabled, MaxNormalDistance, MaxNormalDistanceAuto, GrowthRadius, MaxArea,
+  MaxNormalAngleDeg sowie optional SourceCloudName und SourceCloudUniqueId. Der Results-Root
+  bekommt SchemaVersion, CollectionType und SourcePlugin; Keep Results ergänzt `Kept=true`
+  und `KeptIndex`. Undo/Rebuild setzt dieselben Metadaten beim Neuaufbau erneut.
+
+### Automatisch validiert
+- `SeededPlanePlugin` Release-Target nach T14 grün gebaut.
+- `SeededPlanePlugin` Release-Target nach T15 erneut grün gebaut.
+- Für die Build-Aufrufe musste die Prozessumgebung lokal normalisiert werden
+  (`Remove-Item Env:PATH; $env:Path=$env:Path`), weil MSBuild sonst mit `MSB6001`
+  an doppelten `Path`/`PATH`-Einträgen der Tool-Umgebung scheitert, bevor `CL.exe`
+  startet. Das ist ein Build-Umgebungsproblem, kein Plugin-Codefehler.
+
+### Nicht automatisch validiert
+- `cmake --install ... --config Release` scheiterte in dieser Session an einer gesperrten
+  Datei im Install-Ziel (`CloudCompare-install\\CloudCompare\\CC_FBO_LIB.dll`,
+  "Permission denied"). Das betrifft den Deploy-Schritt, nicht den erfolgreichen
+  Plugin-Build.
+- Manuelle qCC-Validierung von T14 und T15 steht vollständig aus.
+
+### Befunde
+- CloudCompare-Metadaten sind direkt über `ccObject::setMetaData(...)` / `QVariantMap`
+  nutzbar; kein eigenes Serialisierungsformat nötig.
+- qCC zeigt `metaData()` im Properties-Panel automatisch als Abschnitt **"Meta data"** an
+  und konvertiert `QVariant`-Werte zu Strings. Numerische/boolesche Werte sind daher ohne
+  zusätzliche UI sichtbar/prüfbar.
+- Für Root und Planes wird derselbe Metadatenpfad sowohl im normalen Fit als auch im
+  Undo-Rebuild genutzt; dadurch gibt es keinen "nur beim ersten Fit gesetzt"-Pfad.
+- Semantik der T15-Werte:
+  - `MaxNormalDistance = 0` nur dann, wenn Growing aus war oder kein effektiver Wert
+    angewendet wurde.
+  - `MaxArea = 0` bedeutet unbegrenzt.
+  - `MaxNormalAngleDeg = 0` bedeutet Gate aus.
+
+### Manuelle qCC-Prüfliste
+1. T14 Startzustand: Dialog öffnen; **Debug Details** ist eingeklappt, der Dialog wirkt
+   deutlich niedriger als vorher. Sichtbar bleiben Active cloud, Radius/Toleranz, Show
+   markers, Region growing + Parameter, Last used normal distance, Capture Seed,
+   Update Fits, Refit All, Clear Seeds, Keep Results, Undo sowie der kompakte Status /
+   Hover-pause-Hinweis.
+2. T14 Details: **Debug Details** aufklappen; Seed-Tabelle ist vollständig benutzbar und
+   Remove Seed funktioniert weiter über die Tabellenselektion. Wieder einklappen und
+   bestätigen, dass die Hauptoberfläche ruhig bleibt.
+3. T14 Update-Sprache: Mehrere Seeds fitten, danach einen Seed ergänzen und **Update Fits**
+   ausführen. Status/Log sollen sinngemäß `updated 1, kept M` melden; unveränderte
+   Ergebnisse bleiben bestehen.
+4. T14 Refit/Regression: **Refit All** erzwingt weiter alle Fits; danach kurz Clear+Undo,
+   Keep Results sowie Hover/Dwell regressionsprüfen.
+5. T15 Einzelprüfung: Seed erzeugen, Update Fits, Ergebnis-Plane auswählen. Im Properties-
+   Panel sollte unter **Meta data** das `SeededPlane.*`-Schema sichtbar sein.
+6. T15 Mehrere Seeds: Jede Plane hat ihre eigene `SeededPlane.SeedId`, `PointCount`,
+   `RmsError` und Normale/Zentroid-Werte.
+7. T15 Update/Refit: Nach Parameteränderung oder Refit werden die Plane-Metadaten passend
+   aktualisiert, nicht nur der Name oder die Geometrie.
+8. T15 Keep/Clear/Undo: Keep Results erhält die Metadaten am kept Root und an seinen
+   Planes; Clear löscht nur verwaltete Results; Undo nach Clear rekonstruiert Ergebnis-
+   Ebenen samt Metadaten neu.
+
+### Offen
+- Keine weiteren Feature-Tasks begonnen. Offen ist nur die manuelle qCC-Prüfung von T14/T15
+  anhand der Checkliste oben.
+
+### Nächster Schritt
+- Johannes führt die kombinierte qCC-Checkliste für T14/T15 durch; besonders
+  Properties-Panel-Metadaten, Keep Results und Undo-Rebuild prüfen.
+
+---
+
 ## Eintrag 2026-07-03 — Schritt 0: Doku-Sync nach manueller qCC-Abnahme von T11/T12/T13
 
 ### Erledigt
