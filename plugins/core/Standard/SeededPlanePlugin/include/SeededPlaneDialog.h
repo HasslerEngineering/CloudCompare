@@ -33,6 +33,11 @@ public:
 	void setShowMarkers(bool visible);
 	bool showMarkers() const;
 
+	//! Displays the dwell-timer neighborhood analysis (point count, RMS, eigenvalue ratio).
+	void showDwellAnalysis(int pointCount, float rmsError, float eigenValueRatio, bool warning);
+	//! Resets the dwell analysis display to its neutral placeholder (called on movement/end).
+	void clearDwellAnalysis();
+
 signals:
 	void captureSeedRequested();
 	void runFitForAllSeedsRequested();
@@ -50,6 +55,7 @@ private:
 private:
 	QLabel* m_activeCloudLabel;
 	QLabel* m_statusLabel;
+	QLabel* m_dwellAnalysisLabel;
 	QPushButton* m_captureButton;
 	QPushButton* m_runFitButton;
 	QPushButton* m_clearSeedsButton;

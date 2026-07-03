@@ -21,6 +21,7 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 	: QDialog(parent)
 	, m_activeCloudLabel(new QLabel(this))
 	, m_statusLabel(new QLabel(this))
+	, m_dwellAnalysisLabel(new QLabel(this))
 	, m_captureButton(new QPushButton(tr("Capture Seed"), this))
 	, m_runFitButton(new QPushButton(tr("Run Fit For All Seeds"), this))
 	, m_clearSeedsButton(new QPushButton(tr("Clear Seeds"), this))
@@ -52,6 +53,8 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 
 	m_showMarkersCheckBox->setChecked(true);
 
+	m_dwellAnalysisLabel->setWordWrap(true);
+
 	auto* controlsLayout = new QFormLayout();
 	controlsLayout->addRow(tr("Seed Radius"), m_seedRadiusSpinBox);
 	controlsLayout->addRow(tr("Pick Tolerance (px)"), m_pickToleranceSpinBox);
@@ -67,6 +70,7 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 	layout->addLayout(controlsLayout);
 	layout->addLayout(buttonLayout);
 	layout->addWidget(m_statusLabel);
+	layout->addWidget(m_dwellAnalysisLabel);
 	layout->addWidget(m_seedTable);
 
 	connect(m_captureButton, &QPushButton::clicked, this, &SeededPlaneDialog::captureSeedRequested);
@@ -77,6 +81,7 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 
 	setActiveCloudName(QString());
 	setCaptureMode(false);
+	clearDwellAnalysis();
 }
 
 void SeededPlaneDialog::setActiveCloudName(const QString& cloudName)
@@ -143,6 +148,22 @@ void SeededPlaneDialog::setShowMarkers(bool visible)
 bool SeededPlaneDialog::showMarkers() const
 {
 	return m_showMarkersCheckBox->isChecked();
+}
+
+void SeededPlaneDialog::showDwellAnalysis(int pointCount, float rmsError, float eigenValueRatio, bool warning)
+{
+	m_dwellAnalysisLabel->setText(tr("Dwell analysis: %1 points, RMS %2, eigenvalue ratio %3%4")
+		.arg(pointCount)
+		.arg(rmsError, 0, 'f', 6)
+		.arg(eigenValueRatio, 0, 'f', 4)
+		.arg(warning ? tr(" — possible double surface, consider a smaller radius") : QString()));
+	m_dwellAnalysisLabel->setStyleSheet(warning ? QStringLiteral("color: red; font-weight: bold;") : QString());
+}
+
+void SeededPlaneDialog::clearDwellAnalysis()
+{
+	m_dwellAnalysisLabel->setText(tr("Dwell analysis: hold the cursor still over the cloud to analyze the neighborhood."));
+	m_dwellAnalysisLabel->setStyleSheet(QString());
 }
 
 void SeededPlaneDialog::closeEvent(QCloseEvent* event)

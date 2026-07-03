@@ -30,6 +30,15 @@ namespace
 	// (20 Hz) was tuned empirically: 30 ms still noticeably lagged behind on a large cloud,
 	// 250 ms was clearly worse (visibly "catches up" through stale in-between positions).
 	constexpr qint64 kSeedPreviewMinIntervalMs = 50;
+
+	// Dwell analysis (T5): runs only once the cursor rests, so it can afford the real
+	// getPointsInSphericalNeighbourhood() + PCA that the hover path itself must avoid.
+	constexpr int kDwellTimerIntervalMs = 200;
+	// First-pass heuristics for the "possible double surface" warning; likely needs tuning
+	// against a real two-close-parallel-walls scene. RMS is compared relative to the seed
+	// radius (scale-independent); the eigenvalue ratio is already dimensionless.
+	constexpr float kDwellRmsWarningFactor = 0.15f;
+	constexpr float kDwellEigenRatioWarningThreshold = 0.05f;
 }
 
 SeededPlanePlugin::SeededPlanePlugin(QObject* parent)
@@ -43,8 +52,12 @@ SeededPlanePlugin::SeededPlanePlugin(QObject* parent)
 	, m_seedVisualizationManager(nullptr)
 	, m_planeResultsRoot(nullptr)
 	, m_seedRadiusPreview(nullptr)
+	, m_dwellTimer(new QTimer(this))
+	, m_lastHoverPoint(0, 0, 0)
 	, m_isCapturingSeed(false)
 {
+	m_dwellTimer->setSingleShot(true);
+	connect(m_dwellTimer, &QTimer::timeout, this, &SeededPlanePlugin::performDwellAnalysis);
 }
 
 SeededPlanePlugin::~SeededPlanePlugin()
@@ -244,6 +257,8 @@ void SeededPlanePlugin::stopSeedCapture()
 		m_captureWindow = nullptr;
 	}
 
+	stopDwellTimer();
+
 	m_isCapturingSeed = false;
 	refreshDialog();
 }
@@ -387,6 +402,58 @@ void SeededPlanePlugin::hideSeedPreview()
 	}
 }
 
+void SeededPlanePlugin::restartDwellTimer(const CCVector3& hoverPoint)
+{
+	m_lastHoverPoint = hoverPoint;
+
+	if (m_dialog)
+	{
+		// movement invalidates any previous analysis; the new one only appears once the
+		// cursor rests again for kDwellTimerIntervalMs
+		m_dialog->clearDwellAnalysis();
+	}
+
+	m_dwellTimer->start(kDwellTimerIntervalMs);
+}
+
+void SeededPlanePlugin::stopDwellTimer()
+{
+	m_dwellTimer->stop();
+
+	if (m_dialog)
+	{
+		m_dialog->clearDwellAnalysis();
+	}
+}
+
+void SeededPlanePlugin::performDwellAnalysis()
+{
+	if (!m_isCapturingSeed || !m_selectedCloud || !m_dialog)
+	{
+		return;
+	}
+
+	const double radius = m_dialog->seedRadius();
+	std::vector<unsigned> pointIndices;
+	std::vector<CCVector3> points = captureSeedFromAnchorPoint(m_selectedCloud, m_lastHoverPoint, radius, pointIndices);
+	if (points.size() < 3)
+	{
+		m_dialog->clearDwellAnalysis();
+		return;
+	}
+
+	const FittedPlane plane = m_planeFitter.fitPlane(-1, points);
+	if (!plane.valid)
+	{
+		m_dialog->clearDwellAnalysis();
+		return;
+	}
+
+	const bool warning = (plane.rmsError > kDwellRmsWarningFactor * static_cast<float>(radius))
+		|| (plane.eigenValueRatio > kDwellEigenRatioWarningThreshold);
+	m_dialog->showDwellAnalysis(static_cast<int>(points.size()), plane.rmsError, plane.eigenValueRatio, warning);
+}
+
 void SeededPlanePlugin::updateSeedPreview(int x, int y, Qt::MouseButtons buttons)
 {
 	if (!m_isCapturingSeed || !m_selectedCloud || !m_dialog || !m_seedRadiusPreview)
@@ -398,6 +465,7 @@ void SeededPlanePlugin::updateSeedPreview(int x, int y, Qt::MouseButtons buttons
 	{
 		// dragging (e.g. camera navigation): hide the preview, don't pick
 		hideSeedPreview();
+		stopDwellTimer();
 		return;
 	}
 
@@ -413,6 +481,7 @@ void SeededPlanePlugin::updateSeedPreview(int x, int y, Qt::MouseButtons buttons
 	if (!pickAnchorPoint(x, y, pickedPointIndex, anchorPoint))
 	{
 		hideSeedPreview();
+		stopDwellTimer();
 		return;
 	}
 
@@ -425,6 +494,8 @@ void SeededPlanePlugin::updateSeedPreview(int x, int y, Qt::MouseButtons buttons
 	{
 		m_captureWindow->redraw(true, false);
 	}
+
+	restartDwellTimer(anchorPoint);
 }
 
 void SeededPlanePlugin::updateSeedPreviewRadius(double radius)

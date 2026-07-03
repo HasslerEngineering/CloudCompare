@@ -3,6 +3,7 @@
 #include <Jacobi.h>
 #include <SquareMatrix.h>
 
+#include <algorithm>
 #include <cmath>
 
 FittedPlane PlaneFitter::fitPlane(int seedId, const std::vector<CCVector3>& points) const
@@ -76,6 +77,9 @@ FittedPlane PlaneFitter::fitPlane(int seedId, const std::vector<CCVector3>& poin
 	}
 
 	normal.normalize();
+
+	const double maxEigenValue = *std::max_element(eigenValues.begin(), eigenValues.end());
+	plane.eigenValueRatio = static_cast<float>(maxEigenValue > 0.0 ? minEigenValue / maxEigenValue : 0.0);
 
 	double squaredErrorSum = 0.0;
 	for (const CCVector3& point : points)

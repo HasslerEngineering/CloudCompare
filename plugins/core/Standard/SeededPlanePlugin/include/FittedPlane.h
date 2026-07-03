@@ -8,5 +8,8 @@ struct FittedPlane
 	CCVector3 centroid = CCVector3(0, 0, 0);
 	CCVector3 normal = CCVector3(0, 0, 1);
 	float rmsError = 0.0f;
+	//! Smallest / largest covariance eigenvalue. Near 0 for a well-defined single plane;
+	//! rises when the point set spans more than one surface (e.g. two close parallel walls).
+	float eigenValueRatio = 0.0f;
 	bool valid = false;
 };

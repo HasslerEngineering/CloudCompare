@@ -10,6 +10,7 @@
 
 #include <QAction>
 #include <QElapsedTimer>
+#include <QTimer>
 
 #include <vector>
 
@@ -44,6 +45,9 @@ private:
 	void updateSeedPreviewRadius(double radius);
 	void ensureSeedPreview();
 	void hideSeedPreview();
+	void restartDwellTimer(const CCVector3& hoverPoint);
+	void stopDwellTimer();
+	void performDwellAnalysis();
 	bool ensureCloudOctree(ccPointCloud* cloud) const;
 	bool pickAnchorPoint(int x, int y, unsigned& pickedPointIndex, CCVector3& pickedPoint) const;
 	std::vector<CCVector3> captureSeedFromAnchorPoint(ccPointCloud* cloud, const CCVector3& pickedPoint, double seedRadius, std::vector<unsigned>& pointIndices) const;
@@ -67,5 +71,7 @@ private:
 	ccHObject* m_planeResultsRoot;
 	ccSphere* m_seedRadiusPreview;
 	QElapsedTimer m_seedPreviewThrottle;
+	QTimer* m_dwellTimer;
+	CCVector3 m_lastHoverPoint;
 	bool m_isCapturingSeed;
 };
