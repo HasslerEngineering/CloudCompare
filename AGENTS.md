@@ -164,8 +164,10 @@ Algorithmik mischen. Ziel ist spätere isolierte Testbarkeit.
 
 ## Arbeitsregeln
 
-1. **Ein Task pro Session** gemäß `projectPlan.md`, in der dort festgelegten
-   Reihenfolge. Kein Scope-Creep; Ideen für später in `session-handoff.md` notieren.
+1. **Tasks einzeln ODER als Batch-Session gemäß Auftrag.** In Batch-Sessions gilt: ein
+   Commit pro Task, Build muss nach jedem Task grün sein, manuelle qCC-Validierung wird
+   gesammelt ans Session-Ende verschoben. Kein Scope-Creep; Ideen für später in
+   `session-handoff.md` notieren.
 2. **Erst lesen, dann planen, dann editieren.** Vor Codeänderungen die betroffenen
    Dateien lesen und den Plan in wenigen Sätzen nennen.
 3. **Kleine, reversible Änderungen.** Keine Umbauten "bei der Gelegenheit".
@@ -179,3 +181,12 @@ Algorithmik mischen. Ziel ist spätere isolierte Testbarkeit.
    nächster Schritt). Neue API-Erkenntnisse zusätzlich hier in AGENTS.md nachtragen.
 7. **Keine Änderungen an** CloudCompare-Kern (`libs/`, `qCC/`) — nur lesen.
    Das Plugin-Verzeichnis ist der einzige Schreibbereich.
+8. **Dokumentierte Fakten sind verbindlicher Startpunkt.** Widerspricht die
+   Code-Realität einem Fakt: im Code verifizieren, Doku korrigieren, im Handoff
+   begründen — niemals stillschweigend abweichen, niemals wider besseres Wissen dem
+   Dokument folgen.
+9. **Kontextbudget-Management in langen Sessions:** Sinkt der verbleibende Kontext
+   unter ~7 %, keinen neuen Task beginnen; laufenden Task in einen sauber committbaren
+   Zustand bringen (notfalls als klar markierter WIP-Commit), `session-handoff.md`
+   besonders gründlich ausfüllen (inkl. exaktem Wiedereinstiegspunkt und kombinierter
+   Test-Checkliste aller unvalidierten Tasks), dann stoppen und auf den Menschen warten.
