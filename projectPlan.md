@@ -92,11 +92,21 @@ die aktuellen Ergebnis-Ebenen aus dem Plugin-Besitz (Knoten umbenennen, Plugin v
 sie nicht mehr; Clear/Re-Fit fassen sie nicht mehr an). Konzeptioneller Vorgriff auf das
 SurfaceModel: der Moment, in dem flüchtige Fit-Ausgabe zu persistentem Ergebnis wird.
 
-### T2 — Farb-Feedback via Skalarfeld (klein–mittel)
-Skalarfeld "Seed ID" auf der Cloud: alle Punkte NaN, Seed-Punkte = Seed-ID,
-`setCurrentDisplayedScalarField` + `showSF(true)`. Nicht-destruktiv; "Clear" entfernt das SF
-und restauriert den vorherigen Anzeigezustand. Überlappende Seeds: letzter gewinnt.
-**Akzeptanz:** Seeds farblich unterscheidbar auf der Wolke; Clear stellt Ausgangszustand her.
+### T2 — Farb-Feedback via Skalarfeld — ✅ ERLEDIGT (2026-07-03, validiert in qCC)
+Neue Klasse `SeedColorFeedbackManager` pflegt ein Skalarfeld "Seed ID" auf der aktiven
+Cloud: bei Capture werden die Punktindizes des Seeds eingetragen (überlappende Seeds:
+letzter gewinnt, da rein zeitliche Aufruf-Reihenfolge), das Feld wird angezeigt
+(`setCurrentDisplayedScalarField` + `showSF(true)`). Vor dem ersten Eingriff wird der
+bisherige Anzeigezustand (aktives SF per Name, SF-/Farb-Sichtbarkeit) gemerkt; "Clear"
+und Cloud-Wechsel entfernen das Feld wieder und restaurieren diesen Zustand vollständig.
+Existiert bereits ein SF namens "Seed ID" (z. B. Altlast einer früheren Session), wird es
+beim ersten Capture einmalig zurückgesetzt und danach wiederverwendet, keine Duplikate.
+**Nötige Nebenänderung:** `SeedRegion`/`SeedManager` führen jetzt zusätzlich zu den
+Punktkoordinaten auch die Punktindizes mit (nötig, um das Skalarfeld zu adressieren);
+`PlaneFitter` und die T1-Ergebnislogik sind unverändert.
+**Akzeptanz:** Seeds farblich unterscheidbar auf der Wolke; Clear stellt Ausgangszustand
+her — manuell in qCC bestätigt (7 Checklistenpunkte inkl. Überlappung, Altlast-SF,
+Cloud-Wechsel, T1-Regression).
 
 ### T3 — Pixelkonstante Marker (klein)
 ccSphere-Marker durch cc2DLabel-Punktmarker ersetzen bzw. deren Marker-Größe nutzen

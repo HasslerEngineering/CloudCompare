@@ -6,6 +6,64 @@ Roadmap: `projectPlan.md` · Agentenregeln: `AGENTS.md`
 
 ---
 
+## Eintrag 2026-07-03 — T2 Farb-Feedback pro Seed via Skalarfeld
+
+### Erledigt
+- Neue Klasse `SeedColorFeedbackManager` (Header+Source): verwaltet ein Skalarfeld
+  "Seed ID" auf der aktiven Cloud. `applySeed(cloud, seedId, pointIndices)` legt das Feld
+  bei Bedarf an oder setzt ein gleichnamiges Alt-Feld einmalig zurück, trägt die Punktindizes
+  ein (überlappende Seeds: letzter gewinnt, rein durch Aufruf-Reihenfolge) und zeigt es an
+  (`setCurrentDisplayedScalarField` + `showSF(true)`).
+- `clear(cloud)` löscht das Feld wieder und restauriert den vor dem ersten Zugriff gemerkten
+  Anzeigezustand (Name des vorher aktiven SF, `sfShown()`, `colorsShown()`) — Reihenfolge:
+  erst `deleteScalarField()`, danach expliziter Restore (überschreibt dessen interne
+  Auto-Auswahl-Heuristik).
+- `SeededPlanePlugin::setActiveCloud()` ruft `clear()` jetzt auf die **alte** Cloud auf,
+  bevor `m_selectedCloud` neu zugewiesen wird; `clearSeeds()` ruft es zusätzlich zu Marker-
+  und Ergebnis-Aufräumung auf.
+- Nötige Nebenänderung: `SeedRegion` und `SeedManager::addSeed()` führen jetzt zusätzlich
+  `pointIndices` mit (aus `captureSeedFromAnchorPoint()`, das dafür einen Ausgabeparameter
+  bekam) — nötig, um das Skalarfeld pro Punkt zu adressieren. `PlaneFitter` und die
+  T1-Ergebnislogik unverändert.
+- Dateien (neu): `include/SeedColorFeedbackManager.h`, `src/SeedColorFeedbackManager.cpp`
+  (+ CMake-Einträge). Geändert: `SeedRegion.h`, `SeedManager.h/.cpp`,
+  `SeededPlanePlugin.h/.cpp`, `projectPlan.md`.
+- Commit: `641079b2` (T2: Code).
+
+### Validiert
+- Build (Release, `PLUGIN_STANDARD_SEEDED_PLANE=ON`) und Install fehlerfrei.
+- Manuell in qCC bestätigt (7 Checklistenpunkte): Einzelfarbe pro Seed, mehrere Seeds
+  nacheinander ohne gegenseitiges Zurücksetzen, Überlappung → letzter Seed gewinnt, Clear
+  entfernt Feld und stellt Ausgangszustand exakt wieder her, Alt-Feld gleichen Namens wird
+  überschrieben statt dupliziert, Cloud-Wechsel restauriert die alte Cloud automatisch,
+  T1-Workflow (ccPlane-Ergebnisse) weiterhin unverändert funktionsfähig.
+
+### Befunde
+- `CCCoreLib::ScalarField` (Basis von `ccScalarField`) bringt bereits alles Nötige mit:
+  `fill(NAN_VALUE)`, `setValue(index, value)`, `computeMinAndMax()`, `currentSize()`.
+  `NAN_VALUE` liegt in `CCCoreLib` (`CCConst.h`), `ScalarType` dagegen ist ein **globaler**
+  Typedef (`CCTypes.h`, kein `CCCoreLib::`-Präfix) — `CCCoreLib::ScalarType` kompiliert nicht.
+- `ccPointCloud::deleteScalarField(index)` wählt intern selbst ein neues "current SF" per
+  Heuristik und ruft `showSF()` entsprechend auf — wer einen bestimmten Zielzustand nach dem
+  Löschen braucht, muss explizit *danach* erneut `setCurrentDisplayedScalarField`/`showSF`
+  setzen, sonst gewinnt die interne Heuristik.
+- `addScalarField(name)` schlägt fehl (gibt -1 zurück), wenn ein SF gleichen Namens bereits
+  existiert — Wiederverwendung muss über `getScalarFieldIndexByName()` **vor** dem
+  `addScalarField()`-Aufruf geprüft werden.
+- Eigener Bug beim ersten Entwurf gefunden und korrigiert: ein naives "SF gefunden → fill(NaN)"
+  hätte bei jedem weiteren Seed derselben Session die vorherigen Seed-Zuweisungen gelöscht.
+  Lösung: zusätzliches `m_ownFieldInitialized`-Flag, das nur beim allerersten Zugriff pro
+  Session (egal ob neu angelegt oder Alt-Feld übernommen) ein Reset auslöst.
+
+### Offen
+- T3 (pixelkonstante Marker) ist der nächste Roadmap-Punkt.
+
+### Nächster Schritt
+- **T3** (ccSphere-Marker durch bildschirmkonstante cc2DLabel-Marker ersetzen) gemäß
+  `projectPlan.md` Abschnitt 4.
+
+---
+
 ## Eintrag 2026-07-03 — T1 ccPlane-Objekte aus gefitteten Ebenen
 
 ### Erledigt
