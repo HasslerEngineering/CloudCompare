@@ -6,6 +6,63 @@ Roadmap: `projectPlan.md` · Agentenregeln: `AGENTS.md`
 
 ---
 
+## Eintrag 2026-07-03 — T5 Dwell-Timer-Analyse (Zwei-Wände-Frühwarnung)
+
+### Erledigt
+- `FittedPlane` bekam `eigenValueRatio` (min/max Kovarianz-Eigenwert); `PlaneFitter::fitPlane()`
+  berechnet es aus dem ohnehin vorhandenen `eigenValues`-Vektor (`std::max_element`) —
+  keine zweite PCA nötig, `runFitForAllSeeds()` (T1) profitiert unverändert mit.
+  Datei: `FittedPlane.h`, `PlaneFitter.cpp`.
+- Neuer `QTimer* m_dwellTimer` (200 ms, `singleShot`) in `SeededPlanePlugin`: wird bei
+  jeder gültigen Hover-Position (`updateSeedPreview()`, nach erfolgreichem Pick) über
+  `restartDwellTimer()` neu gestartet, dabei wird die Dialog-Anzeige sofort invalidiert
+  (`clearDwellAnalysis()`); bei Drag, Fehltreffer oder Capture-Ende stoppt
+  `stopDwellTimer()` ihn und setzt die Anzeige zurück.
+- `performDwellAnalysis()` (nur beim Timer-Timeout, also wenn der Cursor ruht): nutzt das
+  bestehende `captureSeedFromAnchorPoint()` (gleiche Nachbarschaftsabfrage wie beim echten
+  Capture) + `PlaneFitter::fitPlane()`, zeigt Punktanzahl/RMS/Eigenwertverhältnis im
+  Dialog; Warnung (rot/fett) wenn RMS > `kDwellRmsWarningFactor * radius` (0.15) oder
+  Eigenwertverhältnis > `kDwellEigenRatioWarningThreshold` (0.05) — beides erste,
+  ungetunte Heuristik-Konstanten in `SeededPlanePlugin.cpp`.
+- `SeededPlaneDialog` bekam `m_dwellAnalysisLabel` + `showDwellAnalysis()`/
+  `clearDwellAnalysis()`, unterhalb des Status-Labels platziert.
+- Dateien: `FittedPlane.h`, `PlaneFitter.cpp`, `SeededPlaneDialog.h/.cpp`,
+  `SeededPlanePlugin.h/.cpp`. `SeedManager`, T1–T4b-Kernlogik unverändert.
+- Commits: `e6396f13` (T5: Code), `444db236` (Doku: `AGENTS.md` + `projectPlan.md`).
+
+### Validiert
+- Build (Release, `PLUGIN_STANDARD_SEEDED_PLANE=ON`) und Install fehlerfrei.
+- Manuell in qCC bestätigt (8 Checklistenpunkte, inkl. Kernfall Zwei-Wände-Test): Analyse
+  erscheint nur nach Stillstand, wird bei Bewegung/Drag sofort invalidiert, Warnung greift
+  im Zwei-Wände-Fall, normale Hover-Flüssigkeit unbeeinträchtigt, Capture-Ende/Dialog-Close
+  räumt sauber auf, T1–T4b unverändert funktionsfähig.
+
+### Befunde
+- Eigenwertverhältnis fällt bei bereits vorhandener Eigenwertzerlegung praktisch kostenlos
+  ab — Wiederverwendung statt Neuimplementierung war hier eindeutig richtig.
+- **Nutzer-Feedback nach dem Test:** Mit dem zusätzlichen Dwell-Timer im Spiel wurde der
+  T4b-Hover-Throttle-Wert (50 ms) erneut als schlechter empfunden als 30 ms — obwohl 30 ms
+  im T4b-Test (ohne Dwell-Last) noch als "spürbar nachlaufend" beurteilt wurde. Möglich,
+  dass die Dwell-Timer-Interaktion (Timer-Restarts, zusätzliche Dialog-Updates) das
+  Verhalten bei 50 ms subjektiv verschlechtert hat, oder die ursprüngliche 50-ms-Bewertung
+  war grenzwertig. **Nicht geändert** (Nutzerwunsch: erst beim nächsten Durchgang
+  mitanpassen) — Konstante ist `kSeedPreviewMinIntervalMs` in `SeededPlanePlugin.cpp`.
+
+### Offen
+- **Throttle-Wert nachjustieren:** `kSeedPreviewMinIntervalMs` von 50 ms auf 30 ms (oder
+  neu evaluieren) beim nächsten Durchgang, der die Hover-Vorschau anfasst.
+- Warnschwellen (`kDwellRmsWarningFactor`, `kDwellEigenRatioWarningThreshold`) sind
+  ungetunt — an einer echten Zwei-Wände-Szene erneut prüfen, sobald verfügbar.
+- Nachbarschaftspunkte-Highlighting (T5-Spec, als "optional" markiert) nicht umgesetzt.
+- T6 (Seed löschen) ist der nächste Roadmap-Punkt.
+
+### Nächster Schritt
+- **T6** (Seed-Tabellenzeile wählen → Seed inkl. Marker/SF/ggf. ccPlane entfernen) gemäß
+  `projectPlan.md` Abschnitt 4. Dabei den offenen Throttle-Tuning-Punkt oben mit erledigen,
+  falls thematisch passend, sonst als eigene kleine Nachbesserung vorziehen.
+
+---
+
 ## Eintrag 2026-07-03 — T4b Hover-Vorschau des Seed-Radius
 
 ### Erledigt
