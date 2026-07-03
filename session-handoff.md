@@ -6,6 +6,72 @@ Roadmap: `projectPlan.md` · Agentenregeln: `AGENTS.md`
 
 ---
 
+## Eintrag 2026-07-04 — Batch-Session: T18 + T19
+
+### Erledigt
+- Schritt 0: T16/T17 als in qCC validiert markiert, die zwei neuen Befunde dokumentiert
+  und T18/T19 in die Roadmap aufgenommen. Commit `4c796326`.
+- T18: `SeededPlaneDialog` wird jetzt wie die qCC-Referenzwerkzeuge als
+  `QDialog(parent, Qt::Tool)` erzeugt. Dadurch bleibt der nicht-modale Werkzeugdialog in
+  der Owner-Z-Order über dem Hauptfenster, auch wenn Undo DB-Baum und GL-Anzeige neu baut.
+  Commit `3c14d66c`.
+- T19: `doAction()` besitzt jetzt einen expliziten Early-Return für einen bereits sichtbaren
+  Dialog: nur `raise()` + `activateWindow()`, keine erneute Selection-/Cloud-/Refresh-Logik.
+  Der vorhandene Dialogzustand einschließlich Seeds, Results und Undo bleibt unangetastet.
+
+### Automatisch validiert
+- `SeededPlanePlugin` Release-Target nach T18 grün gebaut.
+- `SeededPlanePlugin` Release-Target nach T19 erneut grün gebaut.
+- `git diff --check` ohne Befund.
+
+### Befunde
+- T18-Ursache: Der Undo-Pfad enthält kein `hide()`, `close()`, `setFocus()`,
+  `activateWindow()` oder `raise()`. Er führt synchrone `removeFromDB`/`addToDB`- und
+  Redraw-Aufrufe aus. Der Dialog blieb logisch sichtbar; als normales `QDialog(parent)`
+  durfte er unter Windows aber hinter sein Hauptfenster geraten. qCC-Werkzeugdialoge
+  verwenden konsistent `Qt::Tool`; das ist der passende strukturelle Fix statt eines
+  Undo-spezifischen Timers oder Pollings.
+- T18-Sichtbarkeit konnte in dieser nicht-interaktiven Session nicht zur Laufzeit vor/nach
+  Undo geloggt werden. Statisch existiert im kompletten Undo-/Rebuild-Pfad keine Änderung
+  der Visibility; der beobachtete App-Fokuswechsel passt zur Z-Order-Ursache.
+- T19-Reproduktionsergebnis: Der vermutete Zwei-Dialog-Pfad ließ sich bereits im alten
+  Codepfad nicht bestätigen. `ensureDialog()` allokiert ausschließlich bei
+  `m_dialog == nullptr`; `WA_DeleteOnClose` ist aus, und Results-Root sowie Undo-Stack sind
+  einzelne Member derselben Plugin-Instanz. Ein zweites `doAction()` verwendete daher schon
+  vorher denselben Dialog. Der neue Early-Return macht diese Garantie explizit und verhindert
+  zusätzlich jede erneute State-/Cloud-Verarbeitung bei offenem Tool.
+- Der einmalig beobachtete doppelte Ebenensatz ist damit nicht erklärt und bleibt bislang
+  nicht reproduziert. Insbesondere ist die Hypothese zweier paralleler Dialoginstanzen über
+  die normale Plugin-Action durch den Code widerlegt; manuelle Beobachtung bleibt nötig.
+
+### Offen
+- T18/T19 sind noch nicht manuell in der installierten qCC-Instanz validiert.
+- Falls doppelte Ebenen erneut auftreten, vor weiteren Änderungen die beiden Results-Roots
+  inklusive Namen, `SeededPlane.KeptIndex`, Plane-SeedIds und genaue Action-/Save-Sequenz
+  dokumentieren; nicht pauschal einen zweiten Dialog als Ursache annehmen.
+
+### Kompakte qCC-Prüfliste für Johannes
+1. Mehrere Seeds und Fits erzeugen, Undo mehrfach direkt hintereinander klicken: Dialog
+   bleibt durchgehend sichtbar, im Vordergrund und bedienbar.
+2. Clear bestätigen und Undo ausführen: Seeds/Marker/SF/Results kommen zurück, Dialog bleibt
+   sichtbar. Danach Undo während aktivem Capture prüfen; Capture-Teardown und ESC-Leiter
+   bleiben korrekt.
+3. Tool offen lassen und Plugin-Action erneut auslösen: kein zweiter Dialog; der bestehende
+   kommt nach vorn, Seed-/Result-/Undo-Zustand bleibt exakt unverändert.
+4. Im erneut gehobenen Dialog Seeds fitten, Tool über ESC-Leiter schließen und Projekt
+   speichern: pro Seed nur eine Ebene im erwarteten kept Results-Root, keine zusätzliche
+   verwaltete Root und keine doppelten Ebenen.
+5. Tool nach vollständigem Schließen erneut öffnen: frischer Plugin-Zustand; neue Fits
+   erzeugen und wieder schließen/speichern. Bereits gekeepte Ergebnisse bleiben erhalten,
+   der neue Satz erscheint genau einmal.
+6. Regression: Update Fits, Refit All, Undo, kontinuierliches Capture, Drag-Unterdrückung,
+   zweimal ESC und Schließen per X kurz gegenprüfen.
+
+### Nächster Schritt
+- Johannes validiert T18/T19 gesammelt in der installierten qCC-Instanz anhand der Liste.
+
+---
+
 ## Eintrag 2026-07-04 — Doku-Sync vor T18/T19
 
 ### Erledigt

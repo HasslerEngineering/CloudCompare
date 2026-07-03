@@ -336,13 +336,19 @@ GL-Anzeige. Der Dialog war jedoch als normales `QDialog(parent)` konfiguriert un
 damit hinter sein Hauptfenster geraten. Analog zu den qCC-Werkzeugdialogen verwendet er
 jetzt `QDialog(parent, Qt::Tool)`, wodurch die Owner-Z-Order korrekt bleibt.
 
-### T19 — Single-Instance-Guard + Duplikat-Pfad schließen
+### T19 — Single-Instance-Guard + Duplikat-Pfad schließen — ✅ IMPLEMENTIERT (2026-07-04, Build grün; manuelle qCC-Validierung ausstehend)
 Den heutigen `doAction()`-/`ensureDialog()`-Pfad bei bereits offenem Tool und den gemeldeten
 Duplikatpfad explizit analysieren und soweit lokal möglich reproduzieren. Wiederholtes
 Auslösen der Plugin-Action darf keine zweite Dialog-/State-Instanz erzeugen, sondern muss
 den bestehenden Dialog mit unverändertem Seed-/Result-/Undo-Zustand per `raise()` und
 `activateWindow()` nach vorn holen. Zu jedem Zeitpunkt existieren höchstens ein vom Plugin
 verwalteter Results-Root und ein Undo-Stack.
+**Analyse/Fix:** `ensureDialog()` erzeugte bereits nur bei `m_dialog == nullptr` einen
+Dialog; Results-Root und Undo-Stack sind ebenfalls je ein Member der Plugin-Instanz. Der
+vermutete Zwei-Dialog-Mechanismus ist über den QAction-Codepfad daher nicht reproduzierbar.
+Zusätzlich beendet `doAction()` jetzt bei einem sichtbaren Dialog den Pfad sofort nach
+`raise()`/`activateWindow()`, sodass weder Selection-/Cloud-Wechsel noch Refresh den
+laufenden Zustand berühren. Der einmalige Duplikatbefund bleibt manuell zu beobachten.
 
 ### Später (eigene Meilensteine, erst nach T0–T7 planen)
 - **SurfaceModel / Verschnitt / RelationGraph als eigenes künftiges Plugin:** Der

@@ -125,6 +125,12 @@ void SeededPlanePlugin::doAction()
 	{
 		return;
 	}
+	if (m_dialog && m_dialog->isVisible())
+	{
+		m_dialog->raise();
+		m_dialog->activateWindow();
+		return;
+	}
 
 	m_seedVisualizationManager.setApp(m_app);
 
