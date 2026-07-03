@@ -6,6 +6,58 @@ Roadmap: `projectPlan.md` · Agentenregeln: `AGENTS.md`
 
 ---
 
+## Eintrag 2026-07-03 — T3 Pixelkonstante, abschaltbare Seed-Marker
+
+### Erledigt
+- `SeedVisualizationManager`: `ccSphere`-Markererzeugung samt Bounding-Box-Radiuslogik
+  entfernt; jedes Seed-`cc2DLabel` bekommt stattdessen `setRelativeMarkerScale(2.0f)`,
+  um dessen bereits pixelkonstanten Punktmarker gut sichtbar zu machen.
+  `addSeedMarker()` verlor dadurch die Parameter `anchorPoint`/`markerRadius`.
+- Neues `bool m_markersVisible`-Flag + `setMarkersVisible(bool)`/`markersVisible() const`
+  auf `SeedVisualizationManager`: schaltet den Wurzelknoten "SeededPlane Seed Markers"
+  per `setEnabled()` sichtbar/unsichtbar (nicht löschen); `ensureRoot()` wendet das Flag
+  auch beim (Neu-)Anlegen nach einem Clear an, sodass danach erfasste Marker den
+  Toggle-Zustand respektieren.
+- `SeededPlaneDialog`: neue Checkbox "Show markers" (Default an) mit Signal
+  `showMarkersToggled(bool)` sowie `setShowMarkers()`/`showMarkers()`; `refreshDialog()`
+  synchronisiert die Checkbox nach Cloud-Wechsel mit dem tatsächlichen (persistenten)
+  Manager-Zustand statt sie zurückzusetzen.
+- Zwei durch T2/T3 erledigte TODO-Kommentare in `SeededPlanePlugin.cpp` entfernt
+  ("per-seed point cloud coloring", "constant marker size").
+- Dateien: `SeedVisualizationManager.h/.cpp`, `SeededPlaneDialog.h/.cpp`,
+  `SeededPlanePlugin.h/.cpp`. `SeedManager`, `PlaneFitter`, T1/T2-Logik unverändert.
+- Commits: `7092c884` (T3: Code), `57a90b0e` (Doku: `projectPlan.md` + `AGENTS.md`).
+
+### Validiert
+- Build (Release, `PLUGIN_STANDARD_SEEDED_PLANE=ON`) und Install fehlerfrei.
+- Manuell in qCC bestätigt (8 Checklistenpunkte): Marker pixelkonstant bei Zoom
+  (visuell weiterhin kugelig/schattiert, da `cc2DLabel` intern eine skalierte `ccSphere`
+  zeichnet — erwartet, siehe Befunde), Toggle wirkt sofort, neue Seeds bei
+  deaktiviertem Toggle bleiben unsichtbar bis zum Wiedereinschalten, Clear funktioniert
+  in beiden Toggle-Zuständen, Cloud-Wechsel behält den Toggle-Zustand statt ihn
+  zurückzusetzen, T1/T2-Funktionalität unverändert.
+
+### Befunde
+- `cc2DLabel::drawMeOnly3D()` zeichnet den Punktmarker bereits bildschirmkonstant
+  (`context.labelMarkerSize * m_relMarkerScale`), intern aber weiterhin als `ccSphere`
+  — daher optisch kugelig/schattiert, nur eben zoom-unabhängig in der Größe.
+  `setRelativeMarkerScale()` ist der richtige Hebel, kein Geometrie-Neuaufbau nötig.
+- Keine Per-Marker-Farbe für `cc2DLabel`-Punktmarker verfügbar (folgt dem globalen
+  `context.labelDefaultMarkerCol`) — anders als bei `ccSphere::setTempColor()`. Die
+  bisherige Magenta-Färbung der Seed-Marker entfällt dadurch ersatzlos.
+- `ccHObject::draw()` bricht bei `!isEnabled()` vor der Rekursion in Kinder ab —
+  `setEnabled(false)` auf einem Wurzelknoten versteckt automatisch alle aktuellen
+  und künftig hinzugefügten Kinder, ideal für einen einzigen Toggle-Schalter.
+
+### Offen
+- T4a/T4b (Hover-Vorschau) ist der nächste Roadmap-Punkt.
+
+### Nächster Schritt
+- **T4b** (Hover-Vorschau Stufe 1, Muster ccTracePolylineTool, Spec bereits final in
+  `projectPlan.md`) gemäß Abschnitt 4. T4a-Recherche ist bereits erledigt.
+
+---
+
 ## Eintrag 2026-07-03 — T2 Farb-Feedback pro Seed via Skalarfeld
 
 ### Erledigt
