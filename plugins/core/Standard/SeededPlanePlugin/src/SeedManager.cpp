@@ -19,6 +19,20 @@ void SeedManager::clear()
 	m_seeds.clear();
 }
 
+bool SeedManager::removeSeedById(int seedId)
+{
+	for (auto it = m_seeds.begin(); it != m_seeds.end(); ++it)
+	{
+		if (it->id == seedId)
+		{
+			m_seeds.erase(it);
+			return true;
+		}
+	}
+
+	return false;
+}
+
 const std::vector<SeedRegion>& SeedManager::seeds() const
 {
 	return m_seeds;

@@ -128,6 +128,7 @@ void SeededPlanePlugin::ensureDialog()
 	connect(m_dialog, &SeededPlaneDialog::captureSeedRequested, this, &SeededPlanePlugin::startSeedCapture);
 	connect(m_dialog, &SeededPlaneDialog::runFitForAllSeedsRequested, this, &SeededPlanePlugin::runFitForAllSeeds);
 	connect(m_dialog, &SeededPlaneDialog::clearSeedsRequested, this, &SeededPlanePlugin::clearSeeds);
+	connect(m_dialog, &SeededPlaneDialog::removeSeedRequested, this, &SeededPlanePlugin::removeSeed);
 	connect(m_dialog, &SeededPlaneDialog::showMarkersToggled, this, &SeededPlanePlugin::setMarkersVisible);
 	connect(m_dialog, &SeededPlaneDialog::seedRadiusChanged, this, &SeededPlanePlugin::updateSeedPreviewRadius);
 	connect(m_dialog, &SeededPlaneDialog::dialogClosed, this, [this]()
@@ -601,6 +602,7 @@ void SeededPlanePlugin::runFitForAllSeeds()
 					planeEntity->setDisplay(m_selectedCloud->getDisplay());
 					m_planeResultsRoot->addChild(planeEntity);
 					m_app->addToDB(planeEntity, false, false, false, false);
+					m_planeEntitiesBySeed[seed.id] = planeEntity;
 				}
 				else
 				{
@@ -647,6 +649,59 @@ void SeededPlanePlugin::clearPlaneResults()
 	}
 
 	m_planeResultsRoot = nullptr;
+	m_planeEntitiesBySeed.clear();
+}
+
+void SeededPlanePlugin::removeSeed(int seedId)
+{
+	if (!m_seedManager.removeSeedById(seedId))
+	{
+		ccLog::Warning(QString("[SeededPlanePlugin] Seed %1 not found (already removed?).").arg(seedId));
+		return;
+	}
+
+	m_seedVisualizationManager.removeSeedMarker(seedId);
+
+	m_fittedPlanes.erase(
+		std::remove_if(m_fittedPlanes.begin(), m_fittedPlanes.end(),
+			[seedId](const FittedPlane& plane) { return plane.seedId == seedId; }),
+		m_fittedPlanes.end());
+
+	auto planeIt = m_planeEntitiesBySeed.find(seedId);
+	if (planeIt != m_planeEntitiesBySeed.end())
+	{
+		if (m_app)
+		{
+			m_app->removeFromDB(planeIt->second, true);
+		}
+		m_planeEntitiesBySeed.erase(planeIt);
+
+		// Drop the now-possibly-empty results group rather than leaving a stray node.
+		if (m_planeResultsRoot && m_planeResultsRoot->getChildrenNumber() == 0)
+		{
+			clearPlaneResults();
+		}
+	}
+
+	rebuildSeedColorFeedback();
+
+	ccLog::Print(QString("[SeededPlanePlugin] Removed seed %1.").arg(seedId));
+	refreshDialog();
+}
+
+void SeededPlanePlugin::rebuildSeedColorFeedback()
+{
+	if (!m_selectedCloud)
+	{
+		return;
+	}
+
+	m_seedColorFeedback.clear(m_selectedCloud);
+
+	for (const SeedRegion& seed : m_seedManager.seeds())
+	{
+		m_seedColorFeedback.applySeed(m_selectedCloud, seed.id, seed.pointIndices);
+	}
 }
 
 ccPlane* SeededPlanePlugin::createPlaneEntity(const SeedRegion& seed, const FittedPlane& plane) const

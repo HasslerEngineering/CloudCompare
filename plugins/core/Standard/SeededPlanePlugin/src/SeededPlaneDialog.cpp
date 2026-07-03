@@ -25,6 +25,7 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 	, m_captureButton(new QPushButton(tr("Capture Seed"), this))
 	, m_runFitButton(new QPushButton(tr("Run Fit For All Seeds"), this))
 	, m_clearSeedsButton(new QPushButton(tr("Clear Seeds"), this))
+	, m_removeSeedButton(new QPushButton(tr("Remove Seed"), this))
 	, m_seedRadiusSpinBox(new QDoubleSpinBox(this))
 	, m_pickToleranceSpinBox(new QSpinBox(this))
 	, m_showMarkersCheckBox(new QCheckBox(tr("Show markers"), this))
@@ -55,6 +56,8 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 
 	m_dwellAnalysisLabel->setWordWrap(true);
 
+	m_removeSeedButton->setEnabled(false);
+
 	auto* controlsLayout = new QFormLayout();
 	controlsLayout->addRow(tr("Seed Radius"), m_seedRadiusSpinBox);
 	controlsLayout->addRow(tr("Pick Tolerance (px)"), m_pickToleranceSpinBox);
@@ -64,6 +67,7 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 	buttonLayout->addWidget(m_captureButton);
 	buttonLayout->addWidget(m_runFitButton);
 	buttonLayout->addWidget(m_clearSeedsButton);
+	buttonLayout->addWidget(m_removeSeedButton);
 
 	auto* layout = new QVBoxLayout(this);
 	layout->addWidget(m_activeCloudLabel);
@@ -76,8 +80,10 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 	connect(m_captureButton, &QPushButton::clicked, this, &SeededPlaneDialog::captureSeedRequested);
 	connect(m_runFitButton, &QPushButton::clicked, this, &SeededPlaneDialog::runFitForAllSeedsRequested);
 	connect(m_clearSeedsButton, &QPushButton::clicked, this, &SeededPlaneDialog::clearSeedsRequested);
+	connect(m_removeSeedButton, &QPushButton::clicked, this, &SeededPlaneDialog::onRemoveSeedClicked);
 	connect(m_showMarkersCheckBox, &QCheckBox::toggled, this, &SeededPlaneDialog::showMarkersToggled);
 	connect(m_seedRadiusSpinBox, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, &SeededPlaneDialog::seedRadiusChanged);
+	connect(m_seedTable, &QTableWidget::itemSelectionChanged, this, &SeededPlaneDialog::updateRemoveButtonState);
 
 	setActiveCloudName(QString());
 	setCaptureMode(false);
@@ -127,6 +133,8 @@ void SeededPlaneDialog::updateSeeds(const std::vector<SeedRegion>& seeds, const 
 					.arg(plane->normal.z, 0, 'f', 4)
 				: tr("-")));
 	}
+
+	updateRemoveButtonState();
 }
 
 double SeededPlaneDialog::seedRadius() const
@@ -164,6 +172,33 @@ void SeededPlaneDialog::clearDwellAnalysis()
 {
 	m_dwellAnalysisLabel->setText(tr("Dwell analysis: hold the cursor still over the cloud to analyze the neighborhood."));
 	m_dwellAnalysisLabel->setStyleSheet(QString());
+}
+
+void SeededPlaneDialog::onRemoveSeedClicked()
+{
+	const int row = m_seedTable->currentRow();
+	if (row < 0)
+	{
+		return;
+	}
+
+	QTableWidgetItem* idItem = m_seedTable->item(row, 0);
+	if (!idItem)
+	{
+		return;
+	}
+
+	bool ok = false;
+	const int seedId = idItem->text().toInt(&ok);
+	if (ok)
+	{
+		emit removeSeedRequested(seedId);
+	}
+}
+
+void SeededPlaneDialog::updateRemoveButtonState()
+{
+	m_removeSeedButton->setEnabled(m_seedTable->currentRow() >= 0);
 }
 
 void SeededPlaneDialog::closeEvent(QCloseEvent* event)

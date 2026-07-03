@@ -32,6 +32,7 @@ void SeedVisualizationManager::clear()
 	}
 
 	m_root = nullptr;
+	m_markersBySeed.clear();
 }
 
 bool SeedVisualizationManager::addSeedMarker(ccPointCloud* cloud, int seedId, unsigned pointIndex)
@@ -54,6 +55,7 @@ bool SeedVisualizationManager::addSeedMarker(ccPointCloud* cloud, int seedId, un
 	label->setVisible(true);
 	label->setDisplay(cloud->getDisplay());
 	m_root->addChild(label);
+	m_markersBySeed[seedId] = label;
 
 	if (cloud->getDisplay())
 	{
@@ -61,6 +63,23 @@ bool SeedVisualizationManager::addSeedMarker(ccPointCloud* cloud, int seedId, un
 	}
 
 	return true;
+}
+
+void SeedVisualizationManager::removeSeedMarker(int seedId)
+{
+	auto it = m_markersBySeed.find(seedId);
+	if (it == m_markersBySeed.end())
+	{
+		return;
+	}
+
+	cc2DLabel* label = it->second;
+	m_markersBySeed.erase(it);
+
+	if (m_app)
+	{
+		m_app->removeFromDB(label, true);
+	}
 }
 
 void SeedVisualizationManager::setMarkersVisible(bool visible)

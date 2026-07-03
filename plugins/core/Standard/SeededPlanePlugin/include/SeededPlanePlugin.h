@@ -12,6 +12,7 @@
 #include <QElapsedTimer>
 #include <QTimer>
 
+#include <map>
 #include <vector>
 
 class ccHObject;
@@ -53,6 +54,8 @@ private:
 	std::vector<CCVector3> captureSeedFromAnchorPoint(ccPointCloud* cloud, const CCVector3& pickedPoint, double seedRadius, std::vector<unsigned>& pointIndices) const;
 	void runFitForAllSeeds();
 	void clearSeeds();
+	void removeSeed(int seedId);
+	void rebuildSeedColorFeedback();
 	void setMarkersVisible(bool visible);
 	void clearPlaneResults();
 	ccPlane* createPlaneEntity(const SeedRegion& seed, const FittedPlane& plane) const;
@@ -69,6 +72,7 @@ private:
 	SeedColorFeedbackManager m_seedColorFeedback;
 	std::vector<FittedPlane> m_fittedPlanes;
 	ccHObject* m_planeResultsRoot;
+	std::map<int, ccPlane*> m_planeEntitiesBySeed;
 	ccSphere* m_seedRadiusPreview;
 	QElapsedTimer m_seedPreviewThrottle;
 	QTimer* m_dwellTimer;

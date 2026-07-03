@@ -42,6 +42,7 @@ signals:
 	void captureSeedRequested();
 	void runFitForAllSeedsRequested();
 	void clearSeedsRequested();
+	void removeSeedRequested(int seedId);
 	void showMarkersToggled(bool visible);
 	void seedRadiusChanged(double radius);
 	void dialogClosed();
@@ -51,6 +52,8 @@ protected:
 
 private:
 	const FittedPlane* findPlaneForSeed(int seedId, const std::vector<FittedPlane>& fittedPlanes) const;
+	void onRemoveSeedClicked();
+	void updateRemoveButtonState();
 
 private:
 	QLabel* m_activeCloudLabel;
@@ -59,6 +62,7 @@ private:
 	QPushButton* m_captureButton;
 	QPushButton* m_runFitButton;
 	QPushButton* m_clearSeedsButton;
+	QPushButton* m_removeSeedButton;
 	QDoubleSpinBox* m_seedRadiusSpinBox;
 	QSpinBox* m_pickToleranceSpinBox;
 	QCheckBox* m_showMarkersCheckBox;
