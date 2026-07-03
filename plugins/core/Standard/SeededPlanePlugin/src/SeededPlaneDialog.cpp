@@ -22,7 +22,7 @@
 #include <QWidget>
 
 SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
-	: QDialog(parent)
+	: QDialog(parent, Qt::Tool)
 	, m_activeCloudLabel(new QLabel(this))
 	, m_statusLabel(new QLabel(this))
 	, m_dwellAnalysisLabel(new QLabel(this))

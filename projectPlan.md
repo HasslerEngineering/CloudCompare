@@ -324,12 +324,17 @@ nach einem App-Fokuswechsel wieder sichtbar (T18). Außerdem wurden nach erneute
 und anschließendem Speichern einmalig doppelte gefittete Ebenen beobachtet; der Befund war
 bisher nicht reproduzierbar und wird in T19 über den Wiederöffnungs-/Instanzpfad untersucht.
 
-### T18 — Dialog nach Undo verdeckt/verschwunden
+### T18 — Dialog nach Undo verdeckt/verschwunden — ✅ IMPLEMENTIERT (2026-07-04, Build grün; manuelle qCC-Validierung ausstehend)
 Den Undo-Pfad einschließlich Snapshot-Rebuild, DB-/Redraw-Aufrufen und Dialogzustand vor
 und nach dem Rebuild untersuchen. Window-Parent/-Flags und `isVisible()` verifizieren; die
 Arbeitshypothese einer reinen Z-Order-Verdeckung nicht ungeprüft übernehmen. Minimaler Fix
 entsprechend dem Befund, ohne Timer oder Polling. Undo, Clear+Undo und Undo im Capture-Modus
 müssen den Dialog durchgehend sichtbar und bedienbar lassen; T17s ESC-Leiter bleibt intakt.
+**Analyse/Fix:** Der Undo-Pfad zerstört oder versteckt den Dialog nicht und enthält keinen
+explizit aktivierenden/hebeartigen Aufruf; der DB-/Visual-Rebuild ändert nur Modell und
+GL-Anzeige. Der Dialog war jedoch als normales `QDialog(parent)` konfiguriert und konnte
+damit hinter sein Hauptfenster geraten. Analog zu den qCC-Werkzeugdialogen verwendet er
+jetzt `QDialog(parent, Qt::Tool)`, wodurch die Owner-Z-Order korrekt bleibt.
 
 ### T19 — Single-Instance-Guard + Duplikat-Pfad schließen
 Den heutigen `doAction()`-/`ensureDialog()`-Pfad bei bereits offenem Tool und den gemeldeten

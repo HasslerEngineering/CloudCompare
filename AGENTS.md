@@ -113,6 +113,13 @@ da `ccOctree : public QObject, public CCCoreLib::DgmOctree`), ohne dass RegionGr
   dagegen die nötigen Daten. Plugin-seitiges Muster: Press-Position vormerken, bei
   Linksbewegung ab `QApplication::startDragDistance()` verwerfen, erst bei Release capturen.
 
+### Werkzeugdialog-Fakten (aus T18, 2026-07-04)
+
+- Ein nicht-modaler Plugin-Werkzeugdialog mit Hauptfenster-Parent sollte wie die qCC-
+  Referenzdialoge als `QDialog(parent, Qt::Tool)` erzeugt werden. Ein normales
+  `QDialog(parent)` kann bei synchronen DB-/Redraw-Aktualisierungen hinter das Hauptfenster
+  geraten, obwohl `isVisible()` weiterhin `true` ist.
+
 ### Skalarfeld-Fakten (aus T2, 2026-07-03)
 
 - `ScalarType` ist ein **globaler** Typedef (`CCTypes.h`) — `CCCoreLib::ScalarType`
