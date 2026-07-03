@@ -6,6 +6,71 @@ Roadmap: `projectPlan.md` · Agentenregeln: `AGENTS.md`
 
 ---
 
+## Eintrag 2026-07-03 — T4b Hover-Vorschau des Seed-Radius
+
+### Erledigt
+- `startSeedCapture()`: Octree wird jetzt einmalig beim Capture-Start gebaut (statt lazy
+  beim ersten Klick/Hover); Interaktionsmodus additiv gesetzt
+  (`previousMode | INTERACT_SIG_LB_CLICKED | INTERACT_SIG_MOUSE_MOVED`) statt pauschal
+  `INTERACT_SEND_ALL_SIGNALS` — dadurch ist Kamera-Navigation (Rotieren/Pan/Zoom) während
+  Capture jetzt aktiv, was vorher deaktiviert war.
+- Neue, wiederverwendbare `ccSphere* m_seedRadiusPreview` (gestippelt, gelb) wird einmalig
+  erzeugt, pro Capture-Start via `addToOwnDB()`/`setRadius()` (aktueller Dialog-Radius)
+  aktiviert und bei `stopSeedCapture()` per `removeFromOwnDB()` wieder ausgehängt
+  (nicht gelöscht); tatsächliches `delete` erst im neuen Plugin-Destruktor.
+- Neuer `mouseMoved`-Slot `updateSeedPreview(x, y, buttons)`: verwirft bei gehaltener
+  Maustaste sofort (Drag), pickt sonst über das bestehende `pickAnchorPoint()` (kein
+  `getPointsInSphericalNeighbourhood()`), bewegt die Sphäre per `setGLTransformation()`,
+  blendet bei Fehltreffer aus. `redraw(true, false)` nach jeder Aktualisierung.
+- `SeededPlaneDialog` bekam Signal `seedRadiusChanged(double)` (an
+  `QDoubleSpinBox::valueChanged` gekoppelt) → Plugin-Slot `updateSeedPreviewRadius()`
+  aktualisiert die Vorschau-Sphäre live bei Radius-Änderung im Dialog.
+- **Performance-Nachbesserung (nach Nutzer-Feedback):** Ungedrosseltes Picking pro
+  `mouseMoved`-Event verursachte auf einer großen Wolke einen wachsenden, mehrsekündigen
+  Lag. Fix: `QElapsedTimer m_seedPreviewThrottle`, Events werden verworfen, wenn seit dem
+  letzten verarbeiteten Event weniger als 50 ms vergangen sind (Gate direkt vor dem Pick,
+  nach dem Drag-Check). Empirisch gegen 30 ms (noch spürbar nachlaufend) und 250 ms
+  (deutlich schlechter, sichtbares Abarbeiten veralteter Zwischenpositionen) getestet.
+- Dateien: `SeededPlanePlugin.h/.cpp`, `SeededPlaneDialog.h/.cpp`. `SeedManager`,
+  `PlaneFitter`, T1–T3-Logik unverändert.
+- Commits: `2e020af4` (T4b: Code, initial 30ms→50ms-Anpassung im selben Commit da vor
+  Nutzer-Bestätigung noch iteriert wurde), `f5d24532` (Doku: `AGENTS.md` + `projectPlan.md`).
+
+### Validiert
+- Build (Release, `PLUGIN_STANDARD_SEEDED_PLANE=ON`) und Install fehlerfrei, mehrfach
+  während der Tuning-Iteration (30 ms / 250 ms / 50 ms).
+- Manuell in qCC bestätigt (9 Checklistenpunkte): Vorschau folgt dem Cursor, verschwindet
+  bei Drag/leerem Raum/Capture-Ende, Radius-Änderung wirkt sofort, Klick-Capture
+  unverändert, kein Vorschau-Rest nach Dialog-Schließen, T1–T3 unverändert funktionsfähig.
+  Performance auf großer Wolke nach Tuning auf 50 ms akzeptabel (User-Bestätigung).
+
+### Befunde
+- `redraw(true, false)` (`only2D=true`) überspringt `deprecate3DLayer()`
+  (`ccGLWindowInterface.h:190-193`) — für den ccTracePolylineTool-Fall (reine 2D-Neuprojektion,
+  kein Picking) korrekt/billig; für ein bewegtes 3D-Objekt wie unsere Vorschau-Sphäre sagt
+  dieser Parameter nichts über die tatsächlichen Redraw-Kosten aus (Bewegung war trotzdem
+  sichtbar, `addToOwnDB`-Objekte scheinen unabhängig vom 3D-Layer-Cache gezeichnet zu werden).
+- `ccGenericPrimitive`/`ccSphere` haben **kein** `setForeground()` — das ist eine
+  `ccPolyline`-spezifische Eigenschaft. Beim direkten Übernehmen des
+  ccTracePolylineTool-Musters auf eine Sphäre fällt dieser Aufruf ersatzlos weg.
+- **Wichtigste Korrektur:** Die als "geklärt, nicht anzweifeln" dokumentierte Regel "kein
+  Throttling im Hover-Pfad" galt nur für Vorbilder, die selbst nicht pro Event picken.
+  Sobald der Hover-Slot ein echtes `pointPicking()` pro Bewegung braucht, ist das ohne
+  Zeit-Gate auf großen Wolken nicht praxistauglich (wachsender Verarbeitungsrückstand,
+  keine native Event-Drosselung durch Qt/OS in diesem Fall ausreichend). Regel für
+  künftige Hover-Features mit Pick-pro-Event: Zeit-Gate von Anfang an einplanen.
+  In `AGENTS.md` und `projectPlan.md` Abschnitt 3 korrigiert.
+
+### Offen
+- T5 (Dwell-Analyse) ist der nächste Roadmap-Punkt.
+
+### Nächster Schritt
+- **T5** (Hover-Vorschau Stufe 2: Dwell-Timer + Schnell-PCA für Zwei-Wände-Frühwarnung)
+  gemäß `projectPlan.md` Abschnitt 4. Beim Dwell-Timer-Design das T4b-Throttling-Muster
+  (`QElapsedTimer`-Gate) als Vorbild für den Timer-Reset-bei-Bewegung-Mechanismus nutzen.
+
+---
+
 ## Eintrag 2026-07-03 — T3 Pixelkonstante, abschaltbare Seed-Marker
 
 ### Erledigt
