@@ -26,10 +26,11 @@ namespace
 {
 	// Coalesces hover-preview picks: pointPicking() is octree-accelerated but not free on
 	// large/dense clouds, and mouseMoved events can arrive faster than that (no OS-level
-	// throttling); without a floor, events back up into a growing, visible lag. 50 ms
-	// (20 Hz) was tuned empirically: 30 ms still noticeably lagged behind on a large cloud,
-	// 250 ms was clearly worse (visibly "catches up" through stale in-between positions).
-	constexpr qint64 kSeedPreviewMinIntervalMs = 50;
+	// throttling); without a floor, events back up into a growing, visible lag. Tuned
+	// empirically: 250 ms was clearly worse (visibly "catches up" through stale in-between
+	// positions); 50 ms (T4b) still lagged once the T5 dwell timer added load; 30 ms felt
+	// best in the combined T4b+T5 retest.
+	constexpr qint64 kSeedPreviewMinIntervalMs = 30;
 
 	// Dwell analysis (T5): runs only once the cursor rests, so it can afford the real
 	// getPointsInSphericalNeighbourhood() + PCA that the hover path itself must avoid.
