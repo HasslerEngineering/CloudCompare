@@ -26,6 +26,7 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 	, m_runFitButton(new QPushButton(tr("Run Fit For All Seeds"), this))
 	, m_clearSeedsButton(new QPushButton(tr("Clear Seeds"), this))
 	, m_removeSeedButton(new QPushButton(tr("Remove Seed"), this))
+	, m_keepResultsButton(new QPushButton(tr("Keep Results"), this))
 	, m_seedRadiusSpinBox(new QDoubleSpinBox(this))
 	, m_pickToleranceSpinBox(new QSpinBox(this))
 	, m_showMarkersCheckBox(new QCheckBox(tr("Show markers"), this))
@@ -57,6 +58,7 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 	m_dwellAnalysisLabel->setWordWrap(true);
 
 	m_removeSeedButton->setEnabled(false);
+	m_keepResultsButton->setEnabled(false);
 
 	auto* controlsLayout = new QFormLayout();
 	controlsLayout->addRow(tr("Seed Radius"), m_seedRadiusSpinBox);
@@ -68,6 +70,7 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 	buttonLayout->addWidget(m_runFitButton);
 	buttonLayout->addWidget(m_clearSeedsButton);
 	buttonLayout->addWidget(m_removeSeedButton);
+	buttonLayout->addWidget(m_keepResultsButton);
 
 	auto* layout = new QVBoxLayout(this);
 	layout->addWidget(m_activeCloudLabel);
@@ -81,6 +84,7 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 	connect(m_runFitButton, &QPushButton::clicked, this, &SeededPlaneDialog::runFitForAllSeedsRequested);
 	connect(m_clearSeedsButton, &QPushButton::clicked, this, &SeededPlaneDialog::clearSeedsRequested);
 	connect(m_removeSeedButton, &QPushButton::clicked, this, &SeededPlaneDialog::onRemoveSeedClicked);
+	connect(m_keepResultsButton, &QPushButton::clicked, this, &SeededPlaneDialog::keepResultsRequested);
 	connect(m_showMarkersCheckBox, &QCheckBox::toggled, this, &SeededPlaneDialog::showMarkersToggled);
 	connect(m_seedRadiusSpinBox, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, &SeededPlaneDialog::seedRadiusChanged);
 	connect(m_seedTable, &QTableWidget::itemSelectionChanged, this, &SeededPlaneDialog::updateRemoveButtonState);
@@ -172,6 +176,11 @@ void SeededPlaneDialog::clearDwellAnalysis()
 {
 	m_dwellAnalysisLabel->setText(tr("Dwell analysis: hold the cursor still over the cloud to analyze the neighborhood."));
 	m_dwellAnalysisLabel->setStyleSheet(QString());
+}
+
+void SeededPlaneDialog::setKeepResultsEnabled(bool enabled)
+{
+	m_keepResultsButton->setEnabled(enabled);
 }
 
 void SeededPlaneDialog::onRemoveSeedClicked()

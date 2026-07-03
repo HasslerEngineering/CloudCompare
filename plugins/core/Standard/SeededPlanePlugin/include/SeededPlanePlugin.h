@@ -55,6 +55,7 @@ private:
 	void runFitForAllSeeds();
 	void clearSeeds();
 	void removeSeed(int seedId);
+	void keepResults();
 	void rebuildSeedColorFeedback();
 	void setMarkersVisible(bool visible);
 	void clearPlaneResults();
@@ -73,6 +74,7 @@ private:
 	std::vector<FittedPlane> m_fittedPlanes;
 	ccHObject* m_planeResultsRoot;
 	std::map<int, ccPlane*> m_planeEntitiesBySeed;
+	int m_keptResultsCount;
 	ccSphere* m_seedRadiusPreview;
 	QElapsedTimer m_seedPreviewThrottle;
 	QTimer* m_dwellTimer;

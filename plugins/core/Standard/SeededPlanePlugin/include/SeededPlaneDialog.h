@@ -38,11 +38,15 @@ public:
 	//! Resets the dwell analysis display to its neutral placeholder (called on movement/end).
 	void clearDwellAnalysis();
 
+	//! Enables/disables the "Keep Results" button (no fitted results to keep otherwise).
+	void setKeepResultsEnabled(bool enabled);
+
 signals:
 	void captureSeedRequested();
 	void runFitForAllSeedsRequested();
 	void clearSeedsRequested();
 	void removeSeedRequested(int seedId);
+	void keepResultsRequested();
 	void showMarkersToggled(bool visible);
 	void seedRadiusChanged(double radius);
 	void dialogClosed();
@@ -63,6 +67,7 @@ private:
 	QPushButton* m_runFitButton;
 	QPushButton* m_clearSeedsButton;
 	QPushButton* m_removeSeedButton;
+	QPushButton* m_keepResultsButton;
 	QDoubleSpinBox* m_seedRadiusSpinBox;
 	QSpinBox* m_pickToleranceSpinBox;
 	QCheckBox* m_showMarkersCheckBox;

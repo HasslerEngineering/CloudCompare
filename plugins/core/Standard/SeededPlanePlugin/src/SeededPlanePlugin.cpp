@@ -52,6 +52,7 @@ SeededPlanePlugin::SeededPlanePlugin(QObject* parent)
 	, m_previousInteractionMode(ccGLWindowInterface::MODE_TRANSFORM_CAMERA)
 	, m_seedVisualizationManager(nullptr)
 	, m_planeResultsRoot(nullptr)
+	, m_keptResultsCount(0)
 	, m_seedRadiusPreview(nullptr)
 	, m_dwellTimer(new QTimer(this))
 	, m_lastHoverPoint(0, 0, 0)
@@ -129,6 +130,7 @@ void SeededPlanePlugin::ensureDialog()
 	connect(m_dialog, &SeededPlaneDialog::runFitForAllSeedsRequested, this, &SeededPlanePlugin::runFitForAllSeeds);
 	connect(m_dialog, &SeededPlaneDialog::clearSeedsRequested, this, &SeededPlanePlugin::clearSeeds);
 	connect(m_dialog, &SeededPlaneDialog::removeSeedRequested, this, &SeededPlanePlugin::removeSeed);
+	connect(m_dialog, &SeededPlaneDialog::keepResultsRequested, this, &SeededPlanePlugin::keepResults);
 	connect(m_dialog, &SeededPlaneDialog::showMarkersToggled, this, &SeededPlanePlugin::setMarkersVisible);
 	connect(m_dialog, &SeededPlaneDialog::seedRadiusChanged, this, &SeededPlanePlugin::updateSeedPreviewRadius);
 	connect(m_dialog, &SeededPlaneDialog::dialogClosed, this, [this]()
@@ -183,6 +185,7 @@ void SeededPlanePlugin::refreshDialog()
 	m_dialog->setCaptureMode(m_isCapturingSeed);
 	m_dialog->updateSeeds(m_seedManager.seeds(), m_fittedPlanes);
 	m_dialog->setShowMarkers(m_seedVisualizationManager.markersVisible());
+	m_dialog->setKeepResultsEnabled(m_planeResultsRoot != nullptr);
 }
 
 void SeededPlanePlugin::startSeedCapture()
@@ -686,6 +689,27 @@ void SeededPlanePlugin::removeSeed(int seedId)
 	rebuildSeedColorFeedback();
 
 	ccLog::Print(QString("[SeededPlanePlugin] Removed seed %1.").arg(seedId));
+	refreshDialog();
+}
+
+void SeededPlanePlugin::keepResults()
+{
+	if (!m_planeResultsRoot)
+	{
+		ccLog::Warning("[SeededPlanePlugin] No results to keep yet.");
+		return;
+	}
+
+	++m_keptResultsCount;
+	m_planeResultsRoot->setName(QString("SeededPlane Results (kept #%1)").arg(m_keptResultsCount));
+
+	ccLog::Print(QString("[SeededPlanePlugin] Kept current results as '%1'; the plugin no longer manages them.")
+		.arg(m_planeResultsRoot->getName()));
+
+	// Release ownership: Clear/re-Fit must not touch this node or its planes anymore.
+	m_planeResultsRoot = nullptr;
+	m_planeEntitiesBySeed.clear();
+
 	refreshDialog();
 }
 
