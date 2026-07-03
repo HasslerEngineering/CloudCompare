@@ -324,7 +324,7 @@ nach einem App-Fokuswechsel wieder sichtbar (T18). Außerdem wurden nach erneute
 und anschließendem Speichern einmalig doppelte gefittete Ebenen beobachtet; der Befund war
 bisher nicht reproduzierbar und wird in T19 über den Wiederöffnungs-/Instanzpfad untersucht.
 
-### T18 — Dialog nach Undo verdeckt/verschwunden — ✅ IMPLEMENTIERT (2026-07-04, Build grün; manuelle qCC-Validierung ausstehend)
+### T18 — Dialog nach Undo verdeckt/verschwunden — ✅ ERLEDIGT (2026-07-04, in qCC validiert)
 Den Undo-Pfad einschließlich Snapshot-Rebuild, DB-/Redraw-Aufrufen und Dialogzustand vor
 und nach dem Rebuild untersuchen. Window-Parent/-Flags und `isVisible()` verifizieren; die
 Arbeitshypothese einer reinen Z-Order-Verdeckung nicht ungeprüft übernehmen. Minimaler Fix
@@ -336,7 +336,7 @@ GL-Anzeige. Der Dialog war jedoch als normales `QDialog(parent)` konfiguriert un
 damit hinter sein Hauptfenster geraten. Analog zu den qCC-Werkzeugdialogen verwendet er
 jetzt `QDialog(parent, Qt::Tool)`, wodurch die Owner-Z-Order korrekt bleibt.
 
-### T19 — Single-Instance-Guard + Duplikat-Pfad schließen — ✅ IMPLEMENTIERT (2026-07-04, Build grün; manuelle qCC-Validierung ausstehend)
+### T19 — Single-Instance-Guard + Duplikat-Pfad schließen — ✅ ERLEDIGT (2026-07-04, in qCC validiert)
 Den heutigen `doAction()`-/`ensureDialog()`-Pfad bei bereits offenem Tool und den gemeldeten
 Duplikatpfad explizit analysieren und soweit lokal möglich reproduzieren. Wiederholtes
 Auslösen der Plugin-Action darf keine zweite Dialog-/State-Instanz erzeugen, sondern muss
@@ -348,7 +348,54 @@ Dialog; Results-Root und Undo-Stack sind ebenfalls je ein Member der Plugin-Inst
 vermutete Zwei-Dialog-Mechanismus ist über den QAction-Codepfad daher nicht reproduzierbar.
 Zusätzlich beendet `doAction()` jetzt bei einem sichtbaren Dialog den Pfad sofort nach
 `raise()`/`activateWindow()`, sodass weder Selection-/Cloud-Wechsel noch Refresh den
-laufenden Zustand berühren. Der einmalige Duplikatbefund bleibt manuell zu beobachten.
+laufenden Zustand berühren.
+**Duplikat-Rätsel GEKLÄRT (2026-07-04, durch Johannes reproduziert, Ursache nicht in T19,
+sondern Semantik-Konflikt T6b × T17):** Reproduktionsschritte: Seeds fitten → manuelles
+"Keep Results" → Tool schließen. Ursache: `keepResults()` (T6b) leert `m_planeEntitiesBySeed`
+und setzt `m_planeResultsRoot = nullptr`, lässt aber `seed.fitted`/`seed.fitParameters`
+(T11) und das Member `m_fittedPlanes` unangetastet — nach Keep besitzt also **kein** Seed
+mehr einen im Plugin getrackten Ergebnis-Eintrag, obwohl alle Seeds weiterhin als "fitted"
+gelten. Der T17-Close-Pfad ruft `runFitForAllSeedsImpl(false)` auf, deren
+Skip-Bedingung zusätzlich zu `seed.fitted`/`paramsMatch` auch
+`m_planeEntitiesBySeed.find(seed.id) != end()` verlangt (`SeededPlanePlugin.cpp:764-766`)
+— nach Keep ist diese Bedingung für **alle** Seeds falsch, der Close-Pfad fittet daher
+sämtliche Seeds erneut und keept den neu entstandenen Root → identischer zweiter
+Ebenensatz. Kein Zusammenhang mit Dialog-Instanzen; die T19-Analyse (kein Zwei-Dialog-Pfad
+über `doAction()`) bleibt korrekt und unverändert gültig. Fix: **T20**.
+
+### T20 — Close-Semantik: kein Refit gekeepter oder parameter-veralteter Seeds
+**Design-Entscheidung (Planungsebene, verbindlich):** Der Close-Pfad (ESC-ESC und X,
+T17) folgt dem Prinzip "Was sichtbar ist, wird behalten — plus Fits nur für Seeds
+ohne jedes Ergebnis":
+1. "Keep Results" invalidiert die Seeds nicht mehr: Die per T11 pro Seed gespeicherten
+   Fit-Zustände bleiben nach dem Keep als "erfüllt (extern/kept)" erhalten. Ein Seed
+   gilt nur dann als ergebnislos, wenn er nie gefittet wurde oder nach dem letzten
+   Fit/Keep neu gesetzt bzw. inhaltlich verändert wurde (in der aktuellen Codebasis
+   deckungsgleich mit `!seed.fitted`, da nichts sonst `fitted` nachträglich zurücksetzt).
+2. Der implizite Update-Fits-Lauf im Close-Pfad fittet ausschließlich ergebnislose Seeds
+   im Sinne von (1). Insbesondere fittet er nicht Seeds, die lediglich parameter-veraltet
+   sind (Dialogwerte geändert, Update Fits nie gedrückt) — deren zuletzt sichtbare Ebenen
+   werden unverändert übernommen. Parameteränderungen anzuwenden bleibt allein Aufgabe des
+   expliziten Update-Fits-/Refit-All-Buttons. (Bewusste Verschärfung der ursprünglichen
+   T17-Formulierung "ohne gültiges Ergebnis bzw. mit geänderten Parametern".)
+3. Ergibt (2) keine zu fittenden Seeds und existiert kein plugin-eigener Results-Root,
+   erzeugt der Close-Pfad keinen neuen Root (nur Teardown gemäß T17: Marker, SF,
+   Anzeigezustand, Undo-Stack).
+**Umsetzung:** `runFitForAllSeedsImpl()` bekommt einen zusätzlichen Modus-Parameter
+(`onlyResultlessSeeds`), der die Skip-Bedingung für Seeds auf `seed.fitted` reduziert
+(ohne `paramsMatch`- oder `m_planeEntitiesBySeed`-Abhängigkeit). Der T17-Close-Pfad ruft
+diesen Modus auf; die bestehenden Buttons "Update Fits"/"Refit All" bleiben unverändert
+auf der bisherigen Skip-Logik. Kein paralleles Flag-System — Wiederverwendung der
+bestehenden T11-Zustandsstrukturen (`SeedRegion::fitted`, `SeedFitParameters`).
+**Akzeptanz:**
+1. Fitten → Keep Results → Schließen (ESC-ESC und separat via X testen): exakt EIN
+   Ebenensatz im Baum (der gekeepte), kein zweiter Root, kein Refit.
+2. Fitten → Keep → EINEN neuen Seed setzen → Schließen: gekeepter Satz unverändert,
+   neuer Root enthält AUSSCHLIESSLICH die Ebene des neuen Seeds.
+3. Fitten → Parameter ändern (ohne Update Fits) → Schließen: sichtbare Ebenen werden
+   genau einmal übernommen, kein Refit mit den neuen Parametern.
+4. Fitten → Schließen ohne Keep (Normalfall): Verhalten wie bisher (ein Satz, gekeept).
+5. Regression: T17-ESC-Leiter, T13-Undo, T11-Update-Fits/Refit-All, T19-Guard.
 
 ### Später (eigene Meilensteine, erst nach T0–T7 planen)
 - **SurfaceModel / Verschnitt / RelationGraph als eigenes künftiges Plugin:** Der
