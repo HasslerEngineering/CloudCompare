@@ -6,6 +6,170 @@ Roadmap: `projectPlan.md` · Agentenregeln: `AGENTS.md`
 
 ---
 
+## Eintrag 2026-07-03 — Batch-Session: Tuning, T6, T6b, T7 (Region Growing)
+
+**Wichtig:** Dies ist eine Batch-Session gemäß der neuen Arbeitsregel in `AGENTS.md`
+(Regel 1). Jeder Task wurde einzeln committet und gebaut (grün), aber die **manuelle
+qCC-Validierung steht für alle vier Tasks noch komplett aus** — siehe kombinierte
+Checkliste unten. Das ist der wichtigste Punkt für die nächste Session/den Menschen.
+
+### Erledigt
+
+**Schritt 0 (Doku):** `AGENTS.md` Arbeitsregeln erweitert (Batch-Modus erlaubt, "Fakten
+sind verbindlicher Startpunkt, Widersprüche korrigieren statt stillschweigend abweichen",
+Kontextbudget-Stopp-Regel bei <7 %). `projectPlan.md`: T6b/T7-Specs eingearbeitet.
+Commit `fd02b265`.
+
+**Tuning:** `kSeedPreviewMinIntervalMs` 50 → 30 ms (Nutzer-Feedback aus der T5-Session:
+mit Dwell-Timer-Last fühlte sich 30 ms besser an als 50 ms). Commit `1710c204`.
+
+**T6 (Seed löschen):** Button "Remove Seed" (nur bei Tabellenselektion aktiv).
+`SeedManager::removeSeedById()` (keine Re-Nummerierung). `SeedVisualizationManager`
+trackt Marker jetzt per Seed-ID in `std::map<int, cc2DLabel*>` für gezieltes
+`removeSeedMarker()` (`m_app->removeFromDB(label, true)` — Default-`addChild`-Flags
+löschen das Objekt tatsächlich). Plugin trackt `seedId → ccPlane*`
+(`m_planeEntitiesBySeed`), entfernt die passende Ergebnis-Ebene mit; wird der
+Results-Knoten dadurch leer, wird er komplett entfernt. "Seed ID"-SF wird nach jedem
+Löschen komplett aus den verbleibenden Seeds neu aufgebaut (`rebuildSeedColorFeedback()`)
+statt nur die gelöschten Punkte zu invalidieren (wegen "letzter gewinnt" bei Überlappung).
+Dateien: `SeedManager.h/.cpp`, `SeedVisualizationManager.h/.cpp`, `SeededPlaneDialog.h/.cpp`,
+`SeededPlanePlugin.h/.cpp`. Commit `f7d3f72`.
+
+**T6b (Keep Results):** Button "Keep Results" (nur bei vorhandenen Ergebnissen aktiv)
+benennt den Results-Knoten um (`SeededPlane Results (kept #<n>)`) und setzt
+`m_planeResultsRoot`/`m_planeEntitiesBySeed` zurück — Clear/Re-Fit fassen ihn danach nicht
+mehr an. Dateien: `SeededPlaneDialog.h/.cpp`, `SeededPlanePlugin.h/.cpp`. Commit `75e008cb`.
+
+**T7 (Region Growing):** Vorab-Check bestätigt: `PlaneFitter` war schon CC-/Qt-frei (nur
+CCCoreLib). Neue Klasse `RegionGrower` (`include/RegionGrower.h`, `src/RegionGrower.cpp`)
+im selben Stil: nimmt `CCCoreLib::DgmOctree*` entgegen (Aufrufer übergibt `ccOctree*`
+direkt, da `ccOctree : public QObject, public CCCoreLib::DgmOctree`). Algorithmus:
+initialer PCA-Fit → FIFO-Front über Octree-Kugelnachbarschaften um unverarbeitete
+Regionspunkte → Aufnahme bei Abstand < Distanzschwelle zur (alle `refitEveryNPoints`
+neu gefitteten) Ebene → Abbruch bei leerer Front, Max-Punktzahl oder Max-Iterationen.
+Dialog: Checkbox "Region growing" (Default an, ohne Häkchen = altes Single-Shot-Verhalten
+unverändert), Distanzschwelle-Feld (0/"Auto" = `max(2×initiales RMS, 1e-6)`, wird nach
+erstem Wachstum als konkreter Wert zurückgeschrieben), Max-Punkte-Feld (0 = unbegrenzt).
+Bei Erfolg ersetzen die gewachsenen Punkte/Indizes `seed.points`/`seed.pointIndices`
+direkt — Tabellenpunktzahl, "Seed ID"-Farb-SF (erneutes `applySeed()`) und
+`ccPlane`-Ausdehnung (`createPlaneEntity()` unverändert) spiegeln automatisch die
+gewachsene Region. Dateien (neu): `RegionGrower.h/.cpp`. Geändert: `SeededPlaneDialog.h/.cpp`,
+`SeededPlanePlugin.h/.cpp`, beide `CMakeLists.txt`. Commit `d427deac`.
+
+**Cleanup:** Totes `#include <ReferenceCloud.h>` in `SeededPlanePlugin.cpp` entfernt
+(Rest aus dem ursprünglichen Milestone-2.5-Commit, nie referenziert). `QMainWindow`
+bewusst behalten — beim Entfernen schlug der Build fehl (`getMainWindow()`-Rückgabewert
+braucht die vollständige Typdefinition für die `QWidget*`-Konvertierung). Commit `8f2aba47`.
+
+**Docs:** `projectPlan.md`/`AGENTS.md` final für T6/T6b/T7 aktualisiert (T6/T6b/T7 als
+erledigt markiert mit "Validierung ausstehend"-Hinweis; neue Fakten-Abschnitte
+"Seed-Entfernen-Fakten" und "Region-Growing-Fakten"). Commit `1f1f9cdb`.
+
+### Validiert
+
+**Nichts davon wurde in qCC manuell getestet** — nur Build-Grün nach jedem Task
+(explizit erlaubt/vorgesehen durch die Batch-Arbeitsregel). Siehe Checkliste unten.
+
+### Kombinierte manuelle Prüf-Checkliste (nächste Session/Mensch)
+
+Build & Install gemäß `AGENTS.md`-Recipe, dann in qCC:
+
+**Tuning:**
+1. Hover-Vorschau bei 30 ms erneut auf großer Wolke prüfen — sollte flüssig sein
+   (Ausgangspunkt der Änderung war Nutzer-Feedback, aber nie mit dem finalen 30-ms-Wert
+   gegengetestet in Kombination mit T6/T7-Änderungen).
+
+**T6 (Seed löschen):**
+2. Mehrere Seeds capturen, einen in der Tabelle auswählen, "Remove Seed" klicken — Zeile,
+   Marker und (nach "Run Fit") die zugehörige `ccPlane` verschwinden; andere Seeds/Ebenen
+   bleiben unberührt.
+3. Zwei überlappende Seeds capturen (Farbfeld überlappt), den **älteren** löschen — die
+   Farbe im Überlappungsbereich muss weiterhin die des **verbleibenden** Seeds zeigen
+   (Kernfall für den SF-Rebuild).
+4. Ohne Tabellenauswahl: "Remove Seed" ist deaktiviert.
+5. Letzten verbliebenen Seed mit Ergebnis-Ebene löschen — der "SeededPlane Results"-Knoten
+   verschwindet komplett (nicht nur die Ebene), da er leer würde.
+6. Seed-IDs nach dem Löschen prüfen: neu erfasste Seeds bekommen weiterhin aufsteigende,
+   nie wiederverwendete IDs.
+
+**T6b (Keep Results):**
+7. Nach "Run Fit" auf "Keep Results" klicken — Knoten heißt jetzt
+   "SeededPlane Results (kept #1)". Danach "Clear Seeds" und neu capturen + fitten —
+   der gekeepte Knoten bleibt unangetastet im Baum, ein neuer "SeededPlane Results"-Knoten
+   entsteht separat.
+8. "Keep Results" zweimal nacheinander (nach jeweils neuem Fit) — Nummerierung zählt hoch
+   (`#1`, `#2`, ...).
+9. Ohne vorhandene Ergebnisse ist "Keep Results" deaktiviert.
+
+**T7 (Region Growing) — wichtigster Test:**
+10. Auf einer einzelnen flachen Fläche einen Seed capturen, "Region growing" angehakt
+    lassen, "Run Fit" klicken — Konsolen-Log zeigt "region growing X -> Y points"; Tabelle
+    zeigt die höhere (gewachsene) Punktzahl; SF-Farbe und `ccPlane`-Ausdehnung sind
+    entsprechend größer als der ursprüngliche Seed-Radius.
+11. **Kernfall:** Seed auf einer Wand nahe einer zweiten, parallelen Wand (Abstand kleiner
+    als das Doppelte des Seed-Radius) capturen und fitten — die gewachsene Ebene darf
+    **nicht** auf die Rückwand überspringen; sie muss sauber auf der vorderen Wand bleiben.
+    Falls doch: Distanzschwelle im Dialog manuell verkleinern und erneut testen (Auto-Default
+    könnte für diesen Fall zu großzügig sein).
+12. "Region growing"-Häkchen entfernen, "Run Fit" erneut klicken — Verhalten muss exakt
+    dem alten Single-Shot-Fit entsprechen (keine Vergrößerung, Punktzahl bleibt wie beim
+    Capture).
+13. Max-Punkte auf einen kleinen Wert setzen (z. B. 50) — Wachstum muss dort hart stoppen.
+14. Distanzschwelle manuell auf einen konkreten Wert setzen, erneut fitten — der Wert darf
+    **nicht** durch den Auto-Default überschrieben werden (nur bei Feldwert 0/"Auto" greift
+    die Automatik).
+
+**Regressionschecks (stichprobenartig, T0–T5):**
+15. Klick-Capture, "Run Fit For All Seeds", "Clear Seeds" funktionieren wie gewohnt.
+16. Hover-Vorschau (Kugel folgt Cursor, verschwindet bei Drag/leerem Raum) unverändert.
+17. "Show markers"-Toggle schaltet weiterhin alle Marker sichtbar/unsichtbar.
+18. Dwell-Analyse (Stillstand → Punktanzahl/RMS/Eigenwertverhältnis) erscheint weiterhin.
+
+### Befunde
+
+- `ccHObject::addChild()`s Default-Flag `DP_PARENT_OF_OTHER` sorgt dafür, dass
+  `removeFromDB(kind, true)` einzelne, gezielt getrackte Kinder tatsächlich löscht — kein
+  Bedarf, den Elternknoten anzufassen. Voraussetzung: eigenes Tracking nach Schlüssel
+  (hier Seed-ID), da es keine eingebaute robuste "Kind nach ID finden"-Suche gibt.
+- `PlaneFitter` war schon vor T7 vollständig CC-/Qt-frei — keine Core/Shell-Trennung nötig.
+- `ccOctree : public QObject, public CCCoreLib::DgmOctree` erlaubt `RegionGrower`, komplett
+  CC-frei zu bleiben: Aufrufer übergeben `ccOctree*` direkt als `DgmOctree*` (implizites
+  Upcast). Punktzugriff über `octree->associatedCloud()->getPoint(index)` (Methode heißt
+  `associatedCloud()`, nicht `getAssociatedCloud()`).
+- `CCCoreLib::DgmOctree::NeighboursSet` ist ein `std::vector<PointDescriptor>` — direkt
+  range-for-fähig.
+- "Kein Wachstum mehr" als Abbruchkriterium fällt ohne Sonderfall-Code aus einer leerlaufenden
+  FIFO-Front heraus.
+- `ccPolyline::setForeground()` (aus T4b) war für `RegionGrower`/T7 nicht relevant — kein
+  neues Vorschau-3D-Objekt in diesem Task.
+
+### Offen
+
+- **Alle 18 Checklistenpunkte oben** — komplett unvalidiert, höchste Priorität für die
+  nächste Session.
+- Auto-Default für die Distanzschwelle (`max(2×initiales RMS, 1e-6)`) ist ungetestet an
+  einer echten Zwei-Wände-Szene — evtl. zu großzügig, siehe Checkpunkt 11.
+- Warnschwellen aus T5 (`kDwellRmsWarningFactor`, `kDwellEigenRatioWarningThreshold`)
+  weiterhin ungetunt.
+- Kein Nachbarschaftspunkte-Highlighting (T5, als optional zurückgestellt).
+- `SeededPlanePlugin.cpp`-TODO-Kommentare (Pinsel-Selektion, Seed-Editing außer Löschen)
+  weiterhin offen, Zeilenangabe in `AGENTS.md` nicht mehr exakt gepflegt (hat sich durch
+  T6/T7 verschoben).
+
+### Nächster Schritt
+
+1. **Sofort:** Kombinierte Checkliste oben komplett durchgehen (Build + qCC), besonders
+   Punkt 11 (Zwei-Wände-Kernfall) und Punkt 3 (SF-Rebuild bei Überlappung) — das sind die
+   beiden Punkte mit dem höchsten Risiko für stille Fehler.
+2. Falls Checkliste durchläuft: nächster Roadmap-Punkt ist (noch offen in `projectPlan.md`
+   "Später"-Abschnitt) SurfaceModel/Batch-Auswertung oder Pinsel-Selektion — noch nicht als
+   konkreter Task spezifiziert, vorher neu planen.
+3. Falls Punkt 11 fehlschlägt: Distanzschwelle-Heuristik in `RegionGrower`/Dialog-Default
+   überarbeiten, bevor an weiteren Features gearbeitet wird — das ist das fachliche
+   Kernversprechen von T7.
+
+---
+
 ## Eintrag 2026-07-03 — T5 Dwell-Timer-Analyse (Zwei-Wände-Frühwarnung)
 
 ### Erledigt
