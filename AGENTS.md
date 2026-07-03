@@ -51,10 +51,10 @@ Hinweise:
 
 | Datei | Zuständigkeit |
 |---|---|
-| `SeededPlanePlugin.cpp` | Plugin-Registrierung, QAction, Selektionslogik, Capture-Orchestrierung; TODO-Kommentare bei :186, :243-244 |
-| `SeededPlaneDialog.cpp` | UI: Radius/Toleranz, "Show markers"-Checkbox, Buttons, Seed-Tabelle |
-| `SeedManager` | Datenhaltung: SeedRegion (ID, Ankerpunkt, Punktliste, Punktindizes, Fit-Status) |
-| `SeedVisualizationManager.cpp` | Marker (cc2DLabel, pixelkonstant) unter Wurzelknoten "SeededPlane Seed Markers"; Sichtbarkeit über `setEnabled()` toggelbar (T3) |
+| `SeededPlanePlugin.cpp` | Plugin-Registrierung, QAction, Selektionslogik, Capture-Orchestrierung, Hover-Vorschau (T4b); TODO-Kommentare bei :284-285 |
+| `SeededPlaneDialog.cpp` | UI: Radius/Toleranz, Buttons, Seed-Tabelle |
+| `SeedManager` | Datenhaltung: SeedRegion (ID, Ankerpunkt, Punktliste, Fit-Status) |
+| `SeedVisualizationManager.cpp` | Marker (ccSphere + cc2DLabel) unter Wurzelknoten "SeededPlane Seed Markers" |
 | `PlaneFitter.cpp` | PCA-Fit: Kovarianz, CCCoreLib::Jacobi, RMS. Kein cloud->computeNormals() — Normale ist ausschließlich die PCA-Ebenennormale pro Seed |
 
 Architekturregel: Algorithmik (PlaneFitter, künftig Region Growing) so weit wie möglich
@@ -79,8 +79,10 @@ Algorithmik mischen. Ziel ist spätere isolierte Testbarkeit.
   (bewegter Radius-Bereich). Signal-Ansatz verwenden, keinen Qt-EventFilter.
 - Bestes Hover-Vorbild ist **ccTracePolylineTool** (qBrooms Hover-Nebenpfad nutzt
   Ebenen-Intersection statt Cloud-Pick und ist kein passendes Muster).
-- **Kein Throttling** im Hover-Slot (keines der Vorbilder throttelt); stattdessen billige
-  Arbeit pro Event und leichter Redraw: `redraw(true, false)` (nur 2D/Overlay-Layer).
+- **Korrigiert durch T4b (2026-07-03):** "Kein Throttling" gilt nur, wenn der Hover-Slot
+  selbst nicht pickt (wie bei ccTracePolylineTool, das nur eine bereits bekannte 3D-Position
+  neu projiziert). Sobald der Slot pro Event `pointPicking()` aufruft, ist ein Zeit-Gate
+  nötig — siehe Hover-Vorschau-Fakten unten.
 - Im Hover-Pfad nur `pointPicking()` (octree-beschleunigt, billig) — **niemals**
   `getPointsInSphericalNeighbourhood()` pro Bewegung; teure Analysen nur klick- oder
   Dwell-Timer-gesteuert. Octree einmalig beim Capture-Start bauen.
@@ -108,20 +110,37 @@ Algorithmik mischen. Ziel ist spätere isolierte Testbarkeit.
   Session per `fill(NaN)` zurückgesetzt werden (Init-Flag wie `m_ownFieldInitialized`),
   sonst löscht jeder neue Seed die Zuweisungen der vorherigen.
 
-### Marker-/Sichtbarkeits-Fakten (aus T3, 2026-07-03)
+### Visualisierungs-Fakten (aus T3, 2026-07-03)
 
-- `cc2DLabel` rendert seinen Punktmarker bereits pixelkonstant (`drawMeOnly3D`,
-  Skalierung über `context.labelMarkerSize * m_relMarkerScale`, `cc2DLabel.cpp:1145`)
-  — intern trotzdem als (skalierte) `ccSphere` gezeichnet, sieht also weiterhin
-  schattiert/kugelig aus, ist aber welt-zoom-unabhängig. `setRelativeMarkerScale(f)`
-  (Default 1.0) skaliert nur diesen Marker, kein Geometrie-Neuaufbau nötig.
-- Die Marker-Farbe folgt `context.labelDefaultMarkerCol` (globaler CC-Anzeigeparameter,
-  nicht pro Label überschreibbar) — anders als bei `ccSphere::setTempColor()` gibt es
-  keinen Per-Marker-Farb-Override.
-- `ccHObject::draw()` bricht bei `!isEnabled()` sofort ab, bevor Kinder rekursiv
-  gezeichnet werden (`ccHObject.cpp:750-753`) — `setEnabled(false)` auf einem
-  Wurzelknoten versteckt also automatisch alle aktuellen *und künftig hinzugefügten*
-  Kinder, ohne dass jedes Kind einzeln behandelt werden muss.
+- `cc2DLabel`-Punktmarker sind bereits bildschirmkonstant
+  (`context.labelMarkerSize * m_relMarkerScale`); Größenanpassung über
+  `setRelativeMarkerScale()`, kein Geometrie-Neuaufbau.
+- `cc2DLabel`-Punktmarker haben **keine Per-Marker-Farbe** (folgen der globalen
+  `context.labelDefaultMarkerCol`) — anders als `ccSphere::setTempColor()`.
+- `ccHObject::draw()` bricht bei `!isEnabled()` **vor** der Kind-Rekursion ab:
+  `setEnabled(false)` auf einem Wurzelknoten versteckt alle aktuellen und künftig
+  hinzugefügten Kinder — ideal für Sichtbarkeits-Toggles ganzer Gruppen.
+
+### Hover-Vorschau-Fakten (aus T4b, 2026-07-03)
+
+- `redraw(true, false)` (also `only2D=true`) überspringt `deprecate3DLayer()`
+  (`ccGLWindowInterface.h:190-193`, setzt nur `m_updateFBO`) — für reine 2D-Overlays
+  (ccTracePolylineTool) korrekt/billig, für ein 3D-Vorschauobjekt wie unsere Sphäre aber
+  kein Hinweis auf die tatsächlichen Kosten des Redraws (Objekte in der fensterlokalen
+  `addToOwnDB`-DB werden unabhängig vom 3D-Layer-Cache jeden Frame gezeichnet).
+- `ccGenericPrimitive`/`ccSphere` haben **kein** `setForeground()` (das ist
+  `ccPolyline`-spezifisch, `ccPolyline.h`) — beim Übernehmen des ccTracePolylineTool-Musters
+  auf eine Sphäre entfällt dieser Aufruf ersatzlos.
+- **Throttling war in der Praxis nötig**, entgegen der ursprünglichen "kein Throttling"-Regel:
+  `pointPicking()` pro `mouseMoved`-Event ist auf großen/dichten Wolken teuer genug, dass
+  ungedrosselte Events (keine OS-/Qt-seitige Drosselung dieser Events) in einen wachsenden
+  Verarbeitungsrückstand laufen (spürbarer, mehrsekündiger Lag, der sich erst nach
+  Mausstillstand auflöst). Fix: einfaches Zeit-Gate (`QElapsedTimer`, Event verwerfen wenn
+  `elapsed() < 50 ms`) direkt im Hover-Slot, vor dem Pick. Empirisch getestet: 30 ms noch
+  spürbar nachlaufend, 250 ms sichtbar schlechter (arbeitet erkennbar veraltete
+  Zwischenpositionen ab, bevor es zur aktuellen aufschließt), 50 ms war der Sweet Spot.
+  Regel für künftige Hover-Features mit Pick-pro-Event: Zeit-Gate von Anfang an einplanen,
+  nicht erst bei spürbarem Lag nachrüsten.
 
 ## Arbeitsregeln
 

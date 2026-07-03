@@ -61,7 +61,7 @@ Ort: `plugins/core/Standard/SeededPlanePlugin` · Build-Flag: `PLUGIN_STANDARD_S
 | Hover vs. Drag | Im Slot via mitgeliefertem `event->buttons()` unterscheiden (`Qt::NoButton` = Hover). | Signal-Signatur |
 | Referenzimplementierungen | ccTracePolylineTool (Polylinien-Tip-Vorschau), qBroom (bewegter Radius-Bereich), ferner ccGraphicalSegmentationTool, qCloudLayers u. a. | `ccTracePolylineTool.cpp:338`, `qBroomDlg.cpp:1294` |
 | Bestes Hover-Vorbild | **ccTracePolylineTool**, nicht qBroom (dessen Hauptpfad ist drag-gebunden; der Hover-Nebenpfad nutzt Ebenen-Intersection statt Cloud-Pick). | T4a-Analyse |
-| Throttling | **Keines der Vorbilder throttelt.** Stattdessen: billige Arbeit pro Event + leichter `redraw(true, false)` (nur 2D/Overlay-Layer). | `ccTracePolylineTool.cpp:400,449` |
+| Throttling | Keines der Vorbilder throttelt — **aber** beide picken auch nicht pro Event (ccTracePolylineTool projiziert nur eine bekannte 3D-Position neu). Sobald der Slot selbst `pointPicking()` aufruft (unser Fall), ist ein Zeit-Gate nötig: auf großen Wolken lief das ungedrosselt in einen wachsenden Lag (T4b-Praxistest, siehe unten). | `ccTracePolylineTool.cpp:400,449`; T4b-Implementierung |
 | Hover-Pick-Kosten | `pointPicking()` ist mit vorhandenem Octree billig; **kein** `getPointsInSphericalNeighbourhood()` pro Hover-Event (teuer, bleibt click-only bzw. Dwell-gesteuert). Octree einmalig beim Capture-Start bauen. | `ccGenericPointCloud.cpp:340-378` |
 | Vorschau-Entity | Über `glWindow->addToOwnDB()` einhängen (fensterlokal, nicht im Haupt-DB-Baum), `setForeground(true)`, ein-/ausblenden per `setEnabled()`, bewegen per `setGLTransformation()` (reine Translation, kein Geometrie-Neuaufbau). | `ccTracePolylineTool.cpp:332`, `qBroomDlg.cpp:594` |
 | Teardown | Kein manuelles `disconnect` nötig: Modus-Restore ohne `INTERACT_SIG_MOUSE_MOVED` lässt das Signal an der Quelle verstummen; Entity per `removeFromOwnDB()` entfernen. | `ccTracePolylineTool.cpp:375-376` |
@@ -97,40 +97,32 @@ SF "Seed ID" (NaN = neutral, Seed-Punkte = ID, letzter gewinnt bei Überlappung)
 nicht-destruktiv: Anzeigezustand wird bei Clear restauriert, SF entfernt.
 
 ### T3 — Pixelkonstante, abschaltbare Marker — ✅ ERLEDIGT (2026-07-03, validiert in qCC)
-ccSphere-Marker durch das bereits bildschirmkonstant rendernde cc2DLabel-Punktmarker
-ersetzt (`setRelativeMarkerScale` statt Welt-Radius); die Bounding-Box-Skalierungslogik
-entfällt ersatzlos. Checkbox "Show markers" im Dialog (Default an) toggelt die
-Sichtbarkeit aller Marker über den gemeinsamen Wurzelknoten (`setEnabled`, nicht
-löschen) — Seeds, Farb-SF und Ergebnis-Ebenen bleiben unberührt. Der Toggle-Zustand
-lebt in `SeedVisualizationManager` (nicht im Dialog) und überlebt daher Clear und wird
-von danach erfassten Markern respektiert; der Dialog synchronisiert sich beim
-Cloud-Wechsel auf diesen Zustand statt auf "an" zurückzuspringen.
-Hintergrund: Mit dem T2-Farb-Feedback ist offen, ob Marker in allen Fällen nötig sind;
-die Checkbox erlaubt den Praxistest, bevor ggf. später ganz gestrichen wird.
-**Akzeptanz:** Markergröße bleibt bei Zoom konstant, Seed-ID ablesbar, Toggle wirkt
-sofort und übersteht Capture neuer Seeds — manuell in qCC bestätigt (8 Checklistenpunkte
-inkl. Clear in beiden Toggle-Zuständen und Cloud-Wechsel).
+Label-Punktmarker (bildschirmkonstant via `setRelativeMarkerScale`) statt welt-skalierter
+Sphären; "Show markers"-Toggle über `setEnabled` am Wurzelknoten.
+**Inkaufnahme:** cc2DLabel-Punktmarker haben keine Per-Marker-Farbe (folgen der globalen
+Label-Farbe) — die Magenta-Färbung entfällt; Seed-Sichtbarkeit übernimmt das T2-Farb-SF.
 
 ### T4a — Recherche qBroom/TracePolyline — ✅ ERLEDIGT (2026-07-02)
 Ergebnis in Abschnitt 3 eingearbeitet. Kernbefund: ccTracePolylineTool-Muster übernehmen,
 kein Throttling, kein Neighborhood-Query im Hover-Pfad, `addToOwnDB`, `redraw(true, false)`.
 
-### T4b — Hover-Vorschau Stufe 1 (mittel, Spec final)
-Muster: ccTracePolylineTool. Umsetzung:
-1. `startSeedCapture()`: Octree einmalig bauen; `INTERACT_SIG_MOUSE_MOVED` additiv zum
-   Modus; Vorschau-`ccSphere` (Radius = Seed-Radius, Wireframe/Stippling) einmalig anlegen,
-   `setForeground(true)`, `setEnabled(false)`, via `m_captureWindow->addToOwnDB()` einhängen
-   (bewusst NICHT `m_app->addToDB()` — temporär, fensterlokal, unsichtbar im DB-Baum).
-2. `mouseMoved`-Slot: erster Check `if (buttons != Qt::NoButton) { sphere->setEnabled(false);
-   redraw(true, false); return; }`. Dann bestehendes `pickAnchorPoint()` wiederverwenden
-   (octree-beschleunigt, billig). KEIN `getPointsInSphericalNeighbourhood()` hier.
-3. Treffer: `setGLTransformation(Translation zum Pickpunkt)`, `setEnabled(true)`,
-   `redraw(true, false)`. Fehltreffer: `setEnabled(false)` + Redraw. Kein Throttling.
-4. `stopSeedCapture()`: Modus restaurieren (Signal verstummt an der Quelle, kein
-   disconnect nötig), `removeFromOwnDB(sphere)`.
-Radius-Änderung im Dialog muss die Vorschau-Sphäre aktualisieren.
-**Akzeptanz:** flüssige Vorschau auch auf großen Wolken; Vorschau verschwindet bei Drag,
-leerem Raum und Capture-Ende; kein Zustandsleck (Modus, Entity) nach Ende.
+### T4b — Hover-Vorschau Stufe 1 — ✅ ERLEDIGT (2026-07-03, validiert in qCC)
+Muster: ccTracePolylineTool, mit einer wichtigen Korrektur gegenüber der ursprünglichen
+Spec. Umsetzung: Octree einmalig in `startSeedCapture()` gebaut; Interaktionsmodus additiv
+(`previousMode | INTERACT_SIG_LB_CLICKED | INTERACT_SIG_MOUSE_MOVED` statt pauschal
+`INTERACT_SEND_ALL_SIGNALS` — reaktiviert dadurch Kamera-Navigation während Capture, die
+vorher deaktiviert war); wiederverwendbare, gestippelte `ccSphere` (Radius = Seed-Radius)
+via `addToOwnDB()`/`removeFromOwnDB()`, Bewegung per `setGLTransformation()`. `mouseMoved`-
+Slot verwirft bei gehaltener Maustaste sofort (Drag). `setForeground()` entfällt (nur auf
+`ccPolyline` verfügbar, nicht auf `ccSphere`).
+**Korrektur (Praxistest, nicht in ursprünglicher Spec):** "Kein Throttling" hat sich auf
+großen/dichten Wolken als falsch erwiesen — `pointPicking()` pro Event ist teuer genug,
+dass ungedrosselte `mouseMoved`-Events in einen wachsenden, mehrsekündigen Lag liefen. Fix:
+Zeit-Gate (`QElapsedTimer`, 50 ms, empirisch getestet gegen 30 ms/250 ms) direkt im
+Hover-Slot vor dem Pick.
+**Akzeptanz:** flüssige Vorschau auch auf großen Wolken (mit 50-ms-Gate bestätigt); Vorschau
+verschwindet bei Drag, leerem Raum und Capture-Ende; Radius-Änderung im Dialog wirkt live;
+kein Zustandsleck (Modus, Entity) nach Ende — alle Punkte manuell in qCC bestätigt.
 
 ### T5 — Hover-Vorschau Stufe 2: Dwell-Analyse (mittel)
 Zwei-Wände-Frühwarnung, ohne den Hover-Pfad zu verteuern: **Dwell-Timer** (~200 ms
