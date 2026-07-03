@@ -1,0 +1,17 @@
+{
+  "type" : "Standard",
+  "name" : "qPlaneRelations",
+  "icon" : ":/CC/plugin/qPlaneRelations/images/icon.png",
+  "description": "Computes pairwise relations between planar entities (intersection edges, angles, parallel distances) independently of their source plugin",
+  "authors" : [
+    {
+      "name": "CloudCompare Plugin Developer"
+    }
+  ],
+  "maintainers" : [
+    {
+      "name": "CloudCompare Plugin Developer"
+    }
+  ],
+  "references" : []
+}
