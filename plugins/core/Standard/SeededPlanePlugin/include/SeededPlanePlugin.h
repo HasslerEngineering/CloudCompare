@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PlaneFitter.h"
+#include "SeedColorFeedbackManager.h"
 #include "SeedManager.h"
 #include "SeedVisualizationManager.h"
 
@@ -39,7 +40,7 @@ private:
 	void processViewportClick(int x, int y);
 	bool ensureCloudOctree(ccPointCloud* cloud) const;
 	bool pickAnchorPoint(int x, int y, unsigned& pickedPointIndex, CCVector3& pickedPoint) const;
-	std::vector<CCVector3> captureSeedFromAnchorPoint(ccPointCloud* cloud, const CCVector3& pickedPoint, double seedRadius) const;
+	std::vector<CCVector3> captureSeedFromAnchorPoint(ccPointCloud* cloud, const CCVector3& pickedPoint, double seedRadius, std::vector<unsigned>& pointIndices) const;
 	void runFitForAllSeeds();
 	void clearSeeds();
 	void clearPlaneResults();
@@ -54,6 +55,7 @@ private:
 	SeedManager m_seedManager;
 	PlaneFitter m_planeFitter;
 	SeedVisualizationManager m_seedVisualizationManager;
+	SeedColorFeedbackManager m_seedColorFeedback;
 	std::vector<FittedPlane> m_fittedPlanes;
 	ccHObject* m_planeResultsRoot;
 	bool m_isCapturingSeed;

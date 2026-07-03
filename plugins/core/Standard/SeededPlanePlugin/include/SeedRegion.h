@@ -12,5 +12,6 @@ struct SeedRegion
 	QString label;
 	CCVector3 anchorPoint = CCVector3(0, 0, 0);
 	std::vector<CCVector3> points;
+	std::vector<unsigned> pointIndices;
 	bool fitted = false;
 };

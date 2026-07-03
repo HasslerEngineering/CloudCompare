@@ -109,6 +109,12 @@ void SeededPlanePlugin::setActiveCloud(ccPointCloud* cloud)
 	}
 
 	stopSeedCapture();
+
+	if (m_selectedCloud)
+	{
+		m_seedColorFeedback.clear(m_selectedCloud);
+	}
+
 	m_selectedCloud = cloud;
 	m_seedManager.clear();
 	m_fittedPlanes.clear();
@@ -215,14 +221,15 @@ void SeededPlanePlugin::processViewportClick(int x, int y)
 	}
 
 	const double radius = m_dialog->seedRadius();
-	std::vector<CCVector3> points = captureSeedFromAnchorPoint(m_selectedCloud, anchorPoint, radius);
+	std::vector<unsigned> pointIndices;
+	std::vector<CCVector3> points = captureSeedFromAnchorPoint(m_selectedCloud, anchorPoint, radius, pointIndices);
 	if (points.size() < 3)
 	{
 		ccLog::Warning("[SeededPlanePlugin] Seed radius did not capture enough points. Increase the radius and try again.");
 		return;
 	}
 
-	SeedRegion& seed = m_seedManager.addSeed(anchorPoint, std::move(points));
+	SeedRegion& seed = m_seedManager.addSeed(anchorPoint, std::move(points), pointIndices);
 
 	const double diag = m_selectedCloud->getOwnBB().getDiagNormd();
 	const float markerRadius = static_cast<float>(std::max(radius * 0.2, diag * 0.002));
@@ -230,6 +237,8 @@ void SeededPlanePlugin::processViewportClick(int x, int y)
 	{
 		ccLog::Warning("[SeededPlanePlugin] Seed was captured, but marker creation failed.");
 	}
+
+	m_seedColorFeedback.applySeed(m_selectedCloud, seed.id, seed.pointIndices);
 
 	// TODO: Replace radius-based seed capture with true painted brush selection
 	// TODO: Add per-seed point cloud coloring for stronger visual feedback
@@ -311,9 +320,10 @@ bool SeededPlanePlugin::pickAnchorPoint(int x, int y, unsigned& pickedPointIndex
 	return true;
 }
 
-std::vector<CCVector3> SeededPlanePlugin::captureSeedFromAnchorPoint(ccPointCloud* cloud, const CCVector3& pickedPoint, double seedRadius) const
+std::vector<CCVector3> SeededPlanePlugin::captureSeedFromAnchorPoint(ccPointCloud* cloud, const CCVector3& pickedPoint, double seedRadius, std::vector<unsigned>& pointIndices) const
 {
 	std::vector<CCVector3> points;
+	pointIndices.clear();
 
 	if (!cloud || !ensureCloudOctree(cloud) || seedRadius <= 0.0)
 	{
@@ -340,11 +350,13 @@ std::vector<CCVector3> SeededPlanePlugin::captureSeedFromAnchorPoint(ccPointClou
 	}
 
 	points.reserve(static_cast<size_t>(neighbourCount));
+	pointIndices.reserve(static_cast<size_t>(neighbourCount));
 	for (int i = 0; i < neighbourCount; ++i)
 	{
 		if (neighbours[static_cast<size_t>(i)].point)
 		{
 			points.push_back(*neighbours[static_cast<size_t>(i)].point);
+			pointIndices.push_back(neighbours[static_cast<size_t>(i)].pointIndex);
 		}
 	}
 
@@ -418,6 +430,7 @@ void SeededPlanePlugin::clearSeeds()
 	m_fittedPlanes.clear();
 	m_seedVisualizationManager.clear();
 	clearPlaneResults();
+	m_seedColorFeedback.clear(m_selectedCloud);
 	ccLog::Print("[SeededPlanePlugin] Cleared all captured seeds.");
 	refreshDialog();
 }

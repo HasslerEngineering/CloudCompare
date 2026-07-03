@@ -1,12 +1,13 @@
 #include "../include/SeedManager.h"
 
-SeedRegion& SeedManager::addSeed(const CCVector3& anchorPoint, std::vector<CCVector3> points, const QString& label)
+SeedRegion& SeedManager::addSeed(const CCVector3& anchorPoint, std::vector<CCVector3> points, std::vector<unsigned> pointIndices, const QString& label)
 {
 	SeedRegion seed;
 	seed.id = m_nextId++;
 	seed.label = label.isEmpty() ? QString("Seed %1").arg(seed.id) : label;
 	seed.anchorPoint = anchorPoint;
 	seed.points = std::move(points);
+	seed.pointIndices = std::move(pointIndices);
 	seed.fitted = false;
 
 	m_seeds.push_back(std::move(seed));

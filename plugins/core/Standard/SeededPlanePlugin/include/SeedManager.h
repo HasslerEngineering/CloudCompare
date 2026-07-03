@@ -11,7 +11,7 @@ class SeedManager
 public:
 	SeedManager() = default;
 
-	SeedRegion& addSeed(const CCVector3& anchorPoint, std::vector<CCVector3> points, const QString& label = QString());
+	SeedRegion& addSeed(const CCVector3& anchorPoint, std::vector<CCVector3> points, std::vector<unsigned> pointIndices, const QString& label = QString());
 	void clear();
 
 	const std::vector<SeedRegion>& seeds() const;
