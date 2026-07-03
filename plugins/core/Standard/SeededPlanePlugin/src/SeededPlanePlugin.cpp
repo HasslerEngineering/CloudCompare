@@ -598,6 +598,7 @@ void SeededPlanePlugin::runFitForAllSeeds()
 				params.maxNormalDistance = std::max(2.0 * plane.rmsError, 1.0e-6);
 			}
 			params.maxArea = m_dialog->regionGrowingMaxArea();
+			params.maxNormalAngleDeg = m_dialog->regionGrowingMaxNormalAngleDeg();
 			// params.maxPoints keeps its struct default as an internal safety net only (T9:
 			// no longer user-configurable, maxArea is the growth limit users tune).
 

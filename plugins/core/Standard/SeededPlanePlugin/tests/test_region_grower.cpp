@@ -8,6 +8,7 @@
 #include <PointCloud.h>
 
 #include <algorithm>
+#include <cmath>
 
 using namespace test_clouds;
 
@@ -47,6 +48,7 @@ TEST_CASE(RegionGrower_ParallelPlanes_StaysOnSeedSide)
 	                           // search radius) that must keep growth off it.
 	params.maxNormalDistance = 0.05; // well below planeSeparation
 	params.maxArea = 0.0;
+	params.maxNormalAngleDeg = 0.0; // isolate the pre-T12 normal-distance behavior
 
 	RegionGrower grower;
 	RegionGrowingResult result = grower.grow(&octree, 3, seedIndices, params);
@@ -87,6 +89,7 @@ TEST_CASE(RegionGrower_PerpendicularEdge_NoCrossContamination)
 	params.growthRadius = 0.5;       // large: easily spans the gap to the floor grid spatially
 	params.maxNormalDistance = 0.02; // tight: well below the wall/floor grid spacing (0.1)
 	params.maxArea = 0.0;
+	params.maxNormalAngleDeg = 0.0; // isolate the T9 normal-distance edge case
 
 	RegionGrower grower;
 	RegionGrowingResult result = grower.grow(&octree, 4, seedIndices, params);
@@ -121,6 +124,7 @@ TEST_CASE(RegionGrower_AreaLimit_StopsGrowthAndRespectsLimit)
 	params.growthRadius = 0.2;
 	params.maxNormalDistance = 0.05;
 	params.maxArea = areaLimit;
+	params.maxNormalAngleDeg = 0.0; // isolate the area-limit behavior
 
 	RegionGrower grower;
 	RegionGrowingResult result = grower.grow(&octree, 5, seedIndices, params);
@@ -151,6 +155,7 @@ TEST_CASE(RegionGrower_RepeatedGrowFromOriginalSeed_IsIdempotent)
 	params.growthRadius = 0.15;
 	params.maxNormalDistance = 0.05;
 	params.maxArea = 0.3;
+	params.maxNormalAngleDeg = 0.0; // isolate idempotency from the T12 gates
 
 	RegionGrower grower;
 	RegionGrowingResult first  = grower.grow(&octree, 6, seedIndices, params);
@@ -164,4 +169,82 @@ TEST_CASE(RegionGrower_RepeatedGrowFromOriginalSeed_IsIdempotent)
 	std::sort(firstSorted.begin(), firstSorted.end());
 	std::sort(secondSorted.begin(), secondSorted.end());
 	CHECK(firstSorted == secondSorted, "repeated growth from the same seed must yield the same point set");
+}
+
+// Test 7 (T12): two planes intersect at 60 degrees. Points close to the intersection line
+// satisfy a generous normal-distance band, but the local patch gate must stop the frontier
+// before it can creep onto the foreign plane.
+TEST_CASE(RegionGrower_IntersectingPlanes_PatchGateStopsLineCreep)
+{
+	CCCoreLib::PointCloud cloud;
+	std::mt19937 rng(7);
+	const double spacing = 0.05;
+	const double angle = 60.0 * 3.14159265358979323846 / 180.0;
+
+	PlaneGrid source = appendPlaneGrid(cloud, CCVector3(0, 0, 0), CCVector3(1, 0, 0),
+		CCVector3(0, 1, 0), CCVector3(0, 0, 1), 1.0, 1.0, spacing, 0.0, rng);
+	PlaneGrid foreign = appendPlaneGrid(cloud, CCVector3(0, static_cast<PointCoordinateType>(spacing * std::cos(angle)), static_cast<PointCoordinateType>(spacing * std::sin(angle))),
+		CCVector3(1, 0, 0),
+		CCVector3(0, static_cast<PointCoordinateType>(std::cos(angle)), static_cast<PointCoordinateType>(std::sin(angle))),
+		CCVector3(0, static_cast<PointCoordinateType>(-std::sin(angle)), static_cast<PointCoordinateType>(std::cos(angle))),
+		1.0, 1.0 - spacing, spacing, 0.0, rng);
+
+	CCCoreLib::DgmOctree octree(&cloud);
+	buildOctree(octree);
+	std::vector<unsigned> seedIndices = seedPatch(source, source.stepsU / 2, source.stepsV / 2);
+
+	RegionGrowingParams params;
+	params.growthRadius = 0.16;
+	params.maxNormalDistance = 0.10;
+	params.maxNormalAngleDeg = 20.0;
+	params.refitEveryNPoints = 10;
+
+	RegionGrowingResult result = RegionGrower().grow(&octree, 7, seedIndices, params);
+	CHECK(result.finalFit.valid, "expected a valid source-plane fit");
+	for (unsigned index : result.pointIndices)
+	{
+		CHECK(index < foreign.baseIndex, "patch gate must prevent line creep onto the 60-degree plane");
+	}
+}
+
+// Test 8 (T12): a shallow 170-degree bend (10-degree unoriented normal difference). A
+// strict angle gate separates it; setting the UI-equivalent value to zero must join it,
+// proving that the patch gate -- not another threshold -- is the effective factor.
+TEST_CASE(RegionGrower_ShallowBend_GateOnSeparatesGateOffJoins)
+{
+	CCCoreLib::PointCloud cloud;
+	std::mt19937 rng(8);
+	const double spacing = 0.05;
+	const double bend = 10.0 * 3.14159265358979323846 / 180.0;
+
+	PlaneGrid source = appendPlaneGrid(cloud, CCVector3(0, 0, 0), CCVector3(1, 0, 0),
+		CCVector3(0, 1, 0), CCVector3(0, 0, 1), 1.0, 1.0, spacing, 0.0, rng);
+	PlaneGrid foreign = appendPlaneGrid(cloud,
+		CCVector3(0, static_cast<PointCoordinateType>(-spacing * std::cos(bend)), static_cast<PointCoordinateType>(spacing * std::sin(bend))),
+		CCVector3(1, 0, 0),
+		CCVector3(0, static_cast<PointCoordinateType>(-std::cos(bend)), static_cast<PointCoordinateType>(std::sin(bend))),
+		CCVector3(0, static_cast<PointCoordinateType>(-std::sin(bend)), static_cast<PointCoordinateType>(-std::cos(bend))),
+		1.0, 1.0 - spacing, spacing, 0.0, rng);
+
+	CCCoreLib::DgmOctree octree(&cloud);
+	buildOctree(octree);
+	std::vector<unsigned> seedIndices = seedPatch(source, source.stepsU / 2, source.stepsV / 2);
+
+	RegionGrowingParams params;
+	params.growthRadius = 0.16;
+	params.maxNormalDistance = 0.20;
+	params.maxNormalAngleDeg = 0.1;
+	params.refitEveryNPoints = 10;
+
+	RegionGrower grower;
+	RegionGrowingResult gated = grower.grow(&octree, 8, seedIndices, params);
+	CHECK(std::none_of(gated.pointIndices.begin(), gated.pointIndices.end(),
+		[&](unsigned index) { return index >= foreign.baseIndex; }),
+		"strict patch gate must separate the 170-degree bend");
+
+	params.maxNormalAngleDeg = 0.0;
+	RegionGrowingResult ungated = grower.grow(&octree, 8, seedIndices, params);
+	CHECK(std::any_of(ungated.pointIndices.begin(), ungated.pointIndices.end(),
+		[&](unsigned index) { return index >= foreign.baseIndex; }),
+		"zero-degree field must disable patch gates and allow the shallow bend to join");
 }

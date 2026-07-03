@@ -25,6 +25,12 @@ struct RegionGrowingParams
 	//! (T9: renamed from "distanceThreshold" to make the normal-only semantics explicit;
 	//! behavior is unchanged).
 	double maxNormalDistance = 0.0;
+	//! Maximum unoriented angle in degrees between the local frontier patch normal and the
+	//! current region normal. 0 disables both patch gates (orientation and planarity).
+	double maxNormalAngleDeg = 20.0;
+	//! Maximum min/max covariance eigenvalue ratio accepted for a frontier patch. This is an
+	//! internal tuning parameter; 0.05 matches the initial T5 planarity warning heuristic.
+	double maxPatchEigenValueRatio = 0.05;
 	//! Maximum area (in cloud units squared) of the 2D bounding box of the region points
 	//! projected onto the current plane fit (0 = unlimited). Growth stops hard the moment a
 	//! candidate point would push this area over the limit (T9, replaces the old point-count

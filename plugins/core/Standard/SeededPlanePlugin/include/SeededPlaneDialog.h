@@ -34,6 +34,8 @@ public:
 	double regionGrowingGrowthRadius() const;
 	//! <= 0 means "let the plugin auto-compute a per-seed default from the initial RMS".
 	double regionGrowingMaxNormalDistance() const;
+	//! 0 disables the patch orientation/planarity gates.
+	double regionGrowingMaxNormalAngleDeg() const;
 	//! <= 0 means unlimited. Area of the projected 2D bounding box (T9: replaces the old
 	//! point-count limit).
 	double regionGrowingMaxArea() const;
@@ -88,6 +90,7 @@ private:
 	QCheckBox* m_regionGrowingCheckBox;
 	QDoubleSpinBox* m_growthRadiusSpinBox;
 	QDoubleSpinBox* m_maxNormalDistanceSpinBox;
+	QDoubleSpinBox* m_maxNormalAngleSpinBox;
 	QDoubleSpinBox* m_maxAreaSpinBox;
 	QTableWidget* m_seedTable;
 };

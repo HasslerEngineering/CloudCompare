@@ -34,6 +34,7 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 	, m_regionGrowingCheckBox(new QCheckBox(tr("Region growing"), this))
 	, m_growthRadiusSpinBox(new QDoubleSpinBox(this))
 	, m_maxNormalDistanceSpinBox(new QDoubleSpinBox(this))
+	, m_maxNormalAngleSpinBox(new QDoubleSpinBox(this))
 	, m_maxAreaSpinBox(new QDoubleSpinBox(this))
 	, m_seedTable(new QTableWidget(this))
 {
@@ -78,6 +79,14 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 	m_maxNormalDistanceSpinBox->setSingleStep(0.001);
 	m_maxNormalDistanceSpinBox->setSpecialValueText(tr("Auto"));
 
+	m_maxNormalAngleSpinBox->setDecimals(1);
+	m_maxNormalAngleSpinBox->setRange(0.0, 90.0);
+	m_maxNormalAngleSpinBox->setValue(20.0);
+	m_maxNormalAngleSpinBox->setSingleStep(1.0);
+	m_maxNormalAngleSpinBox->setSuffix(tr(" deg"));
+	m_maxNormalAngleSpinBox->setSpecialValueText(tr("Off"));
+	m_maxNormalAngleSpinBox->setToolTip(tr("Maximum local patch-normal deviation; 0 disables orientation and planarity gates."));
+
 	// 0 means unlimited. Area of the projected 2D bounding box, in cloud units squared
 	// (typically m^2 for point clouds captured in meters).
 	m_maxAreaSpinBox->setDecimals(3);
@@ -100,6 +109,7 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 	controlsLayout->addRow(QString(), m_regionGrowingCheckBox);
 	controlsLayout->addRow(tr("Growth Radius"), m_growthRadiusSpinBox);
 	controlsLayout->addRow(tr("Max. Normal Distance"), m_maxNormalDistanceSpinBox);
+	controlsLayout->addRow(tr("Max. Normal Angle"), m_maxNormalAngleSpinBox);
 	controlsLayout->addRow(tr("Max. Area"), m_maxAreaSpinBox);
 	controlsLayout->addRow(QString(), m_lastUsedNormalDistanceLabel);
 
@@ -202,6 +212,11 @@ double SeededPlaneDialog::regionGrowingGrowthRadius() const
 double SeededPlaneDialog::regionGrowingMaxNormalDistance() const
 {
 	return m_maxNormalDistanceSpinBox->value();
+}
+
+double SeededPlaneDialog::regionGrowingMaxNormalAngleDeg() const
+{
+	return m_maxNormalAngleSpinBox->value();
 }
 
 double SeededPlaneDialog::regionGrowingMaxArea() const

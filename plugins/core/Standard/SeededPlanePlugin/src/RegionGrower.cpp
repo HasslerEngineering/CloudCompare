@@ -5,6 +5,7 @@
 
 #include <cmath>
 #include <deque>
+#include <algorithm>
 
 namespace
 {
@@ -190,6 +191,46 @@ RegionGrowingResult RegionGrower::grow(CCCoreLib::DgmOctree*         octree,
 			static_cast<PointCoordinateType>(params.growthRadius),
 			neighbours,
 			level);
+
+		// T12: one PCA per processed frontier point, never per candidate. Near an
+		// intersection the spherical patch contains the competing surface as well, making
+		// it non-planar and/or rotating its normal away from the current region normal.
+		if (params.maxNormalAngleDeg > 0.0)
+		{
+			if (neighbours.size() < 3)
+			{
+				continue;
+			}
+
+			std::vector<CCVector3> patchPoints;
+			patchPoints.reserve(neighbours.size());
+			for (const CCCoreLib::DgmOctree::PointDescriptor& neighbour : neighbours)
+			{
+				if (neighbour.point)
+				{
+					patchPoints.push_back(*neighbour.point);
+				}
+			}
+
+			if (patchPoints.size() < 3)
+			{
+				continue;
+			}
+
+			const FittedPlane patchPlane = m_planeFitter.fitPlane(seedId, patchPoints);
+			if (!patchPlane.valid || patchPlane.eigenValueRatio > params.maxPatchEigenValueRatio)
+			{
+				continue;
+			}
+
+			const double absNormalDot = std::clamp(
+				std::abs(static_cast<double>(patchPlane.normal.dot(currentPlane.normal))), 0.0, 1.0);
+			const double angleDeg = std::acos(absNormalDot) * 180.0 / 3.14159265358979323846;
+			if (angleDeg > params.maxNormalAngleDeg)
+			{
+				continue;
+			}
+		}
 
 		for (const CCCoreLib::DgmOctree::PointDescriptor& neighbour : neighbours)
 		{
