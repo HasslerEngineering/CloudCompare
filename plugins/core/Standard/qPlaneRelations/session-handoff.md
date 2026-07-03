@@ -318,3 +318,145 @@ sein — ist es bereits, siehe `CloudCompare-build`). qCC starten, Plugin sollte
 3. Danach: nächste Schritte laut `projectPlan.md` Abschnitt 5 "Später" (Drei-Ebenen-
    Eckpunkte, Trimmen, CAD-Export, RelationGraph-Persistenz) — noch nicht spezifiziert,
    vorher neu planen.
+
+---
+
+## Eintrag 2026-07-04 — Batch-Session: Meilenstein 2 (R5 + R6, Drei-Ebenen-Eckpunkte + Kantenverlängerung)
+
+**Wichtig:** M1 (R0–R4) wurde zwischenzeitlich von Johannes vollständig in qCC abgenommen
+(Praxisszene 10 Entitäten/45 Paare/4 Kanten). Diese Session baut Meilenstein 2 darauf auf.
+**Manuelle qCC-Abnahme von R5/R6 steht komplett aus** — siehe Prüfliste unten.
+
+### Erledigt
+- **Schritt 0 (Doku):** qPlaneRelations-`projectPlan.md`: R0–R4 als in qCC validiert
+  markiert (inkl. Praxisbefund "Kanten enden am Region-Growing-Rand der Quellflächen,
+  nicht an der realen Flächengrenze" als Motivation für R5/R6), R5/R6-Spec in
+  Abschnitt 4/5 integriert. Repo-Root `projectPlan.md` (SeededPlane, additiv): T20 als
+  validiert markiert, Backlog-Einträge T21 (schmale Flächen, geparkt) und
+  Parameter-Presets ergänzt. Commit `ea6c3d7f`.
+- **R5 (RelationEngine: Eckpunkte + Kantenverlängerung):** Neue
+  `RelationEngine::computeCornerPoints()`. Stufe 1: Drei-Ebenen-Eckpunkt je Tripel via
+  Cramer-Regel über Kreuzprodukte, drei Gates (Determinante ≥ 0.01, Topologie ≥2 reale
+  Kanten, Abstands-Sanity ≤ `MaxCornerDistance` gegen jede existierende Kante des
+  Tripels). Stufe 2 (Flag `extendEdges`, Default an): Kanten werden pro Ende zum
+  nächstgelegenen akzeptierten Eckpunkt jenseits dieses Endes verlängert, nie verkürzt.
+  `PlaneRelation` trägt neu `extendedStart`/`extendedEnd`/`clippedLength`. 9 neue
+  Testfälle E1–E9 plus dedizierter Negativ-Testfall, alle 9 bestehenden M1-Testfälle
+  unverändert grün (19/19 gesamt). Negativ-Nachweis zusätzlich durch probeweise
+  Default-Verschärfung erbracht (`maxCornerDistance` 1.0→0.2 → E7 schlägt korrekt fehl,
+  18/19 → zurückgestellt). Commit `f6ca1610`.
+- **R6 (Ergebnis-Entitäten + Dialog):** `computeAndBuildResults()` ruft
+  `computeCornerPoints()` vor dem Bau der `ccPolyline`-Kanten auf (damit die evtl.
+  verlängerte Geometrie tatsächlich gebaut wird). Pro akzeptiertem Eckpunkt eine
+  1-Punkt-`ccPointCloud` (`"Corner <A> ∩ <B> ∩ <C>"`, Punktgröße 8, Magenta,
+  `showColors(true)`) unter dem `"Plane Relations"`-Root. Metadaten
+  `PlaneRelations.Type="CornerPoint"`/`.SourceA-C`/`.EdgeCount`. Kanten-Metadaten um
+  `.Extended`/`.ClippedLength` erweitert (`.Length` bleibt final/ggf. verlängert). Root
+  zusätzlich `.CornerCount`. Dialog: Spinbox "Max. corner distance" (Default 1.0),
+  Checkbox "Extend edges to corners" (Default an), Statuszeile um `", C Ecken"`
+  erweitert. Replace-Semantik unverändert. Commit `b8164aaa`.
+- **Doku:** Neuer Abschnitt "Implementierungsbefunde R5/R6" in `projectPlan.md`
+  Abschnitt 3 nachgetragen (Cramer-Regel-Formel, Determinante als kombiniertes Gate,
+  Extension ohne gespeicherten Linien-Ursprung, `ccPointCloud`-Sichtbarkeits-API,
+  Aufrufreihenfolge).
+
+### Automatisch validiert
+- Nach R5 und nach R6 jeweils `qPlaneRelations`-Release-Target grün gebaut.
+- `qPlaneRelationsTests.exe` nach R5 (19/19) und erneut nach R6 (19/19, Regressionscheck
+  — R6 rührt die Engine selbst nicht an) lokal gebaut und ausgeführt.
+- Negativ-Nachweis für R5 erbracht (siehe oben).
+
+### Nicht automatisch validiert
+- **Komplette manuelle qCC-Validierung von R5/R6 steht aus** — siehe Prüfliste unten.
+  Insbesondere die visuelle Erscheinung der Eckpunkt-Marker (Punktgröße/Farbe) und die
+  Dialog-Controls wurden nur im Code, nie in qCC geprüft.
+- Kein `cmake --install` in dieser Session ausgeführt (nur `cmake --build --target
+  qPlaneRelations`/`qPlaneRelationsTests`); Johannes muss vor der Abnahme installieren.
+
+### Befunde
+- **Determinante als kombiniertes Degeneriertheits-Gate:** `det(N_A,N_B,N_C)` (skalares
+  Tripelprodukt) erkennt sowohl exakt parallele Normalenpaare (E4) als auch drei
+  lediglich koplanare Normalen ohne paarweise Parallelität (E3, "Buchseiten" mit
+  gemeinsamer Schnittgerade) über denselben Schwellenwert — kein Sonderfall-Code für
+  "zwei parallel" nötig, die lineare Algebra deckt beide Fälle ab.
+- **Topologisches Gate ist unabhängig vom Determinanten-Gate, nicht nachgeordnet:** E4
+  zeigt explizit, dass ein Tripel mit zwei validen Kanten (topologisches Gate würde
+  passieren) trotzdem am Determinanten-Gate scheitert, wenn zwei der drei Normalen
+  parallel sind. Beide Gates sind unabhängige, notwendige Bedingungen (AND-verknüpft),
+  keine Rangfolge zwischen ihnen.
+- **Eckpunkt-Projektion auf die Kante braucht keinen gespeicherten Linien-Ursprung:**
+  Da `PlaneRelation` keinen `linePoint`/`tMin`/`tMax` persistiert, projiziert die
+  Extension relativ zu `edgeStart`/`edgeDirection` — mathematisch identisch zur
+  ursprünglichen Parametrisierung, weil Eckpunkte laut Konstruktion exakt auf der
+  Paar-Schnittgeraden liegen. Kein zusätzlicher Zustand im `PlaneRelation`-Datentyp
+  nötig, obwohl Stufe 1 und Stufe 2 als getrennte Funktionsteile implementiert sind.
+- **`ccPointCloud`-Sichtbarkeit braucht drei Aufrufe, nicht einen:** `setColor()` allein
+  füllt nur die RGBA-Tabelle, aktiviert aber nicht deren Anzeige — `showColors(true)`
+  ist zusätzlich nötig (analog zu SF, wo `showSF()`/`setCurrentDisplayedScalarField()`
+  getrennt vom Setzen der Werte sind, siehe SeededPlane-T2-Fakt in `AGENTS.md`). Dritter
+  Baustein `setPointSize()` ist unabhängig von Farbe/Anzeige.
+- **Testfixtures für Eckpunkt-Fälle sind geometrisch sensibel:** Ob ein Eckpunkt als
+  "interior point" einer Kante (kein Extend) oder "beyond one end" (Extend) einlädt,
+  hängt an der exakten Positionierung der Testflächen relativiv zueinander — beim
+  Handentwurf der E1–E9-Fixtures musste mehrfach nachgerechnet werden, welche Paare
+  tatsächlich Kanten bilden (abhängig vom Default-`proximityGate`) und wo genau der
+  Eckpunkt relativ zu den resultierenden Kantenintervallen liegt. Alle 9 Fixtures beim
+  ersten Durchlauf ohne Nacharbeit grün — die Vorabrechnung hat sich gelohnt.
+
+### Offen
+- **Komplette manuelle qCC-Abnahme von R5/R6** — siehe Prüfliste unten, höchste
+  Priorität.
+- Kein Trimmen, kein CAD-Export, keine RelationGraph-Persistenz — weiterhin "Später"
+  (Abschnitt 5 des Plans, nach Meilenstein 2).
+- Eckpunkt-Marker-Erscheinungsbild (Punktgröße 8, Magenta) ist ein Erstentwurf ohne
+  Praxis-Feedback — evtl. bei der Abnahme anzupassen (z. B. falls Magenta mit
+  SeededPlane-Seed-Markern kollidiert, die ebenfalls Magenta sind, siehe
+  SeededPlane-Historie T3).
+
+### Gesammelte manuelle qCC-Prüfliste für Johannes (Meilenstein 2, Basis: Kickoff-Vorgabe)
+
+Vorher: `cmake --install C:\AI\CloudCompare\CloudCompare-build --config Release`
+ausführen.
+
+1. **Würfelecken-Fall in echter Szene:** Raumecke Wand/Wand/Boden selektieren (drei
+   reale Flächen mit vollem Kontakt) → "Compute Relations" → ein Eckpunkt sichtbar
+   (magenta, deutlich größerer Punkt) genau an der Raumecke; alle drei beteiligten
+   Kanten laufen bis zur Ecke (nicht nur bis zum jeweiligen Polygonrand).
+2. **Unvollständig gewachsene Wand:** Szene mit einer Wand, deren Region-Growing (aus
+   SeededPlane oder qRANSAC_SD) klar vor der eigentlichen Raumecke endet → nach
+   "Compute Relations" läuft die betroffene Kante jetzt bis zur Ecke durch (statt am
+   Polygonrand zu enden); im Properties-Panel dieser Kante ist `PlaneRelations.Extended
+   = true` und `.ClippedLength` kleiner als `.Length`.
+3. **MaxCornerDistance-Wirksamkeit:** Bei einer Szene mit einer klar erkennbaren, aber
+   durch eine Lücke unvollständigen Ecke: "Max. corner distance" im Dialog schrittweise
+   verkleinern, bis der Eckpunkt verschwindet (Lücke > Schwelle); wieder vergrößern, bis
+   er zurückkehrt.
+4. **Checkbox-Wirksamkeit:** "Extend edges to corners" deaktivieren, erneut rechnen →
+   Eckpunkte bleiben sichtbar, aber Kanten enden wieder exakt am M1-Clipping (keine
+   Verlängerung, `.Extended = false` überall). Wieder aktivieren → Verlängerung kehrt
+   zurück.
+5. **Statuszeile:** Nach jedem Lauf zeigt die Statuszeile plausibel `"N Entitaeten,
+   M Paare, K Kanten, C Ecken"`.
+6. **Regression M1 Punkt 4 (Replace-Semantik):** "Compute Relations" ein zweites Mal
+   klicken (ohne Selektion zu ändern) — alte Kanten UND alte Eckpunkte verschwinden
+   vollständig, neue (identische) entstehen; keine doppelten Ecken/Kanten im Baum.
+7. **Regression M1 Punkt 7 (Nähe-Gate):** Wand/Boden-Paar mit SLAM-Rauschen am Übergang
+   weiterhin wie in der M1-Abnahme bestätigt (Kante entsteht trotz kleiner Lücke,
+   verschwindet bei `proximityGate=0`).
+8. **Regression M1 Punkt 8 (Phantom-Kanten-Vermeidung):** Dachstuhl-artige Szene mit
+   vielen, teils weit entfernten Ebenen → weiterhin keine Phantom-Kanten UND keine
+   Phantom-Eckpunkte zwischen Flächen ohne echten Kontakt (Topologie-/Determinanten-Gate
+   sollten das verhindern).
+9. **Eckpunkt-Metadaten:** Einen erzeugten Eckpunkt im Properties-Panel prüfen:
+   `PlaneRelations.Type="CornerPoint"`, `.SourceA/.SourceB/.SourceC` mit den drei
+   beteiligten Flächennamen, `.EdgeCount` (2 oder 3) plausibel zur Szene.
+10. **Root-Metadaten:** `"Plane Relations"`-Root selbst anklicken: `.CornerCount`
+    stimmt mit der Anzahl sichtbarer Eckpunkte im Baum überein.
+
+### Nächster Schritt
+1. **Johannes validiert R5/R6 anhand der Prüfliste oben**, insbesondere Punkte 1/2
+   (Würfelecke, unvollständige Wand) als fachlicher Kernnachweis für Meilenstein 2.
+2. Bei Befunden: kleine Nachbesserungs-Tasks spezifizieren, nicht rückwirkend R5/R6
+   umschreiben.
+3. Danach: nächste Schritte laut `projectPlan.md` Abschnitt 5 "Später" (Trimmen,
+   CAD-Export, RelationGraph-Persistenz) — noch nicht spezifiziert, vorher neu planen.

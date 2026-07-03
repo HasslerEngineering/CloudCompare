@@ -96,6 +96,16 @@ Bearbeitung der Quell-Entitäten.
 | Nicht-modaler Werkzeugdialog mit Hauptfenster-Parent | `QDialog(parent, Qt::Tool)` statt `QDialog(parent)` verwenden (bereits als SeededPlane-T18-Fakt in `AGENTS.md` dokumentiert, hier erstmals in `PlaneRelationsDialog` angewendet) — ein normales `QDialog(parent)` kann bei synchronen DB-/Redraw-Updates hinter dem Hauptfenster verschwinden. | `AGENTS.md` T18; `PlaneRelationsDialog.cpp` |
 | `onNewSelection()`-Gate vs. exakte Zählung | Bewusst zweistufig wie im Plan vorgesehen: `onNewSelection()` schaltet die Action bereits bei irgendeiner nicht-leeren Selektion frei (billig); die exakte Prüfung "≥ 2 planare Entitäten nach rekursiver Sammlung" passiert erst in `computeAndBuildResults()` beim tatsächlichen Lauf (Warnung + kein Ergebnis-Rebuild bei < 2). | `qPlaneRelations.cpp::onNewSelection`, `::computeAndBuildResults` |
 
+### Implementierungsbefunde R5/R6 (2026-07-04, nicht erneut recherchieren)
+
+| Frage | Antwort | Beleg |
+|---|---|---|
+| Drei-Ebenen-Schnittpunkt ohne CC-Utility | Kein fertiger Solver in CCCoreLib/qCC_db (wie schon F4 für Ebene-Ebene) — Cramer-Regel über Kreuzprodukte selbst implementiert: `p = (N_B×N_C·d_A + N_C×N_A·d_B + N_A×N_B·d_C) / det(N_A,N_B,N_C)`, konsistent mit der `PlanarSurface::d`-Konvention (`normal·x=d`). | `RelationEngine.cpp::computeCornerPoints` |
+| Determinante als kombiniertes Degeneriertheits-Gate | `det(N_A,N_B,N_C) = N_A·(N_B×N_C)` (Skalares Tripelprodukt) erkennt sowohl zwei exakt parallele Normalen (linear abhängige Zeilen) als auch drei lediglich koplanare Normalen (z. B. drei Ebenen mit gemeinsamer Schnittgerade, "Buchseiten") in einem einzigen Schwellenwert-Check — kein separater Sonderfall für "zwei parallel" nötig. | `RelationEngine.cpp` (`kCornerDegenerateDetThreshold = 0.01`); Testfälle E3/E4 |
+| Kantenverlängerung ohne gespeicherten Linien-Ursprung | `PlaneRelation` speichert keinen `linePoint`/`tMin`/`tMax`, nur `edgeStart`/`edgeEnd`/`edgeDirection`. Die Extension projiziert Eckpunkte direkt relativ zu `edgeStart` (`t = (corner-edgeStart)·edgeDirection`), was exakt dieselbe lokale Parametrisierung ergibt (t=0 an `edgeStart`, t=`edgeLength` an `edgeEnd`) — kein zusätzlicher Zustand nötig, da Eckpunkte laut Konstruktion exakt auf der Paar-Schnittgeraden liegen. | `RelationEngine.cpp::computeCornerPoints` Stufe 2 |
+| `ccPointCloud`-Sichtbarkeit für Einzelpunkt-Marker | `setPointSize(unsigned)` (`ccGenericPointCloud.h`) + `setColor(ccColor::Rgb)` (füllt die RGBA-Tabelle, aktiviert aber keine Anzeige) + `showColors(true)` (`ccDrawableObject.h`) sind alle drei nötig für einen deutlich sichtbaren, einheitlich gefärbten 1-Punkt-Marker — `setColor()` allein reicht nicht. | `ccGenericPointCloud.h:264`; `ccPointCloud.cpp:2232-2243` (`setColor`); `ccDrawableObject.h:110` (`showColors`) |
+| Reihenfolge Kantenverlängerung vs. Kanten-Entity-Erzeugung | `computeCornerPoints()` muss vor dem Bau der `ccPolyline`-Kanten aufgerufen werden (mutiert `relations` in place), sonst würden die entstandenen `ccPolyline`s die unverlängerte M1-Geometrie einfrieren. | `qPlaneRelations.cpp::computeAndBuildResults` |
+
 ## 4. Architektur (entschieden)
 
 ```
