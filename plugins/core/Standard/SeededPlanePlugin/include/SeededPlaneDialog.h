@@ -11,6 +11,8 @@ class QTableWidget;
 class QCloseEvent;
 class QDoubleSpinBox;
 class QSpinBox;
+class QToolButton;
+class QWidget;
 
 struct SeedRegion;
 struct FittedPlane;
@@ -24,6 +26,7 @@ public:
 
 	void setActiveCloudName(const QString& cloudName);
 	void setCaptureMode(bool active);
+	void setIdleStatusMessage(const QString& message);
 	void setDefaultSeedRadius(double radius);
 	void updateSeeds(const std::vector<SeedRegion>& seeds, const std::vector<FittedPlane>& fittedPlanes);
 	double seedRadius() const;
@@ -76,12 +79,15 @@ private:
 	const FittedPlane* findPlaneForSeed(int seedId, const std::vector<FittedPlane>& fittedPlanes) const;
 	void onRemoveSeedClicked();
 	void updateRemoveButtonState();
+	void setDetailsExpanded(bool expanded);
 
 private:
 	QLabel* m_activeCloudLabel;
 	QLabel* m_statusLabel;
 	QLabel* m_dwellAnalysisLabel;
 	QLabel* m_lastUsedNormalDistanceLabel;
+	QToolButton* m_detailsToggleButton;
+	QWidget* m_detailsWidget;
 	QPushButton* m_captureButton;
 	QPushButton* m_runFitButton;
 	QPushButton* m_refitAllButton;
@@ -98,4 +104,5 @@ private:
 	QDoubleSpinBox* m_maxNormalAngleSpinBox;
 	QDoubleSpinBox* m_maxAreaSpinBox;
 	QTableWidget* m_seedTable;
+	QString m_idleStatusMessage;
 };

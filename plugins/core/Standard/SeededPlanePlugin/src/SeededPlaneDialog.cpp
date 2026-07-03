@@ -16,6 +16,9 @@
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QFormLayout>
+#include <QGridLayout>
+#include <QToolButton>
+#include <QWidget>
 
 SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 	: QDialog(parent)
@@ -23,8 +26,10 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 	, m_statusLabel(new QLabel(this))
 	, m_dwellAnalysisLabel(new QLabel(this))
 	, m_lastUsedNormalDistanceLabel(new QLabel(this))
+	, m_detailsToggleButton(new QToolButton(this))
+	, m_detailsWidget(new QWidget(this))
 	, m_captureButton(new QPushButton(tr("Capture Seed"), this))
-	, m_runFitButton(new QPushButton(tr("Run Fit For All Seeds"), this))
+	, m_runFitButton(new QPushButton(tr("Update Fits"), this))
 	, m_refitAllButton(new QPushButton(tr("Refit All"), this))
 	, m_clearSeedsButton(new QPushButton(tr("Clear Seeds"), this))
 	, m_removeSeedButton(new QPushButton(tr("Remove Seed"), this))
@@ -39,10 +44,11 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 	, m_maxNormalAngleSpinBox(new QDoubleSpinBox(this))
 	, m_maxAreaSpinBox(new QDoubleSpinBox(this))
 	, m_seedTable(new QTableWidget(this))
+	, m_idleStatusMessage(tr("Ready."))
 {
 	setWindowTitle(tr("Seeded Plane Tool"));
 	setAttribute(Qt::WA_DeleteOnClose, false);
-	resize(760, 320);
+	resize(760, 260);
 
 	m_seedTable->setColumnCount(5);
 	m_seedTable->setHorizontalHeaderLabels(
@@ -52,6 +58,7 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 	m_seedTable->setSelectionMode(QAbstractItemView::SingleSelection);
 	m_seedTable->verticalHeader()->setVisible(false);
 	m_seedTable->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+	m_seedTable->setMinimumHeight(180);
 
 	m_seedRadiusSpinBox->setDecimals(4);
 	m_seedRadiusSpinBox->setRange(0.0001, 1.0e9);
@@ -100,6 +107,11 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 	m_dwellAnalysisLabel->setWordWrap(true);
 	m_lastUsedNormalDistanceLabel->setWordWrap(true);
 	m_lastUsedNormalDistanceLabel->setText(tr("Last used normal distance: -"));
+	m_detailsToggleButton->setText(tr("Debug Details"));
+	m_detailsToggleButton->setCheckable(true);
+	m_detailsToggleButton->setChecked(false);
+	m_detailsToggleButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+	m_detailsToggleButton->setArrowType(Qt::RightArrow);
 
 	m_removeSeedButton->setEnabled(false);
 	m_keepResultsButton->setEnabled(false);
@@ -116,14 +128,23 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 	controlsLayout->addRow(tr("Max. Area"), m_maxAreaSpinBox);
 	controlsLayout->addRow(QString(), m_lastUsedNormalDistanceLabel);
 
-	auto* buttonLayout = new QHBoxLayout();
-	buttonLayout->addWidget(m_captureButton);
-	buttonLayout->addWidget(m_runFitButton);
-	buttonLayout->addWidget(m_refitAllButton);
-	buttonLayout->addWidget(m_clearSeedsButton);
-	buttonLayout->addWidget(m_removeSeedButton);
-	buttonLayout->addWidget(m_keepResultsButton);
-	buttonLayout->addWidget(m_undoButton);
+	auto* buttonLayout = new QGridLayout();
+	buttonLayout->addWidget(m_captureButton, 0, 0);
+	buttonLayout->addWidget(m_runFitButton, 0, 1);
+	buttonLayout->addWidget(m_refitAllButton, 0, 2);
+	buttonLayout->addWidget(m_clearSeedsButton, 0, 3);
+	buttonLayout->addWidget(m_keepResultsButton, 1, 0);
+	buttonLayout->addWidget(m_undoButton, 1, 1);
+	buttonLayout->setColumnStretch(4, 1);
+
+	auto* detailsLayout = new QVBoxLayout(m_detailsWidget);
+	detailsLayout->setContentsMargins(0, 0, 0, 0);
+	detailsLayout->addWidget(m_seedTable);
+
+	auto* detailsButtonLayout = new QHBoxLayout();
+	detailsButtonLayout->addWidget(m_removeSeedButton);
+	detailsButtonLayout->addStretch(1);
+	detailsLayout->addLayout(detailsButtonLayout);
 
 	auto* layout = new QVBoxLayout(this);
 	layout->addWidget(m_activeCloudLabel);
@@ -131,7 +152,8 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 	layout->addLayout(buttonLayout);
 	layout->addWidget(m_statusLabel);
 	layout->addWidget(m_dwellAnalysisLabel);
-	layout->addWidget(m_seedTable);
+	layout->addWidget(m_detailsToggleButton);
+	layout->addWidget(m_detailsWidget);
 
 	connect(m_captureButton, &QPushButton::clicked, this, &SeededPlaneDialog::captureSeedRequested);
 	connect(m_runFitButton, &QPushButton::clicked, this, &SeededPlaneDialog::runFitForAllSeedsRequested);
@@ -143,10 +165,12 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 	connect(m_showMarkersCheckBox, &QCheckBox::toggled, this, &SeededPlaneDialog::showMarkersToggled);
 	connect(m_seedRadiusSpinBox, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, &SeededPlaneDialog::seedRadiusChanged);
 	connect(m_seedTable, &QTableWidget::itemSelectionChanged, this, &SeededPlaneDialog::updateRemoveButtonState);
+	connect(m_detailsToggleButton, &QToolButton::toggled, this, &SeededPlaneDialog::setDetailsExpanded);
 
 	setActiveCloudName(QString());
 	setCaptureMode(false);
 	clearDwellAnalysis();
+	setDetailsExpanded(false);
 }
 
 void SeededPlaneDialog::setActiveCloudName(const QString& cloudName)
@@ -158,7 +182,16 @@ void SeededPlaneDialog::setCaptureMode(bool active)
 {
 	m_statusLabel->setText(active
 		? tr("Seed capture active: click near the desired anchor point in the 3D view.")
-		: tr("Ready."));
+		: m_idleStatusMessage);
+}
+
+void SeededPlaneDialog::setIdleStatusMessage(const QString& message)
+{
+	m_idleStatusMessage = message.isEmpty() ? tr("Ready.") : message;
+	if (!m_statusLabel->text().startsWith(tr("Seed capture active:")))
+	{
+		m_statusLabel->setText(m_idleStatusMessage);
+	}
 }
 
 void SeededPlaneDialog::setDefaultSeedRadius(double radius)
@@ -251,17 +284,17 @@ bool SeededPlaneDialog::showMarkers() const
 
 void SeededPlaneDialog::showDwellAnalysis(int pointCount, float rmsError, float eigenValueRatio, bool warning)
 {
-	m_dwellAnalysisLabel->setText(tr("Dwell analysis: %1 points, RMS %2, eigenvalue ratio %3%4")
+	m_dwellAnalysisLabel->setText(tr("Hover pause: %1 points, RMS %2, ratio %3%4")
 		.arg(pointCount)
 		.arg(rmsError, 0, 'f', 6)
 		.arg(eigenValueRatio, 0, 'f', 4)
-		.arg(warning ? tr(" — possible double surface, consider a smaller radius") : QString()));
+		.arg(warning ? tr(" — warning: possible double surface, try a smaller radius") : QString()));
 	m_dwellAnalysisLabel->setStyleSheet(warning ? QStringLiteral("color: red; font-weight: bold;") : QString());
 }
 
 void SeededPlaneDialog::clearDwellAnalysis()
 {
-	m_dwellAnalysisLabel->setText(tr("Dwell analysis: hold the cursor still over the cloud to analyze the neighborhood."));
+	m_dwellAnalysisLabel->setText(tr("Hover pause: hold the cursor still to analyze the local neighborhood."));
 	m_dwellAnalysisLabel->setStyleSheet(QString());
 }
 
@@ -300,6 +333,13 @@ void SeededPlaneDialog::onRemoveSeedClicked()
 void SeededPlaneDialog::updateRemoveButtonState()
 {
 	m_removeSeedButton->setEnabled(m_seedTable->currentRow() >= 0);
+}
+
+void SeededPlaneDialog::setDetailsExpanded(bool expanded)
+{
+	m_detailsWidget->setVisible(expanded);
+	m_detailsToggleButton->setArrowType(expanded ? Qt::DownArrow : Qt::RightArrow);
+	adjustSize();
 }
 
 void SeededPlaneDialog::closeEvent(QCloseEvent* event)

@@ -577,6 +577,10 @@ void SeededPlanePlugin::runFitForAllSeedsImpl(bool forceRefit)
 	if (m_seedManager.seeds().empty())
 	{
 		ccLog::Warning("[SeededPlanePlugin] No seeds captured yet.");
+		if (m_dialog)
+		{
+			m_dialog->setIdleStatusMessage(tr("No seeds captured yet."));
+		}
 		return;
 	}
 
@@ -588,8 +592,8 @@ void SeededPlanePlugin::runFitForAllSeedsImpl(bool forceRefit)
 
 	const bool regionGrowing = m_dialog && m_dialog->regionGrowingEnabled();
 	double appliedNormalDistance = 0.0;
-	int fittedCount = 0;
-	int skippedCount = 0;
+	int updatedCount = 0;
+	int keptCount = 0;
 
 	for (SeedRegion& seed : m_seedManager.seeds())
 	{
@@ -622,7 +626,7 @@ void SeededPlanePlugin::runFitForAllSeedsImpl(bool forceRefit)
 			&& m_planeEntitiesBySeed.find(seed.id) != m_planeEntitiesBySeed.end())
 		{
 			m_fittedPlanes.push_back(*previousPlaneIt);
-			++skippedCount;
+			++keptCount;
 			continue;
 		}
 
@@ -692,7 +696,7 @@ void SeededPlanePlugin::runFitForAllSeedsImpl(bool forceRefit)
 		usedParameters.valid = plane.valid && growingParametersApplied;
 		seed.fitParameters = usedParameters;
 		removePlaneResult(seed.id);
-		++fittedCount;
+		++updatedCount;
 
 		m_fittedPlanes.push_back(plane);
 
@@ -741,9 +745,16 @@ void SeededPlanePlugin::runFitForAllSeedsImpl(bool forceRefit)
 		m_dialog->setLastUsedNormalDistance(appliedNormalDistance);
 	}
 
-	ccLog::Print(QString("[SeededPlanePlugin] Fit complete: fitted %1, skipped %2.")
-		.arg(fittedCount)
-		.arg(skippedCount));
+	if (m_dialog)
+	{
+		m_dialog->setIdleStatusMessage(forceRefit
+			? tr("Refit complete: updated %1, kept %2.").arg(updatedCount).arg(keptCount)
+			: tr("Update complete: updated %1, kept %2.").arg(updatedCount).arg(keptCount));
+	}
+
+	ccLog::Print(QString("[SeededPlanePlugin] Fit complete: updated %1, kept %2.")
+		.arg(updatedCount)
+		.arg(keptCount));
 
 	refreshDialog();
 }
