@@ -9,12 +9,14 @@
 #include <ccGLWindowInterface.h>
 
 #include <QAction>
+#include <QElapsedTimer>
 
 #include <vector>
 
 class ccHObject;
 class ccPlane;
 class ccPointCloud;
+class ccSphere;
 class SeededPlaneDialog;
 
 class SeededPlanePlugin : public QObject, public ccStdPluginInterface
@@ -25,7 +27,7 @@ class SeededPlanePlugin : public QObject, public ccStdPluginInterface
 
 public:
 	explicit SeededPlanePlugin(QObject* parent = nullptr);
-	~SeededPlanePlugin() override = default;
+	~SeededPlanePlugin() override;
 
 	void onNewSelection(const ccHObject::Container& selectedEntities) override;
 	QList<QAction*> getActions() override;
@@ -38,6 +40,10 @@ private:
 	void startSeedCapture();
 	void stopSeedCapture();
 	void processViewportClick(int x, int y);
+	void updateSeedPreview(int x, int y, Qt::MouseButtons buttons);
+	void updateSeedPreviewRadius(double radius);
+	void ensureSeedPreview();
+	void hideSeedPreview();
 	bool ensureCloudOctree(ccPointCloud* cloud) const;
 	bool pickAnchorPoint(int x, int y, unsigned& pickedPointIndex, CCVector3& pickedPoint) const;
 	std::vector<CCVector3> captureSeedFromAnchorPoint(ccPointCloud* cloud, const CCVector3& pickedPoint, double seedRadius, std::vector<unsigned>& pointIndices) const;
@@ -59,5 +65,7 @@ private:
 	SeedColorFeedbackManager m_seedColorFeedback;
 	std::vector<FittedPlane> m_fittedPlanes;
 	ccHObject* m_planeResultsRoot;
+	ccSphere* m_seedRadiusPreview;
+	QElapsedTimer m_seedPreviewThrottle;
 	bool m_isCapturingSeed;
 };

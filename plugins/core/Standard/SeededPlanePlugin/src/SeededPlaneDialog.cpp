@@ -73,6 +73,7 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 	connect(m_runFitButton, &QPushButton::clicked, this, &SeededPlaneDialog::runFitForAllSeedsRequested);
 	connect(m_clearSeedsButton, &QPushButton::clicked, this, &SeededPlaneDialog::clearSeedsRequested);
 	connect(m_showMarkersCheckBox, &QCheckBox::toggled, this, &SeededPlaneDialog::showMarkersToggled);
+	connect(m_seedRadiusSpinBox, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, &SeededPlaneDialog::seedRadiusChanged);
 
 	setActiveCloudName(QString());
 	setCaptureMode(false);

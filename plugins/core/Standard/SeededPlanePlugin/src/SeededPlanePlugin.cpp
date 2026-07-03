@@ -1,6 +1,7 @@
 #include "../include/SeededPlanePlugin.h"
 #include "../include/SeededPlaneDialog.h"
 
+#include <ccColorTypes.h>
 #include <ccGenericGLDisplay.h>
 #include <ccGLMatrix.h>
 #include <ccGLWindowInterface.h>
@@ -13,12 +14,23 @@
 #include <ccOctree.h>
 #include <ccOctreeProxy.h>
 #include <ccProgressDialog.h>
+#include <ccSphere.h>
 
 #include <ReferenceCloud.h>
 
 #include <QMainWindow>
 
 #include <algorithm>
+
+namespace
+{
+	// Coalesces hover-preview picks: pointPicking() is octree-accelerated but not free on
+	// large/dense clouds, and mouseMoved events can arrive faster than that (no OS-level
+	// throttling); without a floor, events back up into a growing, visible lag. 50 ms
+	// (20 Hz) was tuned empirically: 30 ms still noticeably lagged behind on a large cloud,
+	// 250 ms was clearly worse (visibly "catches up" through stale in-between positions).
+	constexpr qint64 kSeedPreviewMinIntervalMs = 50;
+}
 
 SeededPlanePlugin::SeededPlanePlugin(QObject* parent)
 	: QObject(parent)
@@ -30,8 +42,15 @@ SeededPlanePlugin::SeededPlanePlugin(QObject* parent)
 	, m_previousInteractionMode(ccGLWindowInterface::MODE_TRANSFORM_CAMERA)
 	, m_seedVisualizationManager(nullptr)
 	, m_planeResultsRoot(nullptr)
+	, m_seedRadiusPreview(nullptr)
 	, m_isCapturingSeed(false)
 {
+}
+
+SeededPlanePlugin::~SeededPlanePlugin()
+{
+	delete m_seedRadiusPreview;
+	m_seedRadiusPreview = nullptr;
 }
 
 void SeededPlanePlugin::onNewSelection(const ccHObject::Container& selectedEntities)
@@ -96,6 +115,7 @@ void SeededPlanePlugin::ensureDialog()
 	connect(m_dialog, &SeededPlaneDialog::runFitForAllSeedsRequested, this, &SeededPlanePlugin::runFitForAllSeeds);
 	connect(m_dialog, &SeededPlaneDialog::clearSeedsRequested, this, &SeededPlanePlugin::clearSeeds);
 	connect(m_dialog, &SeededPlaneDialog::showMarkersToggled, this, &SeededPlanePlugin::setMarkersVisible);
+	connect(m_dialog, &SeededPlaneDialog::seedRadiusChanged, this, &SeededPlanePlugin::updateSeedPreviewRadius);
 	connect(m_dialog, &SeededPlaneDialog::dialogClosed, this, [this]()
 	{
 		stopSeedCapture();
@@ -171,19 +191,33 @@ void SeededPlanePlugin::startSeedCapture()
 		return;
 	}
 
+	if (!ensureCloudOctree(m_selectedCloud))
+	{
+		ccLog::Error("[SeededPlanePlugin] Cannot start seed capture without an octree.");
+		m_captureWindow = nullptr;
+		return;
+	}
+
+	ensureSeedPreview();
+	m_seedRadiusPreview->setRadius(static_cast<PointCoordinateType>(m_dialog->seedRadius()));
+	m_seedRadiusPreview->setVisible(false);
+	m_seedRadiusPreview->setDisplay(m_captureWindow);
+	m_captureWindow->addToOwnDB(m_seedRadiusPreview);
+
+	m_seedPreviewThrottle.invalidate();
+
 	m_previousInteractionMode = m_captureWindow->getInteractionMode();
 	connect(m_captureWindow->signalEmitter(), &ccGLWindowSignalEmitter::leftButtonClicked, this, &SeededPlanePlugin::processViewportClick, Qt::UniqueConnection);
+	connect(m_captureWindow->signalEmitter(), &ccGLWindowSignalEmitter::mouseMoved, this, &SeededPlanePlugin::updateSeedPreview, Qt::UniqueConnection);
 	connect(m_captureWindow->signalEmitter(), &ccGLWindowSignalEmitter::aboutToClose, this, [this](ccGLWindowInterface*)
 	{
 		stopSeedCapture();
 	}, Qt::UniqueConnection);
-	m_captureWindow->setInteractionMode(ccGLWindowInterface::INTERACT_SEND_ALL_SIGNALS);
+	m_captureWindow->setInteractionMode(m_previousInteractionMode | ccGLWindowInterface::INTERACT_SIG_LB_CLICKED | ccGLWindowInterface::INTERACT_SIG_MOUSE_MOVED);
 	m_captureWindow->redraw(false);
 
 	m_isCapturingSeed = true;
 	ccLog::Print("[SeededPlanePlugin] Seed capture active. Click near the target area to place a seed.");
-
-	// TODO: Add hover preview of the current seed radius before click
 
 	refreshDialog();
 }
@@ -199,6 +233,13 @@ void SeededPlanePlugin::stopSeedCapture()
 	{
 		m_captureWindow->signalEmitter()->disconnect(this);
 		m_captureWindow->setInteractionMode(m_previousInteractionMode);
+
+		if (m_seedRadiusPreview)
+		{
+			m_seedRadiusPreview->setVisible(false);
+			m_captureWindow->removeFromOwnDB(m_seedRadiusPreview);
+		}
+
 		m_captureWindow->redraw(false);
 		m_captureWindow = nullptr;
 	}
@@ -316,6 +357,89 @@ bool SeededPlanePlugin::pickAnchorPoint(int x, int y, unsigned& pickedPointIndex
 	pickedPointIndex = static_cast<unsigned>(nearestPointIndex);
 	pickedPoint = *m_selectedCloud->getPoint(pickedPointIndex);
 	return true;
+}
+
+void SeededPlanePlugin::ensureSeedPreview()
+{
+	if (m_seedRadiusPreview)
+	{
+		return;
+	}
+
+	m_seedRadiusPreview = new ccSphere(1.0f, nullptr, "Seed Radius Preview", 24);
+	m_seedRadiusPreview->enableStippling(true);
+	m_seedRadiusPreview->setTempColor(ccColor::yellow, true);
+	m_seedRadiusPreview->setVisible(false);
+}
+
+void SeededPlanePlugin::hideSeedPreview()
+{
+	if (!m_seedRadiusPreview || !m_seedRadiusPreview->isVisible())
+	{
+		return;
+	}
+
+	m_seedRadiusPreview->setVisible(false);
+
+	if (m_captureWindow)
+	{
+		m_captureWindow->redraw(true, false);
+	}
+}
+
+void SeededPlanePlugin::updateSeedPreview(int x, int y, Qt::MouseButtons buttons)
+{
+	if (!m_isCapturingSeed || !m_selectedCloud || !m_dialog || !m_seedRadiusPreview)
+	{
+		return;
+	}
+
+	if (buttons != Qt::NoButton)
+	{
+		// dragging (e.g. camera navigation): hide the preview, don't pick
+		hideSeedPreview();
+		return;
+	}
+
+	if (m_seedPreviewThrottle.isValid() && m_seedPreviewThrottle.elapsed() < kSeedPreviewMinIntervalMs)
+	{
+		// drop this event; a subsequent (or the final) mouseMoved event will supersede it
+		return;
+	}
+	m_seedPreviewThrottle.start();
+
+	unsigned pickedPointIndex = 0;
+	CCVector3 anchorPoint(0, 0, 0);
+	if (!pickAnchorPoint(x, y, pickedPointIndex, anchorPoint))
+	{
+		hideSeedPreview();
+		return;
+	}
+
+	ccGLMatrix transform;
+	transform.setTranslation(anchorPoint);
+	m_seedRadiusPreview->setGLTransformation(transform);
+	m_seedRadiusPreview->setVisible(true);
+
+	if (m_captureWindow)
+	{
+		m_captureWindow->redraw(true, false);
+	}
+}
+
+void SeededPlanePlugin::updateSeedPreviewRadius(double radius)
+{
+	if (!m_isCapturingSeed || !m_seedRadiusPreview || radius <= 0.0)
+	{
+		return;
+	}
+
+	m_seedRadiusPreview->setRadius(static_cast<PointCoordinateType>(radius));
+
+	if (m_captureWindow)
+	{
+		m_captureWindow->redraw(true, false);
+	}
 }
 
 std::vector<CCVector3> SeededPlanePlugin::captureSeedFromAnchorPoint(ccPointCloud* cloud, const CCVector3& pickedPoint, double seedRadius, std::vector<unsigned>& pointIndices) const

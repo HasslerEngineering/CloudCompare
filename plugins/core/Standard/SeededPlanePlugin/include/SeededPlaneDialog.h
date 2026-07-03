@@ -38,6 +38,7 @@ signals:
 	void runFitForAllSeedsRequested();
 	void clearSeedsRequested();
 	void showMarkersToggled(bool visible);
+	void seedRadiusChanged(double radius);
 	void dialogClosed();
 
 protected:
