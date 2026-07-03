@@ -18,6 +18,109 @@ namespace
 		distance = std::abs(static_cast<double>(plane.normal.dot(point - plane.centroid)));
 		return true;
 	}
+
+	//! Builds an arbitrary but deterministic orthonormal in-plane frame from a plane normal
+	//! (Gram-Schmidt against whichever world axis is least parallel to the normal). Kept
+	//! CC-free (CCVector3 only) so RegionGrower doesn't need ccGLMatrix; the resulting in-plane
+	//! rotation need not match createPlaneEntity()'s ccGLMatrix::FromToRotation exactly, only
+	//! the projected bounding-box *area* (used for the maxArea growth limit) needs to
+	//! correspond to what will end up on screen, and both are axis-aligned bboxes of the same
+	//! point set on the same plane.
+	void buildPlaneFrame(const CCVector3& normal, CCVector3& xAxis, CCVector3& yAxis)
+	{
+		CCVector3 reference(0, 0, 1);
+		if (std::abs(normal.dot(reference)) > 0.9)
+		{
+			reference = CCVector3(1, 0, 0);
+		}
+
+		xAxis = reference.cross(normal);
+		xAxis.normalize();
+		yAxis = normal.cross(xAxis);
+		yAxis.normalize();
+	}
+
+	//! Running 2D bounding box of points projected onto a plane's local frame.
+	struct ProjectedBBox
+	{
+		CCVector3 xAxis;
+		CCVector3 yAxis;
+		double minU = 0.0, maxU = 0.0, minV = 0.0, maxV = 0.0;
+		bool initialized = false;
+
+		void reset(const FittedPlane& plane)
+		{
+			buildPlaneFrame(plane.normal, xAxis, yAxis);
+			initialized = false;
+		}
+
+		double area() const
+		{
+			return initialized ? (maxU - minU) * (maxV - minV) : 0.0;
+		}
+
+		//! Returns the area the box would have if `point` (relative to `plane.centroid`) were
+		//! included, without mutating the box.
+		double areaWith(const FittedPlane& plane, const CCVector3& point) const
+		{
+			const CCVector3 d = point - plane.centroid;
+			const double u = d.dot(xAxis);
+			const double v = d.dot(yAxis);
+
+			if (!initialized)
+			{
+				return 0.0;
+			}
+
+			const double newMinU = std::min(minU, u), newMaxU = std::max(maxU, u);
+			const double newMinV = std::min(minV, v), newMaxV = std::max(maxV, v);
+			return (newMaxU - newMinU) * (newMaxV - newMinV);
+		}
+
+		void extend(const FittedPlane& plane, const CCVector3& point)
+		{
+			const CCVector3 d = point - plane.centroid;
+			const double u = d.dot(xAxis);
+			const double v = d.dot(yAxis);
+
+			if (!initialized)
+			{
+				minU = maxU = u;
+				minV = maxV = v;
+				initialized = true;
+			}
+			else
+			{
+				minU = std::min(minU, u);
+				maxU = std::max(maxU, u);
+				minV = std::min(minV, v);
+				maxV = std::max(maxV, v);
+			}
+		}
+
+		//! Full rebuild from all points against the (possibly just-refitted) plane -- needed
+		//! whenever the plane changes, since the frame rotates with it.
+		void rebuild(const FittedPlane& plane, const std::vector<CCVector3>& points)
+		{
+			reset(plane);
+			for (const CCVector3& point : points)
+			{
+				extend(plane, point);
+			}
+		}
+	};
+}
+
+double RegionGrower::projectedBoundingBoxArea(const FittedPlane& plane, const std::vector<CCVector3>& points)
+{
+	if (!plane.valid || points.empty())
+	{
+		return 0.0;
+	}
+
+	ProjectedBBox bbox;
+	bbox.rebuild(plane, points);
+	return bbox.area();
 }
 
 RegionGrowingResult RegionGrower::grow(CCCoreLib::DgmOctree*         octree,
@@ -64,10 +167,15 @@ RegionGrowingResult RegionGrower::grow(CCCoreLib::DgmOctree*         octree,
 
 	const unsigned char level = octree->findBestLevelForAGivenNeighbourhoodSizeExtraction(static_cast<PointCoordinateType>(params.growthRadius));
 
+	ProjectedBBox bbox;
+	bbox.rebuild(currentPlane, result.points);
+	bool areaLimitReached = params.maxArea > 0.0 && bbox.area() > params.maxArea;
+
 	unsigned pointsSinceRefit = 0;
 	unsigned iterations = 0;
 
-	while (!frontier.empty()
+	while (!areaLimitReached
+		&& !frontier.empty()
 		&& (params.maxPoints == 0 || result.points.size() < params.maxPoints)
 		&& iterations < params.maxIterations)
 	{
@@ -91,15 +199,25 @@ RegionGrowingResult RegionGrower::grow(CCCoreLib::DgmOctree*         octree,
 			}
 
 			double distance = 0.0;
-			if (!pointToPlaneDistance(currentPlane, *neighbour.point, distance) || distance >= params.distanceThreshold)
+			if (!pointToPlaneDistance(currentPlane, *neighbour.point, distance) || distance >= params.maxNormalDistance)
 			{
 				continue;
+			}
+
+			// T9(c): hard-stop the moment accepting this point would push the projected
+			// bounding-box area over the limit -- reject the point and end growth entirely
+			// rather than shrinking an already-accepted region.
+			if (params.maxArea > 0.0 && bbox.areaWith(currentPlane, *neighbour.point) > params.maxArea)
+			{
+				areaLimitReached = true;
+				break;
 			}
 
 			included[neighbour.pointIndex] = true;
 			result.points.push_back(*neighbour.point);
 			result.pointIndices.push_back(neighbour.pointIndex);
 			frontier.push_back(neighbour.pointIndex);
+			bbox.extend(currentPlane, *neighbour.point);
 
 			if (++pointsSinceRefit >= params.refitEveryNPoints)
 			{
@@ -107,11 +225,18 @@ RegionGrowingResult RegionGrower::grow(CCCoreLib::DgmOctree*         octree,
 				if (refit.valid)
 				{
 					currentPlane = refit;
+					// The plane frame rotated -- the running bbox is only valid against the
+					// frame it was built with, so rebuild it from scratch (T9(c)).
+					bbox.rebuild(currentPlane, result.points);
+					if (params.maxArea > 0.0 && bbox.area() > params.maxArea)
+					{
+						areaLimitReached = true;
+					}
 				}
 				pointsSinceRefit = 0;
 			}
 
-			if (params.maxPoints != 0 && result.points.size() >= params.maxPoints)
+			if (areaLimitReached || (params.maxPoints != 0 && result.points.size() >= params.maxPoints))
 			{
 				break;
 			}

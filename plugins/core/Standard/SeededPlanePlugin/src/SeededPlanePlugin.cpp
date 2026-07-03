@@ -572,37 +572,45 @@ void SeededPlanePlugin::runFitForAllSeeds()
 	clearPlaneResults();
 
 	const bool regionGrowing = m_dialog && m_dialog->regionGrowingEnabled();
-	double appliedDistanceThreshold = 0.0;
+	double appliedNormalDistance = 0.0;
 
 	for (SeedRegion& seed : m_seedManager.seeds())
 	{
+		// T9(d): always restart from the original captured region rather than a previously
+		// grown one, so repeated "Run Fit" calls are idempotent instead of compounding growth.
+		seed.points = seed.originalPoints;
+		seed.pointIndices = seed.originalPointIndices;
+
 		FittedPlane plane = m_planeFitter.fitPlane(seed.id, seed.points);
 		seed.fitted = true;
 
 		if (plane.valid && regionGrowing && m_selectedCloud && ensureCloudOctree(m_selectedCloud))
 		{
 			RegionGrowingParams params;
-			params.growthRadius = m_dialog->seedRadius();
-			params.distanceThreshold = m_dialog->regionGrowingDistanceThreshold();
-			if (params.distanceThreshold <= 0.0)
+			const double growthRadius = m_dialog->regionGrowingGrowthRadius();
+			params.growthRadius = growthRadius > 0.0 ? growthRadius : m_dialog->seedRadius();
+			params.maxNormalDistance = m_dialog->regionGrowingMaxNormalDistance();
+			if (params.maxNormalDistance <= 0.0)
 			{
 				// Auto default: at least twice the initial (unfitted) RMS, with a small
 				// absolute floor so a near-perfect initial fit doesn't collapse the threshold
 				// to (near) zero and immediately halt growth.
-				params.distanceThreshold = std::max(2.0 * plane.rmsError, 1.0e-6);
+				params.maxNormalDistance = std::max(2.0 * plane.rmsError, 1.0e-6);
 			}
-			params.maxPoints = m_dialog->regionGrowingMaxPoints();
+			params.maxArea = m_dialog->regionGrowingMaxArea();
+			// params.maxPoints keeps its struct default as an internal safety net only (T9:
+			// no longer user-configurable, maxArea is the growth limit users tune).
 
 			ccOctree::Shared octree = m_selectedCloud->getOctree();
 			RegionGrowingResult grown = m_regionGrower.grow(octree.data(), seed.id, seed.pointIndices, params);
 
 			if (grown.finalFit.valid && grown.points.size() > seed.points.size())
 			{
-				ccLog::Print(QString("[SeededPlanePlugin] Seed %1: region growing %2 -> %3 points (threshold=%4).")
+				ccLog::Print(QString("[SeededPlanePlugin] Seed %1: region growing %2 -> %3 points (max normal distance=%4).")
 					.arg(seed.id)
 					.arg(seed.points.size())
 					.arg(grown.points.size())
-					.arg(params.distanceThreshold, 0, 'f', 6));
+					.arg(params.maxNormalDistance, 0, 'f', 6));
 
 				seed.points = std::move(grown.points);
 				seed.pointIndices = std::move(grown.pointIndices);
@@ -610,9 +618,9 @@ void SeededPlanePlugin::runFitForAllSeeds()
 
 				m_seedColorFeedback.applySeed(m_selectedCloud, seed.id, seed.pointIndices);
 
-				if (appliedDistanceThreshold <= 0.0)
+				if (appliedNormalDistance <= 0.0)
 				{
-					appliedDistanceThreshold = params.distanceThreshold;
+					appliedNormalDistance = params.maxNormalDistance;
 				}
 			}
 		}
@@ -659,9 +667,9 @@ void SeededPlanePlugin::runFitForAllSeeds()
 		}
 	}
 
-	if (m_dialog && appliedDistanceThreshold > 0.0)
+	if (m_dialog && appliedNormalDistance > 0.0)
 	{
-		m_dialog->setDefaultDistanceThreshold(appliedDistanceThreshold);
+		m_dialog->setLastUsedNormalDistance(appliedNormalDistance);
 	}
 
 	refreshDialog();

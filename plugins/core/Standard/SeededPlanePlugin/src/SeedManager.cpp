@@ -6,6 +6,8 @@ SeedRegion& SeedManager::addSeed(const CCVector3& anchorPoint, std::vector<CCVec
 	seed.id = m_nextId++;
 	seed.label = label.isEmpty() ? QString("Seed %1").arg(seed.id) : label;
 	seed.anchorPoint = anchorPoint;
+	seed.originalPoints = points;
+	seed.originalPointIndices = pointIndices;
 	seed.points = std::move(points);
 	seed.pointIndices = std::move(pointIndices);
 	seed.fitted = false;

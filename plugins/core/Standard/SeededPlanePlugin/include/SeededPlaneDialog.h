@@ -30,12 +30,17 @@ public:
 	int pickTolerancePixels() const;
 
 	bool regionGrowingEnabled() const;
+	//! <= 0 means "use the seed capture radius" (T9: decoupled from it by default).
+	double regionGrowingGrowthRadius() const;
 	//! <= 0 means "let the plugin auto-compute a per-seed default from the initial RMS".
-	double regionGrowingDistanceThreshold() const;
-	//! 0 means unlimited.
-	unsigned regionGrowingMaxPoints() const;
-	//! Reflects an auto-computed distance threshold back into the field (does not emit signals).
-	void setDefaultDistanceThreshold(double threshold);
+	double regionGrowingMaxNormalDistance() const;
+	//! <= 0 means unlimited. Area of the projected 2D bounding box (T9: replaces the old
+	//! point-count limit).
+	double regionGrowingMaxArea() const;
+	//! Displays the last auto-computed normal distance as an informational label only (T9:
+	//! no longer written back into the input field, so a later seed can't silently inherit an
+	//! earlier seed's auto threshold).
+	void setLastUsedNormalDistance(double distance);
 
 	//! Sets the "Show markers" checkbox state without emitting showMarkersToggled().
 	void setShowMarkers(bool visible);
@@ -71,6 +76,7 @@ private:
 	QLabel* m_activeCloudLabel;
 	QLabel* m_statusLabel;
 	QLabel* m_dwellAnalysisLabel;
+	QLabel* m_lastUsedNormalDistanceLabel;
 	QPushButton* m_captureButton;
 	QPushButton* m_runFitButton;
 	QPushButton* m_clearSeedsButton;
@@ -80,7 +86,8 @@ private:
 	QSpinBox* m_pickToleranceSpinBox;
 	QCheckBox* m_showMarkersCheckBox;
 	QCheckBox* m_regionGrowingCheckBox;
-	QDoubleSpinBox* m_distanceThresholdSpinBox;
-	QSpinBox* m_maxPointsSpinBox;
+	QDoubleSpinBox* m_growthRadiusSpinBox;
+	QDoubleSpinBox* m_maxNormalDistanceSpinBox;
+	QDoubleSpinBox* m_maxAreaSpinBox;
 	QTableWidget* m_seedTable;
 };

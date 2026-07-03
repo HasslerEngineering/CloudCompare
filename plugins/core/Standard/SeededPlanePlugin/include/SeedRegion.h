@@ -13,5 +13,9 @@ struct SeedRegion
 	CCVector3 anchorPoint = CCVector3(0, 0, 0);
 	std::vector<CCVector3> points;
 	std::vector<unsigned> pointIndices;
+	//! Points/indices as captured, never mutated by region growing. Region growing always
+	//! restarts from these so repeated "Run Fit" calls are idempotent (T9).
+	std::vector<CCVector3> originalPoints;
+	std::vector<unsigned> originalPointIndices;
 	bool fitted = false;
 };

@@ -22,6 +22,7 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 	, m_activeCloudLabel(new QLabel(this))
 	, m_statusLabel(new QLabel(this))
 	, m_dwellAnalysisLabel(new QLabel(this))
+	, m_lastUsedNormalDistanceLabel(new QLabel(this))
 	, m_captureButton(new QPushButton(tr("Capture Seed"), this))
 	, m_runFitButton(new QPushButton(tr("Run Fit For All Seeds"), this))
 	, m_clearSeedsButton(new QPushButton(tr("Clear Seeds"), this))
@@ -31,8 +32,9 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 	, m_pickToleranceSpinBox(new QSpinBox(this))
 	, m_showMarkersCheckBox(new QCheckBox(tr("Show markers"), this))
 	, m_regionGrowingCheckBox(new QCheckBox(tr("Region growing"), this))
-	, m_distanceThresholdSpinBox(new QDoubleSpinBox(this))
-	, m_maxPointsSpinBox(new QSpinBox(this))
+	, m_growthRadiusSpinBox(new QDoubleSpinBox(this))
+	, m_maxNormalDistanceSpinBox(new QDoubleSpinBox(this))
+	, m_maxAreaSpinBox(new QDoubleSpinBox(this))
 	, m_seedTable(new QTableWidget(this))
 {
 	setWindowTitle(tr("Seeded Plane Tool"));
@@ -59,21 +61,34 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 	m_showMarkersCheckBox->setChecked(true);
 
 	m_regionGrowingCheckBox->setChecked(true);
-	m_regionGrowingCheckBox->setToolTip(tr("Grow the fitted plane beyond the captured seed points (bounded by the distance threshold and max points below)."));
+	m_regionGrowingCheckBox->setToolTip(tr("Grow the fitted plane beyond the captured seed points (bounded by the growth radius, max normal distance and max area below)."));
+
+	// 0 means "use the seed capture radius" (T9: decoupled so the in-plane search can be much
+	// larger than the capture radius without changing what gets captured on click).
+	m_growthRadiusSpinBox->setDecimals(4);
+	m_growthRadiusSpinBox->setRange(0.0, 1.0e9);
+	m_growthRadiusSpinBox->setValue(0.0);
+	m_growthRadiusSpinBox->setSingleStep(0.01);
+	m_growthRadiusSpinBox->setSpecialValueText(tr("= Seed Radius"));
 
 	// 0 means "let the plugin auto-compute a default from the seed's initial RMS".
-	m_distanceThresholdSpinBox->setDecimals(6);
-	m_distanceThresholdSpinBox->setRange(0.0, 1.0e9);
-	m_distanceThresholdSpinBox->setValue(0.0);
-	m_distanceThresholdSpinBox->setSingleStep(0.001);
-	m_distanceThresholdSpinBox->setSpecialValueText(tr("Auto"));
+	m_maxNormalDistanceSpinBox->setDecimals(6);
+	m_maxNormalDistanceSpinBox->setRange(0.0, 1.0e9);
+	m_maxNormalDistanceSpinBox->setValue(0.0);
+	m_maxNormalDistanceSpinBox->setSingleStep(0.001);
+	m_maxNormalDistanceSpinBox->setSpecialValueText(tr("Auto"));
 
-	// 0 means unlimited.
-	m_maxPointsSpinBox->setRange(0, 100000000);
-	m_maxPointsSpinBox->setValue(50000);
-	m_maxPointsSpinBox->setSpecialValueText(tr("Unlimited"));
+	// 0 means unlimited. Area of the projected 2D bounding box, in cloud units squared
+	// (typically m^2 for point clouds captured in meters).
+	m_maxAreaSpinBox->setDecimals(3);
+	m_maxAreaSpinBox->setRange(0.0, 1.0e9);
+	m_maxAreaSpinBox->setValue(0.0);
+	m_maxAreaSpinBox->setSingleStep(0.1);
+	m_maxAreaSpinBox->setSpecialValueText(tr("Unlimited"));
 
 	m_dwellAnalysisLabel->setWordWrap(true);
+	m_lastUsedNormalDistanceLabel->setWordWrap(true);
+	m_lastUsedNormalDistanceLabel->setText(tr("Last used normal distance: -"));
 
 	m_removeSeedButton->setEnabled(false);
 	m_keepResultsButton->setEnabled(false);
@@ -83,8 +98,10 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 	controlsLayout->addRow(tr("Pick Tolerance (px)"), m_pickToleranceSpinBox);
 	controlsLayout->addRow(QString(), m_showMarkersCheckBox);
 	controlsLayout->addRow(QString(), m_regionGrowingCheckBox);
-	controlsLayout->addRow(tr("Distance Threshold"), m_distanceThresholdSpinBox);
-	controlsLayout->addRow(tr("Max Points"), m_maxPointsSpinBox);
+	controlsLayout->addRow(tr("Growth Radius"), m_growthRadiusSpinBox);
+	controlsLayout->addRow(tr("Max. Normal Distance"), m_maxNormalDistanceSpinBox);
+	controlsLayout->addRow(tr("Max. Area"), m_maxAreaSpinBox);
+	controlsLayout->addRow(QString(), m_lastUsedNormalDistanceLabel);
 
 	auto* buttonLayout = new QHBoxLayout();
 	buttonLayout->addWidget(m_captureButton);
@@ -177,23 +194,26 @@ bool SeededPlaneDialog::regionGrowingEnabled() const
 	return m_regionGrowingCheckBox->isChecked();
 }
 
-double SeededPlaneDialog::regionGrowingDistanceThreshold() const
+double SeededPlaneDialog::regionGrowingGrowthRadius() const
 {
-	return m_distanceThresholdSpinBox->value();
+	return m_growthRadiusSpinBox->value();
 }
 
-unsigned SeededPlaneDialog::regionGrowingMaxPoints() const
+double SeededPlaneDialog::regionGrowingMaxNormalDistance() const
 {
-	return static_cast<unsigned>(m_maxPointsSpinBox->value());
+	return m_maxNormalDistanceSpinBox->value();
 }
 
-void SeededPlaneDialog::setDefaultDistanceThreshold(double threshold)
+double SeededPlaneDialog::regionGrowingMaxArea() const
 {
-	if (threshold > 0.0)
-	{
-		const QSignalBlocker blocker(m_distanceThresholdSpinBox);
-		m_distanceThresholdSpinBox->setValue(threshold);
-	}
+	return m_maxAreaSpinBox->value();
+}
+
+void SeededPlaneDialog::setLastUsedNormalDistance(double distance)
+{
+	m_lastUsedNormalDistanceLabel->setText(distance > 0.0
+		? tr("Last used normal distance: %1").arg(distance, 0, 'f', 6)
+		: tr("Last used normal distance: -"));
 }
 
 void SeededPlaneDialog::setShowMarkers(bool visible)

@@ -15,14 +15,29 @@ namespace CCCoreLib
 //! Parameters controlling how far/aggressively a seed region is grown.
 struct RegionGrowingParams
 {
-	//! Neighborhood radius used for each growth step (typically the seed capture radius).
+	//! In-plane neighborhood search radius used for each growth step. Deliberately decoupled
+	//! from the seed capture radius (T9): a large growth radius combined with a tight
+	//! maxNormalDistance lets the region spread widely in-plane while still stopping cleanly
+	//! at edges (the acceptance volume becomes a flat disc: wide in-plane, thin along the
+	//! normal).
 	double growthRadius = 0.0;
-	//! Maximum distance from the current plane fit for a candidate point to be accepted.
-	double distanceThreshold = 0.0;
-	//! Hard cap on the number of points in the grown region (0 = unlimited).
+	//! Maximum point-to-plane distance along the normal for a candidate point to be accepted
+	//! (T9: renamed from "distanceThreshold" to make the normal-only semantics explicit;
+	//! behavior is unchanged).
+	double maxNormalDistance = 0.0;
+	//! Maximum area (in cloud units squared) of the 2D bounding box of the region points
+	//! projected onto the current plane fit (0 = unlimited). Growth stops hard the moment a
+	//! candidate point would push this area over the limit (T9, replaces the old point-count
+	//! limit as the user-facing growth bound).
+	double maxArea = 0.0;
+	//! Hard cap on the number of points in the grown region, purely as an internal safety net
+	//! (0 = unlimited). No longer surfaced in the UI as of T9 -- maxArea is the user-facing
+	//! growth limit.
 	unsigned maxPoints = 0;
 	//! Plane is re-fitted after this many newly accepted points (keeps the growth direction
-	//! correct as the region extends away from the initial seed).
+	//! correct as the region extends away from the initial seed). The projected bounding box
+	//! used for maxArea is fully rebuilt from all region points at each refit, since the plane
+	//! frame rotates.
 	unsigned refitEveryNPoints = 50;
 	//! Safety cap on FIFO iterations, independent of maxPoints (avoids runaway loops).
 	unsigned maxIterations = 200000;
@@ -49,6 +64,11 @@ public:
 	                          int                   seedId,
 	                          const std::vector<unsigned>& seedPointIndices,
 	                          const RegionGrowingParams&   params) const;
+
+	//! Area of the 2D axis-aligned bounding box of `points` projected onto `plane`'s local
+	//! frame (same basis createPlaneEntity() uses for the ccPlane extent). Exposed as a static
+	//! helper so it can be reused for the maxArea growth limit and exercised directly by tests.
+	static double projectedBoundingBoxArea(const FittedPlane& plane, const std::vector<CCVector3>& points);
 
 private:
 	PlaneFitter m_planeFitter;
