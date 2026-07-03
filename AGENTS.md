@@ -51,10 +51,10 @@ Hinweise:
 
 | Datei | Zuständigkeit |
 |---|---|
-| `SeededPlanePlugin.cpp` | Plugin-Registrierung, QAction, Selektionslogik, Capture-Orchestrierung; TODO-Kommentare bei :173 und :229-232 |
-| `SeededPlaneDialog.cpp` | UI: Radius/Toleranz, Buttons, Seed-Tabelle |
-| `SeedManager` | Datenhaltung: SeedRegion (ID, Ankerpunkt, Punktliste, Fit-Status) |
-| `SeedVisualizationManager.cpp` | Marker (ccSphere + cc2DLabel) unter Wurzelknoten "SeededPlane Seed Markers" |
+| `SeededPlanePlugin.cpp` | Plugin-Registrierung, QAction, Selektionslogik, Capture-Orchestrierung; TODO-Kommentare bei :186, :243-244 |
+| `SeededPlaneDialog.cpp` | UI: Radius/Toleranz, "Show markers"-Checkbox, Buttons, Seed-Tabelle |
+| `SeedManager` | Datenhaltung: SeedRegion (ID, Ankerpunkt, Punktliste, Punktindizes, Fit-Status) |
+| `SeedVisualizationManager.cpp` | Marker (cc2DLabel, pixelkonstant) unter Wurzelknoten "SeededPlane Seed Markers"; Sichtbarkeit über `setEnabled()` toggelbar (T3) |
 | `PlaneFitter.cpp` | PCA-Fit: Kovarianz, CCCoreLib::Jacobi, RMS. Kein cloud->computeNormals() — Normale ist ausschließlich die PCA-Ebenennormale pro Seed |
 
 Architekturregel: Algorithmik (PlaneFitter, künftig Region Growing) so weit wie möglich
@@ -91,6 +91,37 @@ Algorithmik mischen. Ziel ist spätere isolierte Testbarkeit.
   genügt, das Signal verstummt an der Quelle (`ccTracePolylineTool.cpp:375-376`).
 - `pointPicking()` betrachtet nur Punkte der übergebenen Cloud — eine Vorschau-Sphäre
   kann Picks nicht verfälschen.
+
+### Skalarfeld-Fakten (aus T2, 2026-07-03)
+
+- `ScalarType` ist ein **globaler** Typedef (`CCTypes.h`) — `CCCoreLib::ScalarType`
+  kompiliert nicht. `NAN_VALUE` dagegen liegt in `CCCoreLib` (`CCConst.h`).
+- `CCCoreLib::ScalarField` bringt `fill(NAN_VALUE)`, `setValue(index, value)`,
+  `computeMinAndMax()`, `currentSize()` mit — nichts selbst bauen.
+- `ccPointCloud::addScalarField(name)` gibt **-1** zurück, wenn ein SF gleichen Namens
+  existiert — vor dem Anlegen immer `getScalarFieldIndexByName()` prüfen und ggf.
+  wiederverwenden.
+- `ccPointCloud::deleteScalarField(index)` wählt danach per interner Heuristik selbst
+  ein neues "current SF" und ruft `showSF()` auf — gewünschten Zielzustand **nach** dem
+  Löschen explizit per `setCurrentDisplayedScalarField`/`showSF` setzen.
+- Muster aus T2: Ein wiederverwendetes eigenes SF darf nur beim **ersten** Zugriff pro
+  Session per `fill(NaN)` zurückgesetzt werden (Init-Flag wie `m_ownFieldInitialized`),
+  sonst löscht jeder neue Seed die Zuweisungen der vorherigen.
+
+### Marker-/Sichtbarkeits-Fakten (aus T3, 2026-07-03)
+
+- `cc2DLabel` rendert seinen Punktmarker bereits pixelkonstant (`drawMeOnly3D`,
+  Skalierung über `context.labelMarkerSize * m_relMarkerScale`, `cc2DLabel.cpp:1145`)
+  — intern trotzdem als (skalierte) `ccSphere` gezeichnet, sieht also weiterhin
+  schattiert/kugelig aus, ist aber welt-zoom-unabhängig. `setRelativeMarkerScale(f)`
+  (Default 1.0) skaliert nur diesen Marker, kein Geometrie-Neuaufbau nötig.
+- Die Marker-Farbe folgt `context.labelDefaultMarkerCol` (globaler CC-Anzeigeparameter,
+  nicht pro Label überschreibbar) — anders als bei `ccSphere::setTempColor()` gibt es
+  keinen Per-Marker-Farb-Override.
+- `ccHObject::draw()` bricht bei `!isEnabled()` sofort ab, bevor Kinder rekursiv
+  gezeichnet werden (`ccHObject.cpp:750-753`) — `setEnabled(false)` auf einem
+  Wurzelknoten versteckt also automatisch alle aktuellen *und künftig hinzugefügten*
+  Kinder, ohne dass jedes Kind einzeln behandelt werden muss.
 
 ## Arbeitsregeln
 

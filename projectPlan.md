@@ -93,25 +93,23 @@ sie nicht mehr; Clear/Re-Fit fassen sie nicht mehr an). Konzeptioneller Vorgriff
 SurfaceModel: der Moment, in dem flüchtige Fit-Ausgabe zu persistentem Ergebnis wird.
 
 ### T2 — Farb-Feedback via Skalarfeld — ✅ ERLEDIGT (2026-07-03, validiert in qCC)
-Neue Klasse `SeedColorFeedbackManager` pflegt ein Skalarfeld "Seed ID" auf der aktiven
-Cloud: bei Capture werden die Punktindizes des Seeds eingetragen (überlappende Seeds:
-letzter gewinnt, da rein zeitliche Aufruf-Reihenfolge), das Feld wird angezeigt
-(`setCurrentDisplayedScalarField` + `showSF(true)`). Vor dem ersten Eingriff wird der
-bisherige Anzeigezustand (aktives SF per Name, SF-/Farb-Sichtbarkeit) gemerkt; "Clear"
-und Cloud-Wechsel entfernen das Feld wieder und restaurieren diesen Zustand vollständig.
-Existiert bereits ein SF namens "Seed ID" (z. B. Altlast einer früheren Session), wird es
-beim ersten Capture einmalig zurückgesetzt und danach wiederverwendet, keine Duplikate.
-**Nötige Nebenänderung:** `SeedRegion`/`SeedManager` führen jetzt zusätzlich zu den
-Punktkoordinaten auch die Punktindizes mit (nötig, um das Skalarfeld zu adressieren);
-`PlaneFitter` und die T1-Ergebnislogik sind unverändert.
-**Akzeptanz:** Seeds farblich unterscheidbar auf der Wolke; Clear stellt Ausgangszustand
-her — manuell in qCC bestätigt (7 Checklistenpunkte inkl. Überlappung, Altlast-SF,
-Cloud-Wechsel, T1-Regression).
+SF "Seed ID" (NaN = neutral, Seed-Punkte = ID, letzter gewinnt bei Überlappung),
+nicht-destruktiv: Anzeigezustand wird bei Clear restauriert, SF entfernt.
 
-### T3 — Pixelkonstante Marker (klein)
-ccSphere-Marker durch cc2DLabel-Punktmarker ersetzen bzw. deren Marker-Größe nutzen
-(Labels rendern bereits bildschirmkonstant). Welt-skalierte Sphären entfallen.
-**Akzeptanz:** Markergröße bleibt bei Zoom konstant, Seed-ID weiter ablesbar.
+### T3 — Pixelkonstante, abschaltbare Marker — ✅ ERLEDIGT (2026-07-03, validiert in qCC)
+ccSphere-Marker durch das bereits bildschirmkonstant rendernde cc2DLabel-Punktmarker
+ersetzt (`setRelativeMarkerScale` statt Welt-Radius); die Bounding-Box-Skalierungslogik
+entfällt ersatzlos. Checkbox "Show markers" im Dialog (Default an) toggelt die
+Sichtbarkeit aller Marker über den gemeinsamen Wurzelknoten (`setEnabled`, nicht
+löschen) — Seeds, Farb-SF und Ergebnis-Ebenen bleiben unberührt. Der Toggle-Zustand
+lebt in `SeedVisualizationManager` (nicht im Dialog) und überlebt daher Clear und wird
+von danach erfassten Markern respektiert; der Dialog synchronisiert sich beim
+Cloud-Wechsel auf diesen Zustand statt auf "an" zurückzuspringen.
+Hintergrund: Mit dem T2-Farb-Feedback ist offen, ob Marker in allen Fällen nötig sind;
+die Checkbox erlaubt den Praxistest, bevor ggf. später ganz gestrichen wird.
+**Akzeptanz:** Markergröße bleibt bei Zoom konstant, Seed-ID ablesbar, Toggle wirkt
+sofort und übersteht Capture neuer Seeds — manuell in qCC bestätigt (8 Checklistenpunkte
+inkl. Clear in beiden Toggle-Zuständen und Cloud-Wechsel).
 
 ### T4a — Recherche qBroom/TracePolyline — ✅ ERLEDIGT (2026-07-02)
 Ergebnis in Abschnitt 3 eingearbeitet. Kernbefund: ccTracePolylineTool-Muster übernehmen,
