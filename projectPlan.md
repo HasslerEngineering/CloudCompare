@@ -140,42 +140,41 @@ T5-Test ergeben, dass der T4b-Hover-Throttle-Wert (aktuell 50 ms) mit der zusät
 Dwell-Timer-Last erneut auf 30 ms zurückgestuft werden sollte — im nächsten Durchgang
 mitändern (siehe `AGENTS.md`, Hover-Vorschau-Fakten).
 
-### T6 — Seed löschen (klein)
-Tabellenzeile wählen → Button "Remove Seed": Seed aus `SeedManager` entfernen, zugehörigen
-Marker und ggf. zugehörige `ccPlane`-Ergebnis-Ebene mitziehen. SF "Seed ID": wegen
-"letzter gewinnt" bei Überlappung nicht nur die Punkte des gelöschten Seeds auf NaN setzen
-(könnten zu einem verbleibenden Seed gehören) — komplett aus den verbleibenden Seeds neu
-aufbauen. Seed-IDs bleiben stabil (keine Re-Nummerierung). Ohne Selektion: Button
-deaktiviert oder No-Op mit Log-Hinweis. Verschieben = Löschen + neu capturen (kein eigenes
-Feature).
+### T6 — Seed löschen — ✅ ERLEDIGT (2026-07-03, Build grün, Validierung ausstehend)
+Button "Remove Seed" (nur aktiv bei Tabellenselektion) entfernt Seed aus `SeedManager`,
+Marker (`SeedVisualizationManager` trackt Marker jetzt per Seed-ID in einer Map für
+gezieltes Entfernen) und ggf. `ccPlane`-Ergebnis-Ebene (Plugin trackt `seedId → ccPlane*`;
+wird der Results-Knoten dadurch leer, wird er mitentfernt). SF "Seed ID" wird komplett aus
+den verbleibenden Seeds neu aufgebaut (`rebuildSeedColorFeedback()`, via `clear()` +
+erneutes `applySeed()` je Seed) statt nur die Punkte des gelöschten Seeds zu invalidieren —
+wegen "letzter gewinnt" könnten die sonst fälschlich einem verbleibenden Seed gehören.
+Seed-IDs bleiben stabil.
 
-### T6b — Keep Results (klein)
-Button "Keep Results": Der aktuelle "SeededPlane Results"-Knoten wird umbenannt (z. B.
-"SeededPlane Results (kept #<laufende Nr>)") und aus der Plugin-Verwaltung entlassen —
-Clear und erneuter Fit fassen ihn nicht mehr an; der nächste Fit erzeugt einen frischen
-Results-Knoten. Ohne vorhandene Ergebnisse: deaktiviert/No-Op. Konzeptioneller Vorgriff auf
-das SurfaceModel (siehe T1-Eintrag): der Moment, in dem flüchtige Fit-Ausgabe zu
-persistentem Ergebnis wird.
+### T6b — Keep Results — ✅ ERLEDIGT (2026-07-03, Build grün, Validierung ausstehend)
+Button "Keep Results" (nur aktiv wenn Ergebnisse vorhanden) benennt den aktuellen
+"SeededPlane Results"-Knoten um (`SeededPlane Results (kept #<laufende Nr>)`) und setzt
+den internen Root-Zeiger sowie die Seed→Plane-Map zurück — Clear/Re-Fit fassen den Knoten
+danach nicht mehr an, der nächste Fit erzeugt einen frischen Results-Knoten.
 
-### T7 — Region Growing (Kernstück)
-Löst das Zwei-Wände-Problem an der Wurzel statt es nur per Dwell-Warnung (T5) anzuzeigen.
-Vorab klären (nur Bericht, kein Refactoring): Ist `PlaneFitter` aktuell frei von
-CloudCompare-/Qt-Abhängigkeiten (nur CCCoreLib)?
-**Neue Klasse `RegionGrower`**, so CC-arm wie möglich (Eingabe: Punktzugriff/Octree,
-Seed-Punktliste, Parameter; Ausgabe: gewachsene Punktindex-Liste + finaler Fit).
-**Algorithmus:** initialer PCA-Fit auf der Seed-Region → iterativ Kandidaten über
-Octree-Kugelnachbarschaften um noch nicht verarbeitete Regionspunkte (FIFO-Front) → Punkt
-aufnehmen, wenn Abstand zur aktuellen Ebene < Distanzschwelle → Ebene periodisch neu fitten
-(z. B. alle N aufgenommenen Punkte) → Abbruch bei: kein Wachstum, Max-Punktzahl erreicht,
-Max-Iterationen.
-**Parameter im Dialog:** Distanzschwelle (Default: `max(2× Initial-RMS, kleiner
-Absolutwert)`), Max-Punkte; Wachstumsradius = vorhandener Seed-Radius.
-**Integration:** Checkbox "Region growing" beim Fit (Default an ist okay, aber
-Single-Shot-Verhalten muss ohne Häkchen erhalten bleiben); gewachsene Region aktualisiert
-SF-Färbung und Punktanzahl in der Tabelle; Ergebnis-Ebene (Ausdehnung!) basiert auf der
-gewachsenen Region.
-**Akzeptanz:** Bei zwei nahen parallelen Wänden bleiben Rückwand-Punkte außerhalb der
-Distanzschwelle draußen — die gefittete Ebene liegt sauber auf der vorderen Wand.
+### T7 — Region Growing — ✅ ERLEDIGT (2026-07-03, Build grün, Validierung ausstehend)
+`PlaneFitter` bestätigt frei von CloudCompare-/Qt-Abhängigkeiten (nur `<Jacobi.h>`,
+`<SquareMatrix.h>`, `<algorithm>`, `<cmath>` — reines CCCoreLib). Neue Klasse `RegionGrower`
+folgt demselben Muster: nur `CCCoreLib::DgmOctree` + `PlaneFitter`/`FittedPlane`, kein
+`ccOctree`/Qt (Aufrufer übergibt `ccOctree*` direkt als `DgmOctree*`, da `ccOctree` von
+`DgmOctree` erbt). Algorithmus wie geplant: initialer PCA-Fit → FIFO-Front über
+Octree-Kugelnachbarschaften um noch unverarbeitete Regionspunkte → Aufnahme bei Abstand
+< Distanzschwelle zur (alle `refitEveryNPoints` neu gefitteten) Ebene → Abbruch bei leerer
+Front (= kein Wachstum mehr), Max-Punktzahl oder Max-Iterationen (Sicherheitsnetz).
+Dialog: Checkbox "Region growing" (Default an, ohne Häkchen exakt das alte
+Single-Shot-Verhalten), Distanzschwelle-Feld (0/"Auto" = `max(2× initiales RMS, kleiner
+Absolutwert 1e-6)`, wird nach erstem Wachstum als konkreter Wert zurückgeschrieben) und
+Max-Punkte-Feld (0 = unbegrenzt). Bei erfolgreichem Wachstum ersetzen die gewachsenen
+Punkte/Indizes `seed.points`/`seed.pointIndices` direkt, wodurch Tabellenpunktzahl,
+"Seed ID"-Farb-SF (erneutes `applySeed()`) und `ccPlane`-Ausdehnung automatisch die
+gewachsene Region widerspiegeln, ohne dass `createPlaneEntity()` angefasst werden musste.
+**Akzeptanz (fachlich, noch nicht am echten Zwei-Wände-Fall validiert):** Rückwand-Punkte
+bleiben außerhalb der Distanzschwelle draußen, da die Front nur über die Kugelnachbarschaft
+bereits akzeptierter Punkte wächst und die Lücke zwischen den Wänden nicht überspringt.
 
 ### Später (eigene Meilensteine, erst nach T0–T7 planen)
 - **SurfaceModel + Batch-Auswertung (Ur-Vision):** gefittete Ebenen als eigenständige

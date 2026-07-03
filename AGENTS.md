@@ -51,15 +51,19 @@ Hinweise:
 
 | Datei | Zuständigkeit |
 |---|---|
-| `SeededPlanePlugin.cpp` | Plugin-Registrierung, QAction, Selektionslogik, Capture-Orchestrierung, Hover-Vorschau (T4b), Dwell-Timer-Analyse (T5); TODO-Kommentare bei :284-285 |
-| `SeededPlaneDialog.cpp` | UI: Radius/Toleranz, Buttons, Seed-Tabelle, Dwell-Analyse-Anzeige (T5) |
-| `SeedManager` | Datenhaltung: SeedRegion (ID, Ankerpunkt, Punktliste, Fit-Status) |
-| `SeedVisualizationManager.cpp` | Marker (ccSphere + cc2DLabel) unter Wurzelknoten "SeededPlane Seed Markers" |
-| `PlaneFitter.cpp` | PCA-Fit: Kovarianz, CCCoreLib::Jacobi, RMS, Eigenwertverhältnis (min/max, T5). Kein cloud->computeNormals() — Normale ist ausschließlich die PCA-Ebenennormale pro Seed |
+| `SeededPlanePlugin.cpp` | Plugin-Registrierung, QAction, Selektionslogik, Capture-Orchestrierung, Hover-Vorschau (T4b), Dwell-Timer-Analyse (T5), Seed-Entfernen/Keep-Results (T6/T6b), Region-Growing-Orchestrierung (T7); TODO-Kommentare bei :~284-285 (Zeilen haben sich durch T6/T7 verschoben, nicht mehr exakt nachgeführt) |
+| `SeededPlaneDialog.cpp` | UI: Radius/Toleranz, Buttons (inkl. Remove Seed, Keep Results), Seed-Tabelle, Dwell-Analyse-Anzeige (T5), Region-Growing-Parameter (T7) |
+| `SeedManager` | Datenhaltung: SeedRegion (ID, Ankerpunkt, Punktliste, Punktindizes, Fit-Status); `removeSeedById()` (T6, keine Re-Nummerierung) |
+| `SeedVisualizationManager.cpp` | Marker (ccSphere + cc2DLabel) unter Wurzelknoten "SeededPlane Seed Markers"; seit T6 pro Seed-ID in einer Map getrackt für gezieltes `removeSeedMarker()` |
+| `PlaneFitter.cpp` | PCA-Fit: Kovarianz, CCCoreLib::Jacobi, RMS, Eigenwertverhältnis (min/max, T5). Kein cloud->computeNormals() — Normale ist ausschließlich die PCA-Ebenennormale pro Seed. Bestätigt CC-/Qt-frei (T7) |
+| `RegionGrower.cpp` (T7) | FIFO-Region-Growing über Octree-Kugelnachbarschaften, nur `CCCoreLib::DgmOctree` + `PlaneFitter`/`FittedPlane` — ebenfalls CC-/Qt-frei |
 
-Architekturregel: Algorithmik (PlaneFitter, künftig Region Growing) so weit wie möglich
-frei von CloudCompare-/Qt-Abhängigkeiten halten; UI-/Plugin-Glue nicht in die
-Algorithmik mischen. Ziel ist spätere isolierte Testbarkeit.
+Architekturregel: Algorithmik (PlaneFitter, RegionGrower) so weit wie möglich frei von
+CloudCompare-/Qt-Abhängigkeiten halten; UI-/Plugin-Glue nicht in die Algorithmik mischen.
+Ziel ist spätere isolierte Testbarkeit. Mit T7 umgesetzt: `RegionGrower` nimmt einen
+`CCCoreLib::DgmOctree*` entgegen; Aufrufer übergeben `ccOctree*` direkt (implizites Upcast,
+da `ccOctree : public QObject, public CCCoreLib::DgmOctree`), ohne dass RegionGrower selbst
+`ccOctree.h`/Qt kennen muss.
 
 ## Geklärte API-Fakten (nicht erneut recherchieren, nicht anzweifeln)
 
@@ -161,6 +165,37 @@ Algorithmik mischen. Ziel ist spätere isolierte Testbarkeit.
   erste Heuristik markiert (`kDwellRmsWarningFactor = 0.15f`,
   `kDwellEigenRatioWarningThreshold = 0.05f` in `SeededPlanePlugin.cpp`) — noch nicht an
   einer echten Zwei-Wände-Szene feinjustiert.
+
+### Seed-Entfernen-Fakten (aus T6, 2026-07-03)
+
+- `ccHObject::addChild()` setzt standardmäßig `DP_PARENT_OF_OTHER` (= `DP_DELETE_OTHER`
+  gesetzt) — ein Kind, das mit den Default-Flags hinzugefügt wurde, wird beim späteren
+  `removeChild()` bzw. `m_app->removeFromDB(child, true)` tatsächlich gelöscht, nicht nur
+  abgehängt. Für gezieltes Entfernen einzelner Kinder (statt der ganzen Gruppe) reicht daher
+  `removeFromDB(einzelnesKind, true)` auf das getrackte Objekt, ohne den Elternknoten
+  anzufassen.
+- Wer einzelne Kinder gezielt entfernen will, muss sie selbst nach einem Schlüssel (hier
+  Seed-ID) tracken (z. B. `std::map<int, cc2DLabel*>`) — es gibt keine eingebaute
+  "finde Kind nach Name/ID"-Suche, die für diesen Zweck robust genug wäre (`cc2DLabel`s
+  `getName()` kann durch `updateName()` vom Konstruktor-Namen abweichen).
+
+### Region-Growing-Fakten (aus T7, 2026-07-03)
+
+- `PlaneFitter` war bereits vor T7 vollständig frei von CloudCompare-/Qt-Abhängigkeiten
+  (nur `<Jacobi.h>`, `<SquareMatrix.h>`, `<algorithm>`, `<cmath>` aus CCCoreLib) — keine
+  Core/Shell-Trennung nötig, `RegionGrower` konnte direkt im selben Stil aufgesetzt werden.
+- `ccOctree : public QObject, public CCCoreLib::DgmOctree` — ein `ccOctree*` lässt sich
+  daher direkt (implizites Upcast) als `CCCoreLib::DgmOctree*` an CC-freien Code
+  übergeben, ohne dass dieser `ccOctree.h`/Qt kennen muss. Punktzugriff über
+  `octree->associatedCloud()->getPoint(index)` (liefert `const CCVector3*`), nicht
+  `getAssociatedCloud()` (Methode heißt `associatedCloud()`).
+- `CCCoreLib::DgmOctree::NeighboursSet` ist ein `std::vector<PointDescriptor>` — direkt
+  range-for-fähig, der `int`-Rückgabewert von `getPointsInSphericalNeighbourhood()` (Anzahl)
+  muss nicht separat verfolgt werden, wenn man ohnehin über den frisch befüllten Container
+  iteriert.
+- "Kein Wachstum mehr" als Abbruchkriterium braucht keinen Sonderfall: Eine FIFO-Front, die
+  leerläuft (kein Kandidat mehr innerhalb der Distanzschwelle), beendet die
+  `while`-Schleife ganz natürlich.
 
 ## Arbeitsregeln
 
