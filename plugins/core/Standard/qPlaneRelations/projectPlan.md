@@ -176,14 +176,14 @@ gegenüber den Quellen und jederzeit wiederholbar.
 Reihenfolge verbindlich; ein Task = mindestens ein eigener Commit; Build (Release-Target)
 nach jedem Task grün; qCC-Validierung gesammelt am Ende (Mensch).
 
-### R0 — Plugin-Skelett
+### R0 — Plugin-Skelett — ✅ ERLEDIGT (2026-07-04, in qCC validiert)
 Ordner `plugins/core/Standard/qPlaneRelations`, CMake-Flag
 `PLUGIN_STANDARD_QPLANE_RELATIONS` (Default OFF), Registrierung als
 `ccStdPluginInterface`, QAction (aktiv bei nicht-leerer Selektion via `onNewSelection`),
 Icon/Name/Beschreibung, leerer Dialog öffnet. Struktur/`info.json`/CMakeLists nach Vorbild
 SeededPlanePlugin. **Akzeptanz:** Build grün, Plugin lädt in qCC, Action schaltet mit Selektion.
 
-### R1 — RelationEngine + Testsuite (Kernstück, CC-frei)
+### R1 — RelationEngine + Testsuite (Kernstück, CC-frei) — ✅ ERLEDIGT (2026-07-04, in qCC validiert)
 `RelationEngine` implementiert Klassifikation und Schnittkanten-Semantik aus Abschnitt 4
 vollständig auf `PlanarSurface`-Eingaben. Eigenes Test-Executable (CMake-Option
 `PLUGIN_STANDARD_QPLANE_RELATIONS_TESTS`, Default OFF, CTest-registriert, kein externes
@@ -207,26 +207,42 @@ Framework — Muster SeededPlane-T10). **Verbindliche Testfälle:**
     nachweislich fehl (kurz im Handoff dokumentieren).
 **Akzeptanz:** alle Tests grün, Negativ-Nachweis erbracht, keine qCC-/Qt-Includes im Engine-Code.
 
-### R2 — PlanarEntityAdapter + Eingabe-Sammlung
+### R2 — PlanarEntityAdapter + Eingabe-Sammlung — ✅ ERLEDIGT (2026-07-04, in qCC validiert)
 Rekursive Sammlung gemäß Abschnitt 4, Konvertierung ccPlane (Rechteck-Rekonstruktion,
 F3-Belege nutzen) und ccFacet (Kontur übernehmen) → `PlanarSurface`. Dedupe. Metadaten
 (falls vorhanden, z. B. `SeededPlane.RMS`) nur durchreichen, nie voraussetzen.
 **Akzeptanz:** Unit-testbar ist hier wenig (qCC_db-gebunden) — dafür Logging der gesammelten
 Entitäten (Name, Typ, Boundary-Punktzahl) für die manuelle Validierung.
 
-### R3 — Ergebnis-Erzeugung
+### R3 — Ergebnis-Erzeugung — ✅ ERLEDIGT (2026-07-04, in qCC validiert)
 Kanten als `ccPolyline` (Konstruktion nach `ccFacet.cpp:269-273`), benannt
 `"Edge <A> ∩ <B>"`, unter Results-Knoten `"Plane Relations"`; Metadaten-Schema aus
 Abschnitt 4 auf Kanten und Root; Replace-Semantik beim erneuten Lauf.
 **Akzeptanz:** Kanten sichtbar, Metadaten im Properties-Panel, zweiter Lauf erzeugt keine Duplikate.
 
-### R4 — Dialog
+### R4 — Dialog — ✅ ERLEDIGT (2026-07-04, in qCC validiert)
 Parameterfelder (4 Werte mit Defaults), "Compute Relations"-Button, Relationstabelle
 (Spalten: A, B, Typ, Winkel [°], Abstand, Kantenlänge; Orthogonal-Paare markiert),
 Statuszeile ("N Entitäten, M Paare, K Kanten"). Kein Debug-Bereich nötig — die Tabelle
 IST das Produkt. **Akzeptanz:** Lauf aus dem Dialog, Tabelle konsistent zur 3D-Ansicht.
 
-### Manuelle qCC-Abnahme (gesammelt nach R4)
+**M1-Abnahme durch Johannes (2026-07-04), Praxisszene:** 10 Entitäten / 45 Paare /
+4 Kanten. Nähe-Gate wirksam bestätigt, keine Phantom-Kanten zwischen entfernten
+Flächenpaaren, Metadaten im Properties-Panel sichtbar und korrekt (Kanten- und
+Root-Ebene). Alle 6 Punkte der Prüfliste unten bestanden.
+
+**Praxisbefund (Motivation für R5/R6):** Kanten enden dort, wo das Region Growing der
+zuliefernden Quellfläche (SeededPlane oder qRANSAC_SD) endet, nicht notwendigerweise
+dort, wo sich die realen Flächen tatsächlich träfen. Die Clipping-Semantik selbst
+arbeitet korrekt (sie clippt exakt auf die gelieferte Randpolygon-Geometrie) — sie
+spiegelt aber unmittelbar die Unvollständigkeit der Eingabe-Polygone wider (z. B. eine
+Wand, deren Region-Growing kurz vor der Zimmerecke aus Toleranzgründen stoppt). Fachlich
+sichtbarste Lücke: Raumecken (Wand/Wand/Boden) erscheinen nicht als Punkt, und die drei
+beteiligten Kanten laufen nicht bis zur tatsächlichen Ecke durch. Motiviert R5/R6
+(Drei-Ebenen-Eckpunkte + Kantenverlängerung bis zum jeweils nächstgelegenen validierten
+Eckpunkt).
+
+### Manuelle qCC-Abnahme M1 (gesammelt nach R4, bestanden 2026-07-04)
 1. SeededPlane-Szene: gekepten Results-Root selektieren → Lauf → Wand/Boden-Kanten korrekt,
    Winkel plausibel.
 2. qRANSAC_SD-Szene (Dachstuhl o. ä.): Root-Gruppe selektieren → Lauf → Grate/Kehlen als
@@ -237,8 +253,50 @@ IST das Produkt. **Akzeptanz:** Lauf aus dem Dialog, Tabelle konsistent zur 3D-A
 5. Toleranzen im Dialog verändern → Ergebnis reagiert nachvollziehbar.
 6. Zweiter Lauf ersetzt Ergebnisse (keine Duplikate); Quell-Entitäten unverändert.
 
-### Später (nach M1, eigene Meilensteine)
-- Drei-Ebenen-Eckpunkte (Kanten-Schnittpunkte → Raumecken als Punkte/Labels).
+### R5 — RelationEngine: Eckpunkte + Kantenverlängerung (Meilenstein 2, CC-frei)
+**Stufe 1 — Drei-Ebenen-Eckpunkte.** Für jedes Tripel (A,B,C) der Eingabeflächen:
+1. Eckpunkt = Lösung des 3×3-Systems der Ebenengleichungen. Numerisches
+   Nicht-Degeneriertheits-Gate: `|det(N_A,N_B,N_C)| >= 0.01` (Normalen normiert; interne
+   Konstante, im Code dokumentieren), sonst kein Eckpunkt (fängt auch zwei parallele
+   Ebenen im Tripel ab).
+2. Topologisches Plausibilitäts-Gate: mindestens 2 der 3 Paarrelationen des Tripels haben
+   eine tatsächliche Kante (`hasEdge`). Begründung: Kanten beweisen realen Flächenkontakt;
+   ein Tripel ohne mindestens zwei reale Kontakte erzeugt keinen glaubwürdigen Eckpunkt.
+   Bewusst **nicht** über Polygon-Nähe gaten — der Nutzfall ist gerade der Eckpunkt
+   jenseits unvollständig gewachsener Polygone.
+3. Abstands-Sanity: Für jede existierende Kante des Tripels muss
+   `dist(Eckpunkt, Kanten-Segment) <= MaxCornerDist` sein (neuer Parameter, Default 1.0
+   Cloud-Einheiten). Verhindert Ausreißer-Ecken fast-degenerierter Tripel und begrenzt
+   implizit die Verlängerungsdistanz in Stufe 2.
+Ergebnis-Datentyp: `CornerPoint { position; ids der drei Flächen; edgeCount (2 oder 3) }`.
+
+**Stufe 2 — Kantenverlängerung** (per Flag in `RelationParams`, Default an). Für jede
+Kante (Paar A,B): akzeptierte Eckpunkte aller Tripel, die A und B enthalten, auf den
+Kantenparameter t projizieren (liegen konstruktionsbedingt exakt auf der Geraden). Pro
+Kantenende: liegt mindestens ein solcher Eckpunkt außerhalb des Intervalls jenseits
+dieses Endes, Ende bis zum nächstgelegenen dieser Eckpunkte verlängern. Niemals
+verkürzen (Eckpunkt innerhalb des Intervalls ⇒ keine Änderung). Engine-Output pro Kante
+zusätzlich: `extendedStart`/`extendedEnd` (bool), `clippedLength` (Länge vor
+Verlängerung).
+
+**Akzeptanz:** 9 neue Testfälle E1–E9 (siehe Handoff für den Katalog) plus die
+bestehenden 9 M1-Testfälle bleiben grün; Negativ-Nachweis erbracht; keine qCC-/Qt-Includes
+im Engine-Code.
+
+### R6 — Ergebnis-Entitäten + Dialog (Meilenstein 2)
+1. Eckpunkte als Ergebnis-Entitäten unter dem `"Plane Relations"`-Root, flach neben den
+   Kanten: pro Eckpunkt eine 1-Punkt-`ccPointCloud`, Name `"Corner <A> ∩ <B> ∩ <C>"`,
+   deutlich sichtbar (Punktgröße ≥ 8, markante Einheitsfarbe). Metadaten:
+   `PlaneRelations.SchemaVersion`, `.Type="CornerPoint"`, `.SourceA/B/C`, `.EdgeCount`.
+2. Kanten-Metadaten erweitert: `.Extended` (bool), `.ClippedLength`; `.Length` ist die
+   finale (ggf. verlängerte) Länge. Root zusätzlich `.CornerCount`.
+3. Dialog: Spinbox "Max. corner distance" (Default 1.0), Checkbox "Extend edges to
+   corners" (Default an), Statuszeile um `", C Ecken"` erweitert (ASCII wie gehabt).
+   Replace-Semantik unverändert (Root wird als Ganzes ersetzt).
+**Akzeptanz:** Eckpunkte sichtbar und benannt, Kanten-Metadaten korrekt erweitert,
+Dialog-Controls wirken nachvollziehbar, Replace-Semantik weiterhin ohne Duplikate.
+
+### Später (nach Meilenstein 2, eigene Meilensteine)
 - Trimmen: Quell-Flächen an Kanten beschneiden (erzeugt ccFacet-artige Konturen).
 - Export-Pfad Richtung CAD (DXF-Polylines o. ä.).
 - RelationGraph-Persistenz, inkrementelle Updates.

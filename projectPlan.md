@@ -363,7 +363,10 @@ sämtliche Seeds erneut und keept den neu entstandenen Root → identischer zwei
 Ebenensatz. Kein Zusammenhang mit Dialog-Instanzen; die T19-Analyse (kein Zwei-Dialog-Pfad
 über `doAction()`) bleibt korrekt und unverändert gültig. Fix: **T20**.
 
-### T20 — Close-Semantik: kein Refit gekeepter oder parameter-veralteter Seeds
+### T20 — Close-Semantik: kein Refit gekeepter oder parameter-veralteter Seeds — ✅ ERLEDIGT (2026-07-04, in qCC validiert)
+Duplikat-Reproduktion (Fitten → Keep Results → Schließen erzeugte einen zweiten,
+identischen Ebenensatz) ist mit dem `onlyResultlessSeeds`-Fix nicht mehr reproduzierbar;
+Abnahme durch Johannes bestanden.
 **Design-Entscheidung (Planungsebene, verbindlich):** Der Close-Pfad (ESC-ESC und X,
 T17) folgt dem Prinzip "Was sichtbar ist, wird behalten — plus Fits nur für Seeds
 ohne jedes Ergebnis":
@@ -422,6 +425,15 @@ bestehenden T11-Zustandsstrukturen (`SeedRegion::fitted`, `SeedFitParameters`).
   Kamera; durch Hover-Vorschau deutlich weniger dringend, aber ursprünglich als
   Kerninteraktion gedacht — bei Wiederaufnahme qBroom-Drag-Pfad als Referenz.
 - **Persistenz der Seeds, Undo/Redo.**
+- **T21 (geparkt, nicht spezifiziert) — Schmale Flächen:** Patch-PCA-Nachbarschaft vor
+  der Statistik per Scheiben-Kriterium auf ebenen-konsistente Punkte filtern + robuster
+  Erst-Fit (Fit → Ausreißer verwerfen → Refit). Senkt die Mindest-Streifenbreite von
+  ~2× auf ~1× Growth Radius. Punktdichte-Untergrenze bleibt hart (Growth Radius
+  ~2–3× Punktabstand). **Trigger für Reaktivierung:** schmale Flächen klemmen
+  praxisrelevant in TLS-Daten. **Regressions-Pflichtfall:** T12-Schnittlinien-Szene
+  (Scheiben-Filter darf den Gate-Schutz an Kanten nicht aushebeln).
+- **Backlog — Parameter-Presets im Dialog** (TLS eng / SLAM grob). **Trigger:**
+  regelmäßiger Scanner-Wechsel im Workflow.
 
 ## 5. Arbeitsweise (verbindlich)
 
