@@ -18,6 +18,8 @@
 #include <ccSphere.h>
 
 #include <QApplication>
+#include <QEvent>
+#include <QKeyEvent>
 #include <QMainWindow>
 #include <QMessageBox>
 #include <QVariantMap>
@@ -152,7 +154,7 @@ void SeededPlanePlugin::ensureDialog()
 
 	m_dialog = new SeededPlaneDialog(m_app->getMainWindow());
 
-	connect(m_dialog, &SeededPlaneDialog::captureSeedRequested, this, &SeededPlanePlugin::startSeedCapture);
+	connect(m_dialog, &SeededPlaneDialog::captureSeedRequested, this, &SeededPlanePlugin::toggleSeedCapture);
 	connect(m_dialog, &SeededPlaneDialog::runFitForAllSeedsRequested, this, &SeededPlanePlugin::runFitForAllSeeds);
 	connect(m_dialog, &SeededPlaneDialog::refitAllSeedsRequested, this, &SeededPlanePlugin::refitAllSeeds);
 	connect(m_dialog, &SeededPlaneDialog::clearSeedsRequested, this, &SeededPlanePlugin::clearSeeds);
@@ -161,10 +163,8 @@ void SeededPlanePlugin::ensureDialog()
 	connect(m_dialog, &SeededPlaneDialog::undoRequested, this, &SeededPlanePlugin::undo);
 	connect(m_dialog, &SeededPlaneDialog::showMarkersToggled, this, &SeededPlanePlugin::setMarkersVisible);
 	connect(m_dialog, &SeededPlaneDialog::seedRadiusChanged, this, &SeededPlanePlugin::updateSeedPreviewRadius);
-	connect(m_dialog, &SeededPlaneDialog::dialogClosed, this, [this]()
-	{
-		stopSeedCapture();
-	});
+	connect(m_dialog, &SeededPlaneDialog::escapePressed, this, &SeededPlanePlugin::handleEscape);
+	connect(m_dialog, &SeededPlaneDialog::dialogClosed, this, &SeededPlanePlugin::finalizeAndClose);
 }
 
 void SeededPlanePlugin::setActiveCloud(ccPointCloud* cloud)
@@ -218,6 +218,18 @@ void SeededPlanePlugin::refreshDialog()
 	m_dialog->setUndoEnabled(!m_undoStack.empty());
 }
 
+void SeededPlanePlugin::toggleSeedCapture()
+{
+	if (m_isCapturingSeed)
+	{
+		stopSeedCapture();
+	}
+	else
+	{
+		startSeedCapture();
+	}
+}
+
 void SeededPlanePlugin::startSeedCapture()
 {
 	if (!m_app || !m_selectedCloud)
@@ -251,6 +263,12 @@ void SeededPlanePlugin::startSeedCapture()
 	m_seedRadiusPreview->setVisible(false);
 	m_seedRadiusPreview->setDisplay(m_captureWindow);
 	m_captureWindow->addToOwnDB(m_seedRadiusPreview);
+	if (m_escapeFilterWidget)
+	{
+		m_escapeFilterWidget->removeEventFilter(this);
+	}
+	m_escapeFilterWidget = m_captureWindow->asWidget();
+	m_escapeFilterWidget->installEventFilter(this);
 
 	m_seedPreviewThrottle.invalidate();
 	m_pendingClick = false;
@@ -299,6 +317,62 @@ void SeededPlanePlugin::stopSeedCapture()
 
 	m_isCapturingSeed = false;
 	refreshDialog();
+}
+
+bool SeededPlanePlugin::eventFilter(QObject* watched, QEvent* event)
+{
+	if (m_escapeFilterWidget && watched == m_escapeFilterWidget
+		&& event->type() == QEvent::KeyPress
+		&& static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape)
+	{
+		handleEscape();
+		return true;
+	}
+
+	return QObject::eventFilter(watched, event);
+}
+
+void SeededPlanePlugin::handleEscape()
+{
+	if (m_isCapturingSeed)
+	{
+		stopSeedCapture();
+		return;
+	}
+
+	if (m_dialog)
+	{
+		m_dialog->close();
+	}
+}
+
+void SeededPlanePlugin::finalizeAndClose()
+{
+	stopSeedCapture();
+	if (m_escapeFilterWidget)
+	{
+		m_escapeFilterWidget->removeEventFilter(this);
+		m_escapeFilterWidget = nullptr;
+	}
+
+	if (!m_seedManager.seeds().empty())
+	{
+		runFitForAllSeedsImpl(false);
+		if (m_planeResultsRoot)
+		{
+			keepResults();
+		}
+	}
+
+	m_seedManager.clear();
+	m_fittedPlanes.clear();
+	m_seedVisualizationManager.clear();
+	clearPlaneResults();
+	if (m_selectedCloud)
+	{
+		m_seedColorFeedback.clear(m_selectedCloud);
+	}
+	m_undoStack.clear();
 }
 
 void SeededPlanePlugin::beginViewportClick(int x, int y)
@@ -368,7 +442,6 @@ void SeededPlanePlugin::captureSeedAt(int x, int y)
 		.arg(seed.anchorPoint.z, 0, 'f', 3)
 		.arg(seed.points.size()));
 
-	stopSeedCapture();
 	refreshDialog();
 }
 

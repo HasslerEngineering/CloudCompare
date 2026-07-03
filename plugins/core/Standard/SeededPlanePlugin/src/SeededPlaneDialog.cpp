@@ -7,6 +7,7 @@
 #include <QCloseEvent>
 #include <QDoubleSpinBox>
 #include <QHeaderView>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QPushButton>
 #include <QSignalBlocker>
@@ -180,8 +181,9 @@ void SeededPlaneDialog::setActiveCloudName(const QString& cloudName)
 
 void SeededPlaneDialog::setCaptureMode(bool active)
 {
+	m_captureButton->setText(active ? tr("Stop Capture (Esc)") : tr("Capture Seed"));
 	m_statusLabel->setText(active
-		? tr("Seed capture active: click near the desired anchor point in the 3D view.")
+		? tr("Seed capture active: click repeatedly to add seeds; Esc stops capture.")
 		: m_idleStatusMessage);
 }
 
@@ -346,6 +348,18 @@ void SeededPlaneDialog::closeEvent(QCloseEvent* event)
 {
 	emit dialogClosed();
 	QDialog::closeEvent(event);
+}
+
+void SeededPlaneDialog::keyPressEvent(QKeyEvent* event)
+{
+	if (event->key() == Qt::Key_Escape)
+	{
+		emit escapePressed();
+		event->accept();
+		return;
+	}
+
+	QDialog::keyPressEvent(event);
 }
 
 const FittedPlane* SeededPlaneDialog::findPlaneForSeed(int seedId, const std::vector<FittedPlane>& fittedPlanes) const

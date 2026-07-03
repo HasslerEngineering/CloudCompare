@@ -6,6 +6,68 @@ Roadmap: `projectPlan.md` · Agentenregeln: `AGENTS.md`
 
 ---
 
+## Eintrag 2026-07-04 — Batch-Session: Doku-Sync + T16 + T17
+
+### Erledigt
+- Doku-Sync: T14/T15 als in qCC validiert markiert, Metadaten-Fakt ergänzt und T16/T17
+  aufgenommen. Commit `e7635663`.
+- T16: Seed-Capture vom Mouse-Press auf Release verzögert. Ein Pending-Klick wird bei
+  Linksbewegung ab `QApplication::startDragDistance()` verworfen; Rotation erzeugt damit
+  keinen Seed. Hover/Dwell und das 30-ms-Gate blieben unverändert. Commit `d1eff65b`.
+- T17: Capture bleibt nach jedem Seed aktiv; der Button toggelt Start/Stop und zeigt aktiv
+  `Stop Capture (Esc)`. ESC im Dialog oder GL-Fenster stoppt zuerst Capture, ein weiteres
+  ESC schließt das Tool. Der Close-Pfad für ESC und X aktualisiert Fits inkrementell, keept
+  den aktuellen Results-Root mit T15-Metadaten und entfernt anschließend Seeds, Marker,
+  Seed-SF sowie Undo-Zustand.
+
+### Automatisch validiert
+- `SeededPlanePlugin` Release-Target nach T16 grün gebaut.
+- `SeededPlanePlugin` Release-Target nach T17 grün gebaut; nach der Fokuskorrektur erneut
+  grün gebaut.
+- `git diff --check` ohne Befund.
+
+### Befunde
+- `ccGLWindowInterface::leftButtonClicked(x,y)` wird beim Press emittiert. Das interne
+  `m_mouseMoved` wird erst später gesetzt und kann die Press-Emission nicht unterdrücken.
+- `buttonReleased()` liefert weder Position noch Button; die Press-Position muss daher im
+  Plugin gespeichert und über `mouseMoved(x,y,buttons)` invalidiert werden.
+- Für die geforderte ESC-Leiter bei GL-Fokus darf der Event-Filter nicht bereits beim
+  ersten ESC entfernt werden. Er bleibt am zuletzt verwendeten GL-Widget bis zum Schließen
+  des Tools installiert; Interaktionsmodus, Preview und Dwell werden trotzdem sofort beim
+  Capture-Ende restauriert bzw. entfernt.
+
+### Offen
+- T16/T17 sind noch nicht manuell in der installierten qCC-Instanz validiert.
+- Kein Algorithmus-Code (`PlaneFitter`, `RegionGrower`) wurde verändert.
+
+### Gesammelte qCC-Prüfliste für Johannes
+1. Capture starten, echten Klick ohne Bewegung ausführen: exakt ein Seed mit Marker,
+   Seed-SF und einem Undo-Schritt entsteht; Capture bleibt aktiv.
+2. Drei echte Klicks nacheinander: drei Seeds ohne erneuten Buttonklick; Tabelle/Marker/SF
+   aktualisieren sich live, Undo entfernt weiterhin jeweils nur den letzten Seed.
+3. Links auf der Wolke drücken und deutlich ziehen: Kamera rotiert, kein Seed und kein
+   zusätzlicher Undo-Schritt entstehen. Kleine unabsichtliche Bewegung unter Qt-Schwelle
+   gilt weiter als Klick.
+4. Während Capture Hover und Dwell prüfen: Vorschau folgt flüssig, verschwindet beim Drag,
+   30-ms-Gate bleibt praxistauglich; Radiusänderung wirkt live.
+5. Capture-Button im aktiven Zustand zeigt `Stop Capture (Esc)`; erneuter Klick stoppt den
+   Modus, entfernt Preview/Dwell und stellt normale Kamera-Interaktion wieder her.
+6. Capture erneut starten und mit Fokus im GL-Fenster ESC drücken: nur Capture endet,
+   Dialog bleibt offen. Ohne Fokuswechsel erneut ESC drücken: Dialog schließt.
+7. Vor dem zweiten ESC mindestens einen ungefitteten oder parameterveralteten Seed haben:
+   nach dem Schließen stehen die Ebenen unter einem kept Results-Root mit
+   `SeededPlane.Kept=true`, `KeptIndex` und Plane-Metadaten im DB-Baum.
+8. Nach dem Schließen prüfen: keine Seed-Marker, kein `Seed ID`-SF, ursprünglicher
+   Cloud-Anzeigezustand restauriert und beim erneuten Öffnen kein Undo verfügbar.
+9. Punkte 6–8 über den X-Knopf statt zweitem ESC wiederholen; Ergebnis muss identisch sein.
+10. Regressionen kurz prüfen: Clear-Bestätigung, manuelles Keep Results, Update Fits,
+    Refit All, Remove Seed, Show Markers, Undo sowie T16-Drag im Dauermodus.
+
+### Nächster Schritt
+- Johannes validiert T16/T17 gesammelt in der installierten qCC-Instanz anhand der Liste.
+
+---
+
 ## Eintrag 2026-07-04 — Doku-Sync vor T16/T17
 
 ### Erledigt

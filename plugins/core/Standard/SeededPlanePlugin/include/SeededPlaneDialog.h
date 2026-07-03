@@ -9,6 +9,7 @@ class QLabel;
 class QPushButton;
 class QTableWidget;
 class QCloseEvent;
+class QKeyEvent;
 class QDoubleSpinBox;
 class QSpinBox;
 class QToolButton;
@@ -70,10 +71,12 @@ signals:
 	void undoRequested();
 	void showMarkersToggled(bool visible);
 	void seedRadiusChanged(double radius);
+	void escapePressed();
 	void dialogClosed();
 
 protected:
 	void closeEvent(QCloseEvent* event) override;
+	void keyPressEvent(QKeyEvent* event) override;
 
 private:
 	const FittedPlane* findPlaneForSeed(int seedId, const std::vector<FittedPlane>& fittedPlanes) const;

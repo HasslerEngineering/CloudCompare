@@ -305,7 +305,7 @@ bleiben unverändert.
 Linksbewegung ab `QApplication::startDragDistance()`; erst `buttonReleased()` erzeugt den
 Seed an der Press-Position. Der Pending-Zustand wird bei Capture-Start und -Ende verworfen.
 
-### T17 — Kontinuierlicher Capture-Modus + ESC-Leiter
+### T17 — Kontinuierlicher Capture-Modus + ESC-Leiter — ✅ IMPLEMENTIERT (2026-07-04, Build grün; manuelle qCC-Validierung ausstehend)
 Capture bleibt nach jedem Seed aktiv und der Capture-Button wird zum Start/Stop-Toggle.
 ESC beendet im aktiven Capture-Modus nur den Modus und räumt Interaktionsmodus, Preview und
 Dwell-Timer auf; außerhalb des Modus schließt ESC das Tool. Dialog-ESC und GL-Fokus werden
@@ -314,6 +314,11 @@ oder X werden ausstehende Fits mit der T11-Logik aktualisiert, aktuelle Results 
 Keep-Results-Semantik inklusive T15-Metadaten übernommen und anschließend Marker, Seed-SF,
 Cloud-Anzeigezustand und Undo-Stack vollständig zurückgebaut. Ohne Seeds entstehen keine
 Ergebnisse.
+**Implementiert:** Capture ist ein Toggle und bleibt nach erfolgreichen Seeds aktiv. Dialog-
+ESC sowie ein am zuletzt verwendeten GL-Widget installierter Event-Filter bilden die
+zweistufige ESC-Leiter auch bei unverändertem GL-Fokus ab; der Filter bleibt deshalb bis zum
+Tool-Schließen installiert. Der gemeinsame Close-Finalizer aktualisiert Fits inkrementell,
+keept den aktuellen Results-Root und räumt Seeds, Marker, Seed-SF sowie Undo vollständig auf.
 
 ### Später (eigene Meilensteine, erst nach T0–T7 planen)
 - **SurfaceModel / Verschnitt / RelationGraph als eigenes künftiges Plugin:** Der

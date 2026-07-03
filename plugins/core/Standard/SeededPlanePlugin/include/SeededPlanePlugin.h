@@ -12,6 +12,7 @@
 #include <QAction>
 #include <QElapsedTimer>
 #include <QPoint>
+#include <QPointer>
 #include <QTimer>
 
 #include <map>
@@ -23,6 +24,7 @@ class ccPlane;
 class ccPointCloud;
 class ccSphere;
 class SeededPlaneDialog;
+class QWidget;
 
 class SeededPlanePlugin : public QObject, public ccStdPluginInterface
 {
@@ -36,14 +38,18 @@ public:
 
 	void onNewSelection(const ccHObject::Container& selectedEntities) override;
 	QList<QAction*> getActions() override;
+	bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
 	void doAction();
 	void ensureDialog();
 	void setActiveCloud(ccPointCloud* cloud);
 	void refreshDialog();
+	void toggleSeedCapture();
 	void startSeedCapture();
 	void stopSeedCapture();
+	void handleEscape();
+	void finalizeAndClose();
 	void beginViewportClick(int x, int y);
 	void finishViewportClick();
 	void captureSeedAt(int x, int y);
@@ -93,6 +99,7 @@ private:
 	ccSphere* m_seedRadiusPreview;
 	QElapsedTimer m_seedPreviewThrottle;
 	QTimer* m_dwellTimer;
+	QPointer<QWidget> m_escapeFilterWidget;
 	CCVector3 m_lastHoverPoint;
 	QPoint m_pendingClickPosition;
 	bool m_pendingClick;
