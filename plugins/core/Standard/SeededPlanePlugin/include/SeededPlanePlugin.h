@@ -11,6 +11,7 @@
 
 #include <QAction>
 #include <QElapsedTimer>
+#include <QPoint>
 #include <QTimer>
 
 #include <map>
@@ -43,7 +44,9 @@ private:
 	void refreshDialog();
 	void startSeedCapture();
 	void stopSeedCapture();
-	void processViewportClick(int x, int y);
+	void beginViewportClick(int x, int y);
+	void finishViewportClick();
+	void captureSeedAt(int x, int y);
 	void updateSeedPreview(int x, int y, Qt::MouseButtons buttons);
 	void updateSeedPreviewRadius(double radius);
 	void ensureSeedPreview();
@@ -91,5 +94,7 @@ private:
 	QElapsedTimer m_seedPreviewThrottle;
 	QTimer* m_dwellTimer;
 	CCVector3 m_lastHoverPoint;
+	QPoint m_pendingClickPosition;
+	bool m_pendingClick;
 	bool m_isCapturingSeed;
 };

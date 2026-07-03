@@ -72,6 +72,7 @@ Ort: `plugins/core/Standard/SeededPlanePlugin` · Build-Flag: `PLUGIN_STANDARD_S
 | Kugel verdeckt Pick? | Nein — `pointPicking()` betrachtet nur Punkte der übergebenen Cloud, die Vorschau-Sphäre ist kein Pick-Ziel. | T4a-Analyse |
 | Fehltreffer (leerer Raum) | Einfach `setEnabled(false)` + Redraw, kein Fehler-UI (Muster ccTracePolylineTool). | `ccTracePolylineTool.cpp:460-464` |
 | Metadata-Schiene | `ccObject::setMetaData(QVariantMap, true)` ist die vorhandene Schnittstelle für namespaced Metadaten; qCC zeigt sie automatisch im Properties-Panel unter "Meta data" (numerisch/bool sichtbar). Kein Namensparsing als Primärschnittstelle nötig. | T15-Implementierung |
+| `leftButtonClicked` und Drag | Das Signal wird bereits beim Mouse-Press emittiert; `m_mouseMoved` wird erst bei späteren Move-Events gesetzt und unterdrückt den Press nicht. `buttonReleased()` liefert keine Koordinaten, `mouseMoved` dagegen Position und Buttons. Klick-vs-Drag muss daher plugin-seitig bis Release verzögert werden. | `ccGLWindowInterface.cpp:6238-6276, 6328-6335, 6688-6706`; T16 |
 
 T4a (qBroom-Recherche) ist damit **erledigt**.
 
@@ -293,13 +294,16 @@ verwendeten Growing-Parameter. Der aktuelle Results-Root trägt ebenfalls `Seede
 und `KeptIndex` hinzu. Umsetzung basiert direkt auf `ccObject::setMetaData(QVariantMap, true)`,
 also ohne Namensparser und ohne Kopplung an ein künftiges Folge-Plugin.
 
-### T16 — Klick-vs-Drag: kein Seed bei Rotations-Drag
+### T16 — Klick-vs-Drag: kein Seed bei Rotations-Drag — ✅ IMPLEMENTIERT (2026-07-04, Build grün; manuelle qCC-Validierung ausstehend)
 Vor der Implementierung wird das tatsächliche Emissionsverhalten von
 `ccGLWindowInterface::leftButtonClicked` einschließlich vorhandener Drag-Unterdrückung und
 verfügbarer Press-/Release-/Move-Signale im Core verifiziert. Der Fix bleibt plugin-seitig:
 Ein Seed entsteht nur bei einem echten Klick ohne Bewegung über der Qt-Drag-Schwelle;
 Links-Drag rotiert die Kamera ohne Seed. Hover/Dwell, 30-ms-Gate und Capture-Teardown
 bleiben unverändert.
+**Implementiert:** Der Press legt nur einen Pending-Klick an. `mouseMoved` verwirft ihn bei
+Linksbewegung ab `QApplication::startDragDistance()`; erst `buttonReleased()` erzeugt den
+Seed an der Press-Position. Der Pending-Zustand wird bei Capture-Start und -Ende verworfen.
 
 ### T17 — Kontinuierlicher Capture-Modus + ESC-Leiter
 Capture bleibt nach jedem Seed aktiv und der Capture-Button wird zum Start/Stop-Toggle.

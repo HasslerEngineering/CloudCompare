@@ -17,6 +17,7 @@
 #include <ccProgressDialog.h>
 #include <ccSphere.h>
 
+#include <QApplication>
 #include <QMainWindow>
 #include <QMessageBox>
 #include <QVariantMap>
@@ -80,6 +81,7 @@ SeededPlanePlugin::SeededPlanePlugin(QObject* parent)
 	, m_seedRadiusPreview(nullptr)
 	, m_dwellTimer(new QTimer(this))
 	, m_lastHoverPoint(0, 0, 0)
+	, m_pendingClick(false)
 	, m_isCapturingSeed(false)
 {
 	m_dwellTimer->setSingleShot(true);
@@ -251,15 +253,17 @@ void SeededPlanePlugin::startSeedCapture()
 	m_captureWindow->addToOwnDB(m_seedRadiusPreview);
 
 	m_seedPreviewThrottle.invalidate();
+	m_pendingClick = false;
 
 	m_previousInteractionMode = m_captureWindow->getInteractionMode();
-	connect(m_captureWindow->signalEmitter(), &ccGLWindowSignalEmitter::leftButtonClicked, this, &SeededPlanePlugin::processViewportClick, Qt::UniqueConnection);
+	connect(m_captureWindow->signalEmitter(), &ccGLWindowSignalEmitter::leftButtonClicked, this, &SeededPlanePlugin::beginViewportClick, Qt::UniqueConnection);
 	connect(m_captureWindow->signalEmitter(), &ccGLWindowSignalEmitter::mouseMoved, this, &SeededPlanePlugin::updateSeedPreview, Qt::UniqueConnection);
+	connect(m_captureWindow->signalEmitter(), &ccGLWindowSignalEmitter::buttonReleased, this, &SeededPlanePlugin::finishViewportClick, Qt::UniqueConnection);
 	connect(m_captureWindow->signalEmitter(), &ccGLWindowSignalEmitter::aboutToClose, this, [this](ccGLWindowInterface*)
 	{
 		stopSeedCapture();
 	}, Qt::UniqueConnection);
-	m_captureWindow->setInteractionMode(m_previousInteractionMode | ccGLWindowInterface::INTERACT_SIG_LB_CLICKED | ccGLWindowInterface::INTERACT_SIG_MOUSE_MOVED);
+	m_captureWindow->setInteractionMode(m_previousInteractionMode | ccGLWindowInterface::INTERACT_SIG_LB_CLICKED | ccGLWindowInterface::INTERACT_SIG_MOUSE_MOVED | ccGLWindowInterface::INTERACT_SIG_BUTTON_RELEASED);
 	m_captureWindow->redraw(false);
 
 	m_isCapturingSeed = true;
@@ -291,12 +295,36 @@ void SeededPlanePlugin::stopSeedCapture()
 	}
 
 	stopDwellTimer();
+	m_pendingClick = false;
 
 	m_isCapturingSeed = false;
 	refreshDialog();
 }
 
-void SeededPlanePlugin::processViewportClick(int x, int y)
+void SeededPlanePlugin::beginViewportClick(int x, int y)
+{
+	if (!m_isCapturingSeed)
+	{
+		return;
+	}
+
+	m_pendingClickPosition = QPoint(x, y);
+	m_pendingClick = true;
+}
+
+void SeededPlanePlugin::finishViewportClick()
+{
+	if (!m_pendingClick)
+	{
+		return;
+	}
+
+	const QPoint clickPosition = m_pendingClickPosition;
+	m_pendingClick = false;
+	captureSeedAt(clickPosition.x(), clickPosition.y());
+}
+
+void SeededPlanePlugin::captureSeedAt(int x, int y)
 {
 	if (!m_isCapturingSeed || !m_selectedCloud || !m_dialog)
 	{
@@ -496,6 +524,12 @@ void SeededPlanePlugin::updateSeedPreview(int x, int y, Qt::MouseButtons buttons
 
 	if (buttons != Qt::NoButton)
 	{
+		if (m_pendingClick && (buttons & Qt::LeftButton)
+			&& (QPoint(x, y) - m_pendingClickPosition).manhattanLength() >= QApplication::startDragDistance())
+		{
+			m_pendingClick = false;
+		}
+
 		// dragging (e.g. camera navigation): hide the preview, don't pick
 		hideSeedPreview();
 		stopDwellTimer();

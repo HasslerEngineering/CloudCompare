@@ -98,6 +98,15 @@ da `ccOctree : public QObject, public CCCoreLib::DgmOctree`), ohne dass RegionGr
 - `pointPicking()` betrachtet nur Punkte der übergebenen Cloud — eine Vorschau-Sphäre
   kann Picks nicht verfälschen.
 
+### Klick-vs-Drag-Fakten (aus T16, 2026-07-04)
+
+- `leftButtonClicked(x, y)` wird in `processMousePressEvent()` sofort beim Drücken
+  emittiert. Das interne `m_mouseMoved` ist zu diesem Zeitpunkt noch `false`, wird erst
+  bei späteren Move-Events gesetzt und unterdrückt die Press-Emission nicht.
+- `buttonReleased()` ist koordinaten- und buttonlos; `mouseMoved(x, y, buttons)` liefert
+  dagegen die nötigen Daten. Plugin-seitiges Muster: Press-Position vormerken, bei
+  Linksbewegung ab `QApplication::startDragDistance()` verwerfen, erst bei Release capturen.
+
 ### Skalarfeld-Fakten (aus T2, 2026-07-03)
 
 - `ScalarType` ist ein **globaler** Typedef (`CCTypes.h`) — `CCCoreLib::ScalarType`
