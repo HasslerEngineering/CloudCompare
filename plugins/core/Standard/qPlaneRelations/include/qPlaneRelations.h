@@ -1,9 +1,13 @@
 #pragma once
 
+#include "RelationEngine.h"
+
 #include <ccStdPluginInterface.h>
 
 #include <QAction>
 
+class ccHObject;
+class ccPolyline;
 class PlaneRelationsDialog;
 
 //! Computes pairwise relations (intersection edges, angles, parallel distances) between
@@ -24,7 +28,15 @@ public:
 
 private:
 	void doAction();
+	//! Collects the current selection, runs the RelationEngine and (re-)builds the
+	//! "Plane Relations" results (Replace-Semantik: the previous run is removed first).
+	void computeAndBuildResults(const RelationParams& params);
+	ccPolyline* createEdgeEntity(const PlaneRelation& relation,
+	                             const QString& nameA, const QString& nameB) const;
 
 	QAction* m_action;
 	PlaneRelationsDialog* m_dialog;
+	//! The plugin-managed results root ("Plane Relations"), if a run has produced one.
+	//! Replace-Semantik: removed and rebuilt on every subsequent run (no Keep/Undo in M1).
+	ccHObject* m_resultsRoot;
 };

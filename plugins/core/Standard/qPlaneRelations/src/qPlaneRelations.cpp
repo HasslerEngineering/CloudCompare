@@ -5,14 +5,48 @@
 #include <ccHObject.h>
 #include <ccLog.h>
 #include <ccMainAppInterface.h>
+#include <ccPointCloud.h>
+#include <ccPolyline.h>
 
 #include <QMainWindow>
+#include <QVariantMap>
+
+namespace
+{
+	constexpr int kPlaneRelationsMetadataSchemaVersion = 1;
+
+	// Edge metadata (Abschnitt 4 des Plans: "PlaneRelations.*" auf jeder Kanten-Polyline).
+	const char* kMetaSchemaVersion = "PlaneRelations.SchemaVersion";
+	const char* kMetaType = "PlaneRelations.Type";
+	const char* kMetaAngleDeg = "PlaneRelations.AngleDeg";
+	const char* kMetaOrthogonal = "PlaneRelations.Orthogonal";
+	const char* kMetaLength = "PlaneRelations.Length";
+	const char* kMetaSourceA = "PlaneRelations.SourceA";
+	const char* kMetaSourceB = "PlaneRelations.SourceB";
+	const char* kMetaDirX = "PlaneRelations.DirX";
+	const char* kMetaDirY = "PlaneRelations.DirY";
+	const char* kMetaDirZ = "PlaneRelations.DirZ";
+
+	// Results-Root metadata.
+	const char* kMetaCollectionType = "PlaneRelations.CollectionType";
+	const char* kMetaSourcePlugin = "PlaneRelations.SourcePlugin";
+	const char* kMetaEntityCount = "PlaneRelations.EntityCount";
+	const char* kMetaPairCount = "PlaneRelations.PairCount";
+
+	CCVector3 toCCVector3(const CCVector3d& v)
+	{
+		return CCVector3(static_cast<PointCoordinateType>(v.x),
+		                 static_cast<PointCoordinateType>(v.y),
+		                 static_cast<PointCoordinateType>(v.z));
+	}
+}
 
 qPlaneRelations::qPlaneRelations(QObject* parent)
 	: QObject(parent)
 	, ccStdPluginInterface(":/CC/plugin/qPlaneRelations/info.json")
 	, m_action(nullptr)
 	, m_dialog(nullptr)
+	, m_resultsRoot(nullptr)
 {
 }
 
@@ -55,7 +89,76 @@ void qPlaneRelations::doAction()
 		return;
 	}
 
-	// R2: collect + log only; the actual relation run comes with R3/R4.
+	if (!m_dialog)
+	{
+		m_dialog = new PlaneRelationsDialog(m_app->getMainWindow());
+	}
+
+	// R3: run with engine defaults. R4 wires the dialog's parameter fields and the
+	// "Compute Relations" button to this same pipeline.
+	computeAndBuildResults(RelationParams{});
+
+	m_dialog->show();
+	m_dialog->raise();
+	m_dialog->activateWindow();
+}
+
+ccPolyline* qPlaneRelations::createEdgeEntity(const PlaneRelation& relation,
+                                              const QString& nameA, const QString& nameB) const
+{
+	ccPointCloud* vertices = new ccPointCloud();
+	if (!vertices->reserve(2))
+	{
+		delete vertices;
+		return nullptr;
+	}
+	vertices->addPoint(toCCVector3(relation.edgeStart));
+	vertices->addPoint(toCCVector3(relation.edgeEnd));
+
+	ccPolyline* edge = new ccPolyline(vertices);
+	edge->addChild(vertices);
+	if (!edge->reserve(2))
+	{
+		delete edge; // deletes the child vertices cloud too (DP_PARENT_OF_OTHER default)
+		return nullptr;
+	}
+	// Open 2-point line, not a closed contour (deviates from the ccFacet.cpp:265-269
+	// template on purpose, see projectPlan.md Abschnitt 3 -- setClosed(false)).
+	edge->addPointIndex(0, 2);
+	edge->setClosed(false);
+	edge->setName(QString("Edge %1 ∩ %2").arg(nameA, nameB));
+
+	QVariantMap metadata;
+	metadata[kMetaSchemaVersion] = kPlaneRelationsMetadataSchemaVersion;
+	metadata[kMetaType] = QStringLiteral("IntersectionEdge");
+	metadata[kMetaAngleDeg] = relation.angleDeg;
+	metadata[kMetaOrthogonal] = relation.orthogonal;
+	metadata[kMetaLength] = relation.edgeLength;
+	metadata[kMetaSourceA] = nameA;
+	metadata[kMetaSourceB] = nameB;
+	metadata[kMetaDirX] = relation.edgeDirection.x;
+	metadata[kMetaDirY] = relation.edgeDirection.y;
+	metadata[kMetaDirZ] = relation.edgeDirection.z;
+	edge->setMetaData(metadata, true);
+
+	return edge;
+}
+
+void qPlaneRelations::computeAndBuildResults(const RelationParams& params)
+{
+	if (!m_app)
+	{
+		return;
+	}
+
+	// Replace-Semantik: the previous run's results are removed before a new one is built;
+	// source entities are never touched.
+	if (m_resultsRoot)
+	{
+		m_app->removeFromDB(m_resultsRoot, true);
+		m_resultsRoot = nullptr;
+	}
+
 	const std::vector<PlanarEntityAdapter::CollectedEntity> collected =
 	    PlanarEntityAdapter::collect(m_app->getSelectedEntities());
 
@@ -67,18 +170,63 @@ void qPlaneRelations::doAction()
 		                      item.entity->isKindOf(CC_TYPES::PLANE) ? "plane" : "facet")
 		                 .arg(item.surface.boundary.size()));
 	}
+
 	if (collected.size() < 2)
 	{
 		ccLog::Warning("[qPlaneRelations] Need at least 2 planar entities (ccPlane/ccFacet) in the selection.");
+		if (m_dialog)
+		{
+			m_dialog->setStatusMessage(tr("%1 entities collected -- need at least 2.").arg(collected.size()));
+		}
+		return;
 	}
 
-	if (!m_dialog)
+	std::vector<PlanarSurface> surfaces;
+	surfaces.reserve(collected.size());
+	for (const PlanarEntityAdapter::CollectedEntity& item : collected)
 	{
-		m_dialog = new PlaneRelationsDialog(m_app->getMainWindow());
+		surfaces.push_back(item.surface);
 	}
 
-	m_dialog->setStatusMessage(tr("%1 planar entities collected.").arg(collected.size()));
-	m_dialog->show();
-	m_dialog->raise();
-	m_dialog->activateWindow();
+	const std::vector<PlaneRelation> relations = RelationEngine::computeRelations(surfaces, params);
+
+	ccHObject* root = new ccHObject("Plane Relations");
+	int edgeCount = 0;
+	for (const PlaneRelation& relation : relations)
+	{
+		if (!relation.hasEdge)
+		{
+			continue;
+		}
+
+		const QString nameA = collected[relation.indexA].entity->getName();
+		const QString nameB = collected[relation.indexB].entity->getName();
+		ccPolyline* edge = createEdgeEntity(relation, nameA, nameB);
+		if (edge)
+		{
+			root->addChild(edge);
+			++edgeCount;
+		}
+	}
+
+	QVariantMap rootMetadata;
+	rootMetadata[kMetaSchemaVersion] = kPlaneRelationsMetadataSchemaVersion;
+	rootMetadata[kMetaCollectionType] = QStringLiteral("RelationResults");
+	rootMetadata[kMetaSourcePlugin] = QStringLiteral("qPlaneRelations");
+	rootMetadata[kMetaEntityCount] = static_cast<int>(collected.size());
+	rootMetadata[kMetaPairCount] = static_cast<int>(relations.size());
+	root->setMetaData(rootMetadata, true);
+
+	m_app->addToDB(root);
+	m_resultsRoot = root;
+
+	ccLog::Print(QString("[qPlaneRelations] %1 entities, %2 pairs, %3 edges.")
+	                 .arg(collected.size())
+	                 .arg(relations.size())
+	                 .arg(edgeCount));
+	if (m_dialog)
+	{
+		m_dialog->setStatusMessage(
+		    tr("%1 entities, %2 pairs, %3 edges.").arg(collected.size()).arg(relations.size()).arg(edgeCount));
+	}
 }
