@@ -6,6 +6,80 @@ Roadmap: `projectPlan.md` · Agentenregeln: `AGENTS.md`
 
 ---
 
+## Eintrag 2026-07-03 — Batch-Session: T12 + T11 + T13 + T10b
+
+**Wichtig:** Alle vier Tasks wurden einzeln committet und ihre betroffenen Targets nach
+jedem Task grün gebaut. Die manuelle qCC-Validierung von T12/T11/T13 ist gesammelt
+ausstehend; T10b und die T12-Algorithmik sind automatisch abgedeckt.
+
+### Erledigt
+
+- Schritt 0: T9 als vollständig in qCC validiert markiert; T11–T13 spezifiziert;
+  RelationGraph/Verschnitt quellenagnostisch festgelegt; Stab-/Profil-Tool als separates
+  künftiges Plugin notiert. Commit `0461499f`.
+- T12: `RegionGrower` prüft jede bereits abgefragte Front-Nachbarschaft höchstens einmal
+  per Patch-PCA. Weniger als 3 Punkte, orientierungsfreier Normalenwinkel über dem neuen
+  Dialogwert (Default 20°, 0 = beide Gates aus) oder Eigenwertverhältnis über 0,05 stoppen
+  die Expansion dieses Frontpunkts. Fälle 7 (60°-Schnitt) und 8 (170°-Knick, Gate an/aus)
+  ergänzt. Commit `bc3e5a95`.
+- T11: `SeedRegion` speichert den verwendeten Fit-Parametersatz inklusive Auto-Flag und
+  effektivem Normalabstand. Normaler Run überspringt gültige, unveränderte Seeds samt
+  bestehender Ergebnis-Ebene; geänderte/neue Seeds werden einzeln ersetzt. Neuer Button
+  "Refit All", Log `fitted N, skipped M`. Commit `b327705b`.
+- T13: Clear-Bestätigung bei N > 0; plugin-interner `SeedManager`-Snapshotstack Tiefe 10
+  vor Capture/Remove/Clear/Fit/Refit; Undo-Button und vollständiger Visual-Rebuild aus
+  Snapshot und gespeicherten effektiven Fitparametern. Cloud-Wechsel leert den Stack;
+  gekeepte Results-Knoten werden nie angefasst. Commit `826ca7b7`.
+- T10b: Produktive Dwell-Warnentscheidung nach `DwellWarning.h` extrahiert, Schwellen
+  unverändert (0,15 × Radius / Eigenwertverhältnis 0,05). Einzel- und Zwei-Ebenen-Test
+  ergänzt. Commit `d5f47074`.
+
+### Automatisch validiert
+
+- `SeededPlanePlugin` und `SeededPlanePluginTests` Release-Targets grün.
+- 10/10 Tests grün: perfekte Ebene, verrauschte Ebene, Dwell-Einzelebene ohne Warnung,
+  Dwell-Zwei-Ebenen mit Warnung, parallele Ebenen, 90°-Kante, Flächenlimit, Idempotenz,
+  60°-Schnittlinien-Gate und 170°-Knick mit Gate-an/Gate-aus.
+- T12-Negativ-Nachweis: Patch-Gate-Bedingung probeweise komplett deaktiviert → Fälle 7
+  und 8 schlugen fehl (6/8); Änderung zurückgenommen → 8/8, nach T10b 10/10 grün.
+- Globaler ALL-Build kompilierte Plugin, qCC und ccViewer, scheiterte anschließend nur in
+  deren unverändertem Postbuild beim Entfernen gesperrter `deployqt`-Verzeichnisse. Die
+  Task-relevanten Targets wurden danach gezielt grün gebaut; laufende Benutzerprozesse
+  wurden nicht ungefragt beendet.
+
+### Kombinierte manuelle Prüf-Checkliste (qCC)
+
+1. T12 Nutzer-Reproduktion: Schnittlinie zweier deutlich unterschiedlich orientierter
+   Flächen, Seed nahe der Linie, großer Growth Radius und großzügiger Normalabstand. Mit
+   Max. Normal Angle 20° darf die Region nicht auf die Fremdfläche kriechen.
+2. Dieselbe Szene mit Max. Normal Angle = 0/Off: Gate ist nachweislich deaktiviert; bei
+   ausreichend großzügigem Normalabstand darf der bisherige Übergang wieder auftreten.
+3. T11 neue Seeds: mehrere Seeds fitten, danach einen Seed nachlegen und normalen Run
+   starten. Log muss `fitted 1, skipped M` zeigen; bestehende Ebenen bleiben unverändert.
+4. T11 Parameteränderung: Growth Radius, Normalabstand, Fläche oder Winkel ändern. Alle
+   dadurch betroffenen Seeds werden neu gefittet; unveränderte Seeds werden übersprungen.
+5. T11 `Refit All`: ohne Parameteränderung erzwingt der Button Fit aller Seeds; Log zeigt
+   `skipped 0`. Normaler Run direkt danach überspringt wieder alle.
+6. T13 Clear: bei Seeds erscheint exakt die Bestätigung mit Anzahl und Ergebnis-Hinweis;
+   No lässt alles unverändert, Yes leert Seeds und aktuell verwaltete Ergebnisse. Ohne
+   Seeds erscheint keine Abfrage.
+7. T13 Undo nach Clear: Seeds, stabile IDs, Tabelle, Marker, Seed-ID-Farbfeld und gültige
+   Ergebnis-Ebenen werden vollständig rekonstruiert; gekeepte Knoten bleiben unberührt.
+8. T13 Undo nach Remove: gelöschter Seed samt Marker/Farbe/Ebene kehrt zurück, andere
+   Seeds bleiben korrekt. Undo nach Capture entfernt nur den zuletzt erfassten Seed.
+9. Mehrere Mutationen rückwärts prüfen (bis zu 10); Undo ist bei leerem Stack deaktiviert.
+   Cloud wechseln und bestätigen, dass keine Snapshots der alten Cloud angeboten werden.
+10. Regression: Single-Shot, Keep Results, Show Markers, Hover und Dwell-Anzeige kurz prüfen.
+
+### Offen / nächster Schritt
+
+- Obige 10 qCC-Punkte manuell durchführen; besonders T12 Punkt 1/2 und der vollständige
+  Visual-Rebuild nach T13 Clear/Undo.
+- Für einen global grünen ALL-Build ggf. laufende qCC/ccViewer-Instanzen schließen und das
+  dokumentierte Build+Install-Recipe erneut ausführen. Kein weiterer Feature-Task begonnen.
+
+---
+
 ## Eintrag 2026-07-03 — Batch-Session: T9 (Region-Growing-Parameter-Rework) + T10 (Unit-Tests)
 
 **Wichtig:** Batch-Session gemäß `AGENTS.md` Regel 1. Beide Tasks einzeln committet,

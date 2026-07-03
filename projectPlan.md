@@ -227,7 +227,7 @@ fehl, wenn man eine Schwelle absichtlich verstellt (kurzer Negativ-Nachweis im H
 **Zweck:** Schwellen-Tuning und künftige Algorithmus-Änderungen ohne manuelle
 qCC-Validierungsrunden — der Mensch ist aktuell der Flaschenhals, nicht die Agent-Kapazität.
 
-### T11 — Inkrementelles Fitten (mittel)
+### T11 — Inkrementelles Fitten — ✅ IMPLEMENTIERT (manuelle qCC-Validierung ausstehend)
 `SeedRegion` speichert nach einem erfolgreichen Fit die effektiv verwendeten Parameter:
 Normalabstand, Wachstumsradius, Flächenlimit, Winkel-Gate und Growing an/aus. "Run Fit For
 All Seeds" überspringt Seeds mit gültigem Ergebnis und unveränderten Parametern; alle
@@ -236,7 +236,7 @@ Ebenen übersprungener Seeds bleiben unangetastet: Replace-Semantik gilt pro See
 vorhandene `seedId → ccPlane*`-Map, nicht mehr pauschal für den Results-Knoten. Neuer Button
 "Refit All" erzwingt die Neuberechnung aller Seeds. Log-Ausgabe: "fitted N, skipped M".
 
-### T12 — Wachstums-Gates gegen Schnittlinien-Kriechen (mittel)
+### T12 — Wachstums-Gates gegen Schnittlinien-Kriechen — ✅ IMPLEMENTIERT (10/10 Tests grün, manuelle qCC-Validierung ausstehend)
 Beim Expandieren eines Front-Punkts wird dessen ohnehin abgefragte Kugelnachbarschaft genau
 einmal per Patch-PCA (`PlaneFitter`) geprüft. Expansion nur, wenn der orientierungsfreie
 Winkel zwischen Patch- und Regionsnormale höchstens `maxNormalAngleDeg` beträgt (Dialog,
@@ -246,7 +246,7 @@ das Gate nicht; keine PCA pro Kandidat. `RegionGrower` bleibt CC-/Qt-frei. Tests
 zwei sich mit 60° schneidende Ebenen ohne Übertritt; Fall 8 ein 170°-Knick, mit Gate
 getrennt und mit 0°-Gate zusammengewachsen, inklusive Negativ-Nachweis.
 
-### T13 — Clear-Schutz und Snapshot-Undo (mittel)
+### T13 — Clear-Schutz und Snapshot-Undo — ✅ IMPLEMENTIERT (manuelle qCC-Validierung ausstehend)
 "Clear Seeds" fragt bei mindestens einem Seed per `QMessageBox` nach. Plugin-interner
 Undo-Stack (Tiefe 10) speichert Snapshots des vollständigen `SeedManager`-Zustands vor
 Capture, Remove, Clear und Run Fit/Refit All. "Undo" stellt Seeds einschließlich Original-
