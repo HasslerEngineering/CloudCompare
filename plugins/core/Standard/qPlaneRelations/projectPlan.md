@@ -84,6 +84,18 @@ Bearbeitung der Quell-Entitäten.
 | Typfilter | `isA()` / `isKindOf()`; `CC_TYPES::PLANE = PRIMITIVE \| CC_PLANE_BIT` | `ccObject.h:297-299, :104` |
 | Vorbild | `SeededPlanePlugin.cpp:102` (gleiche Struktur, anderer Typ) | ebd. |
 
+### Implementierungsbefunde R0–R4 (2026-07-04, nicht erneut recherchieren)
+
+| Frage | Antwort | Beleg |
+|---|---|---|
+| `ccPlane::getEquation()` vs. `getNormal()+getCenter()` | `getEquation()` liefert `N.P + constVal = 0` (Vorzeichen gegenüber `PlanarSurface::d` invertiert). Um Vorzeichenverwirrung zu vermeiden, rekonstruiert `PlanarEntityAdapter::fromPlane()` bewusst über `getNormal()`+`getCenter()` (`d = normal.dot(center)`), nicht über `getEquation()`. | `ccPlane.h:100-103,78-81,129`; `PlanarEntityAdapter.cpp` |
+| `ccFacet::getPlaneEquation()`-Konvention | `[a,b,c,d]` mit `ax+by+cz=d` — exakt dieselbe Konvention wie `PlanarSurface::d` (`normal . x = d`), daher direkte Übernahme ohne Vorzeichenumkehr. | `ccFacet.h`; `PlanarEntityAdapter.cpp::fromFacet` |
+| `ccPlane::getTransformation()` | Liefert die volle kumulierte Transformation (`m_transformation`), nicht die Konstruktions-Pose — nachträgliche Verschiebungen/Rotationen der Ebene in qCC werden von `fromPlane()` automatisch erfasst. | `ccGenericPrimitive.h:91-100`; `ccGenericPrimitive.cpp:226-259` |
+| `ccFacet::getContour()` kann `nullptr` sein | `PlanarEntityAdapter::fromFacet()` prüft das und lehnt den Facet still ab (kein Crash, kein Log) — Kandidat für sichtbare Warnung in einer späteren Iteration. | `ccFacet.h` ("if any"); `PlanarEntityAdapter.cpp::fromFacet` |
+| ccPolyline-Konstruktion für offene Kanten | Die `ccFacet.cpp:265-269`-Vorlage baut eine **geschlossene** Kontur (`setClosed(true)`, Vertices-Cloud als Parent). Für eine offene 2-Punkt-Ergebniskante ist stattdessen das Standalone-Muster aus `ccTracePolylineTool.cpp:159-161` korrekt: `ccPolyline` als Parent, Vertices-Cloud als Kind (`edge->addChild(vertices)`), **`setClosed(false)`**. Nicht die ccFacet-Vorlage 1:1 kopieren. | `ccFacet.cpp:265-273` (falsches Vorbild für offene Kanten); `qCC/ccTracePolylineTool.cpp:159-161` (richtiges Vorbild) |
+| Nicht-modaler Werkzeugdialog mit Hauptfenster-Parent | `QDialog(parent, Qt::Tool)` statt `QDialog(parent)` verwenden (bereits als SeededPlane-T18-Fakt in `AGENTS.md` dokumentiert, hier erstmals in `PlaneRelationsDialog` angewendet) — ein normales `QDialog(parent)` kann bei synchronen DB-/Redraw-Updates hinter dem Hauptfenster verschwinden. | `AGENTS.md` T18; `PlaneRelationsDialog.cpp` |
+| `onNewSelection()`-Gate vs. exakte Zählung | Bewusst zweistufig wie im Plan vorgesehen: `onNewSelection()` schaltet die Action bereits bei irgendeiner nicht-leeren Selektion frei (billig); die exakte Prüfung "≥ 2 planare Entitäten nach rekursiver Sammlung" passiert erst in `computeAndBuildResults()` beim tatsächlichen Lauf (Warnung + kein Ergebnis-Rebuild bei < 2). | `qPlaneRelations.cpp::onNewSelection`, `::computeAndBuildResults` |
+
 ## 4. Architektur (entschieden)
 
 ```

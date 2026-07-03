@@ -149,3 +149,172 @@ aus `ccFacet.cpp:265-269` gerade gegengelesen, aber noch kein Code dafür geschr
 3. Nach R4: gesammelte manuelle qCC-Abnahme (6 Punkte aus `projectPlan.md` Abschnitt 5)
    an Johannes übergeben; Handoff dafür final aktualisieren (Erledigt/Validiert/Befunde/
    Offen/Prüfliste).
+
+---
+
+## Eintrag 2026-07-04 — Batch-Session: R3 + R4 (Fortsetzung, M1 vollständig implementiert)
+
+**Wichtig:** Fortsetzung der durch Modellwechsel unterbrochenen Session (siehe Eintrag
+oben). R3 und R4 sind jetzt implementiert und build-grün. **Manuelle qCC-Abnahme steht
+für die komplette Roadmap R0–R4 noch aus** — siehe gesammelte Prüfliste unten.
+
+### Erledigt
+- **R3 (Ergebnis-Erzeugung):** `qPlaneRelations::doAction()` ruft jetzt
+  `computeAndBuildResults()` auf, die die R2-Sammlung durch
+  `RelationEngine::computeRelations()` schickt. Pro Relation mit `hasEdge == true`
+  entsteht eine `ccPolyline`-Kante über `createEdgeEntity()`: eigene 2-Punkt-
+  `ccPointCloud`, `ccPolyline` als Parent (`edge->addChild(vertices)`),
+  `addPointIndex(0, 2)`, **`setClosed(false)`** (offene Linie — bewusste Abweichung von
+  der geschlossenen `ccFacet.cpp:265-269`-Kontur-Vorlage, siehe Befund im vorherigen
+  Eintrag und jetzt zusätzlich in `projectPlan.md` Abschnitt 3 festgehalten). Name
+  `"Edge <A> ∩ <B>"`. Metadaten `PlaneRelations.SchemaVersion/Type/AngleDeg/Orthogonal/
+  Length/SourceA/SourceB/DirX/DirY/DirZ` je Kante; Results-Root `"Plane Relations"` trägt
+  `PlaneRelations.SchemaVersion/CollectionType/SourcePlugin/EntityCount/PairCount`.
+  Replace-Semantik: `m_resultsRoot` wird vor jedem Lauf per `m_app->removeFromDB(...,
+  true)` entfernt, bevor der neue Knoten via `m_app->addToDB()` eingehängt wird;
+  Quell-Entitäten werden nie angefasst. Commit `d11ed2df`.
+- **R4 (Dialog):** `PlaneRelationsDialog` um vier `QDoubleSpinBox`-Felder erweitert
+  (Defaults exakt aus `projectPlan.md` Abschnitt 4: Nähe-Gate 0.05, Parallel-
+  Winkeltoleranz 2.0°, Koplanar-Abstandstoleranz 0.02, Min. Kantenlänge 0.01),
+  `relationParams()` liest sie in ein `RelationParams` zurück. Button "Compute Relations"
+  emittiert `computeRequested()`, verbunden mit `qPlaneRelations::onComputeRequested()`
+  → erneuter `computeAndBuildResults()`-Lauf mit den aktuellen Dialogwerten (nicht mehr
+  nur beim ersten Öffnen mit Engine-Defaults). Relationstabelle (`QTableWidget`, 7 Spalten:
+  A, B, Type, Angle [deg], Distance, Edge Length, Orthogonal) zeigt **alle** Paare, nicht
+  nur die mit tatsächlicher Kante (Distance/Edge Length zeigen `-` wo nicht anwendbar).
+  Statuszeile im Spec-Wortlaut `"N Entitaeten, M Paare, K Kanten"` (ASCII statt Umlaute,
+  siehe Befunde). Kein Debug-Bereich (T14-Lehre: die Tabelle ist das Produkt).
+  **Zusätzlich angewendet:** `QDialog(parent, Qt::Tool)` statt `QDialog(parent)` — der in
+  `AGENTS.md` dokumentierte SeededPlane-T18-Fakt (nicht-modaler Werkzeugdialog mit
+  Hauptfenster-Parent kann sonst hinter dem Hauptfenster verschwinden), hier zum ersten
+  Mal in `qPlaneRelations` angewendet, nicht neu erforscht. Commit `ba8371c9`.
+- **Doku:** Neuer Abschnitt "Implementierungsbefunde R0–R4" in `projectPlan.md` Abschnitt 3
+  nachgetragen (ccPlane/ccFacet-Vorzeichenkonventionen, ccPolyline-Konstruktionsmuster
+  offen vs. geschlossen, Qt::Tool-Fakt, onNewSelection-Gate-Zweiteilung).
+
+### Automatisch validiert
+- Nach R3 und nach R4 jeweils `qPlaneRelations`-Release-Target grün gebaut.
+- Nach R4 zusätzlich `qPlaneRelationsTests.exe` erneut ausgeführt (Regressionscheck, da
+  R3/R4 die `RelationEngine` selbst nicht anfassen): weiterhin 9/9 grün.
+- Kein neuer Negativ-Nachweis nötig (R1s Negativ-Nachweis bleibt gültig, da die Engine
+  unverändert ist).
+
+### Nicht automatisch validiert
+- **Komplette manuelle qCC-Validierung für R0–R4 steht aus** — bisher nur Build-Grün nach
+  jedem Task, nie in qCC geöffnet/geklickt. Siehe gesammelte Prüfliste unten.
+- Kein `cmake --install` in dieser Session ausgeführt (nicht angefordert; nur
+  `cmake --build --target qPlaneRelations` nach jedem Task). Für die manuelle
+  qCC-Validierung muss Johannes vor dem Start `cmake --install ...` laufen lassen, sonst
+  lädt qCC die alte DLL. Siehe `AGENTS.md`-Build-Recipe (gilt für beide Plugins).
+
+### Befunde
+- **ccPlane-Vorzeichenkonvention:** `ccPlane::getEquation()` nutzt `N.P + constVal = 0`
+  (Vorzeichen invertiert gegenüber `PlanarSurface::d = normal.dot(x)`). Um das nicht in
+  jedem Aufrufer neu bedenken zu müssen, verwendet `PlanarEntityAdapter::fromPlane()`
+  bewusst `getNormal()`+`getCenter()` statt `getEquation()`. Bei künftigen ccPlane-
+  Konsumenten in diesem Plugin (falls je nötig) dieselbe Wahl treffen, nicht `getEquation()`
+  direkt mit `PlanarSurface::d` mischen.
+- **ccFacet-Konvention passt direkt:** `ccFacet::getPlaneEquation()` liefert `[a,b,c,d]`
+  mit `ax+by+cz=d` — identisch zu `PlanarSurface::d`. Keine Vorzeichenumkehr in
+  `fromFacet()` nötig (anders als bei ccPlane).
+- **Offene vs. geschlossene ccPolyline — zwei unterschiedliche Referenzmuster im
+  Code, nicht verwechselbar:**
+  - `ccFacet.cpp:265-273` baut eine **geschlossene** Kontur: Vertices-Cloud ist
+    *Parent*, Polyline ist *Kind* (`m_contourVertices->addChild(m_contourPolyline)`),
+    `setClosed(true)`. Passend für Flächenkonturen, **nicht** für offene Linien.
+  - `ccTracePolylineTool.cpp:159-161` baut eine **offene** Linie im Standalone-Muster:
+    Polyline ist *Parent*, Vertices-Cloud ist *Kind* (`newPoly->addChild(newVertices)`),
+    implizit `setClosed(false)` (Default). **Dieses Muster hat `createEdgeEntity()`
+    übernommen**, nicht das ccFacet-Muster.
+- **`QDialog(parent, Qt::Tool)`:** Erster produktiver Einsatz des in `AGENTS.md`
+  dokumentierten SeededPlane-T18-Fakts außerhalb von SeededPlane selbst — bestätigt, dass
+  der Fakt allgemeingültig für CC/Qt ist (nicht SeededPlane-spezifisch), wie in der
+  Roadmap-Anweisung vorausgesetzt.
+- **Statuszeilen-Text ASCII statt Umlaute:** `"N Entitaeten, M Paare, K Kanten"` (nicht
+  "Entitäten") verwendet, um Encoding-Unsicherheiten in Sourcedateien zu vermeiden (das
+  Repo hat an anderen Stellen bereits BOM-/Encoding-Fallstricke gezeigt, siehe
+  `SeededPlanePlugin.h`-Korruption in einer früheren Session). Rein kosmetisch, kein
+  fachlicher Unterschied; bei Bedarf in einer UI-Politur-Session auf echte Umlaute mit
+  garantiertem UTF-8 ohne BOM umstellen.
+- **Tabelle zeigt alle Paare, nicht nur Kanten:** Bewusste Interpretation von "Relations-
+  tabelle (Spalten: A, B, Typ, Winkel, Abstand, Kantenlänge)" — auch parallele/koplanare
+  Paare und schneidende Paare ohne Kante (Gate/Intervall verworfen) erscheinen als Zeile,
+  mit `-` in den nicht anwendbaren Spalten. Alternative wäre gewesen, nur Paare mit
+  tatsächlicher Kante zu zeigen — das hätte aber den fachlichen Wert der Tabelle als
+  vollständige Paarübersicht (Winkel/Klassifikation aller Paare) verloren. Kandidat für
+  Nutzer-Feedback in der qCC-Abnahme.
+
+### Offen
+- **Komplette manuelle qCC-Abnahme (R0–R4)** — siehe Prüfliste unten, höchste Priorität.
+- Kein Trimmen, keine Drei-Ebenen-Eckpunkte, kein CAD-Export, keine Persistenz — alles
+  laut Plan bewusst "Später" (Abschnitt 5, nach M1).
+- Statuszeilen-Umlaute (siehe Befunde) — kosmetisch, kein Blocker.
+- Tabellen-Scope (alle Paare vs. nur Kanten, siehe Befunde) — zur Diskussion bei der
+  Abnahme, kein bekannter Bug.
+
+### Gesammelte manuelle qCC-Prüfliste (Basis: `projectPlan.md` Abschnitt 5 "Manuelle
+qCC-Abnahme", konkretisiert um das tatsächlich Gebaute)
+
+Vorher: `cmake --install C:\AI\CloudCompare\CloudCompare-build --config Release`
+ausführen (Plugin-Flag `PLUGIN_STANDARD_QPLANE_RELATIONS=ON` muss beim Configure gesetzt
+sein — ist es bereits, siehe `CloudCompare-build`). qCC starten, Plugin sollte als
+"Plane Relations"-Action im Menü/Toolbar erscheinen.
+
+1. **R0 Grundfunktion:** Ohne Selektion ist die Action deaktiviert. Irgendein Objekt
+   selektieren (auch ohne Ebenen darin) → Action wird aktiv (bewusst grobes Gate, siehe
+   Befunde oben). Klick öffnet den `PlaneRelationsDialog`.
+2. **R2/R3 SeededPlane-Szene:** Eine SeededPlane-Ergebnis-Ebene (oder den gekeepten
+   Results-Knoten) plus eine zweite Ebene selektieren, "Compute Relations" klicken.
+   Konsolen-Log zeigt die gesammelten Entitäten (Name, Typ, Boundary-Punktzahl) und
+   danach `"N Entitaeten, M Paare, K Kanten"`. Tabelle füllt sich mit einer Zeile für
+   das Paar.
+3. **R3 Kante sichtbar + Metadaten:** Bei einem schneidenden Paar mit realem Kontakt
+   (z. B. Wand/Boden) erscheint unter "Plane Relations" im DB-Baum eine
+   `"Edge <A> ∩ <B>"`-Polyline. Im Properties-Panel unter **Meta data** sollten
+   `PlaneRelations.AngleDeg`, `.Orthogonal`, `.Length`, `.SourceA/.SourceB`,
+   `.DirX/Y/Z` sichtbar sein. Den `"Plane Relations"`-Root selbst anklicken:
+   `PlaneRelations.EntityCount`/`.PairCount`/`.CollectionType`/`.SourcePlugin` sichtbar.
+4. **R3 Replace-Semantik:** "Compute Relations" ein zweites Mal klicken (ohne Selektion
+   zu ändern) — der alte `"Plane Relations"`-Knoten verschwindet, ein neuer (identischer)
+   entsteht; keine Duplikate im Baum. Quell-Ebenen bleiben unverändert.
+5. **qRANSAC_SD-Szene (Quellenagnostik-Nachweis):** Eine qRANSAC_SD-"Ransac Detected
+   Shapes"-Gruppe (oder einzelne `ccPlane`-Kinder daraus) selektieren, "Compute
+   Relations" klicken. Da qRANSAC_SD keine Metadaten setzt (F1-Fakt), muss die
+   Berechnung trotzdem korrekt laufen (reine Geometrie) — Nachweis, dass der
+   Geometrie-only-Vertrag hält.
+6. **Gemischte Selektion:** SeededPlane-Ebenen + qRANSAC-Gruppe gemeinsam selektieren →
+   ein konsistentes Ergebnis über beide Quellen hinweg (Dedupe darf keine Duplikate
+   erzeugen, falls dieselbe Ebene über zwei Selektionspfade erreichbar wäre).
+7. **R1-Kernfall in echten Daten — Nähe-Gate:** Wand/Boden-Paar mit sichtbarem
+   SLAM-Rauschen am Übergang (Kontaktkante nicht exakt auf der theoretischen
+   Schnittgeraden) → Kante entsteht trotzdem (Default-Gate 0.05), verschwindet aber,
+   wenn "Proximity gate" im Dialog auf 0 gesetzt und neu gerechnet wird.
+8. **R1-Kernfall — Phantom-Kanten-Vermeidung:** Szene mit mehreren, teils weit
+   voneinander entfernten Ebenen (z. B. Dachstuhl-artige Struktur) → **keine**
+   Phantom-Kanten zwischen Ebenen ohne realen Kontakt, obwohl deren Ebenen sich
+   mathematisch schneiden würden.
+9. **Parallel/Koplanar real:** Zwei gegenüberliegende, etwa parallele Wände
+   selektieren → Tabelle zeigt Typ "Parallel" mit Abstand ≈ Raummaß (`-` in der
+   Kantenlänge-Spalte). Zwei nahezu deckungsgleiche Ebenen (z. B. zwei separate Fits
+   derselben Wand) → Typ "Koplanar".
+10. **R4 Parameter-Reaktivität:** Parallel-Winkeltoleranz im Dialog erhöhen (z. B. auf
+    10°) und erneut rechnen — ein vorher als "Intersecting" mit kleinem Winkel gelistetes
+    Paar kippt nachvollziehbar auf "Parallel" um.
+11. **R4 Dialogverhalten:** Dialog schließen und über die Action erneut öffnen — Dialog
+    bleibt vor dem Hauptfenster sichtbar (Qt::Tool-Fakt), verschwindet nicht dahinter bei
+    DB-Baum-Updates. Parameterfelder behalten ihre zuletzt eingegebenen Werte innerhalb
+    einer qCC-Sitzung (kein Reset beim erneuten Öffnen, da derselbe Dialog wiederverwendet
+    wird).
+12. **Regressionscheck SeededPlane:** SeededPlanePlugin bleibt von dieser Session
+    unberührt (Repo-Root-Doku wurde absichtlich nicht angefasst) — stichprobenartig
+    prüfen, dass SeededPlane weiterhin normal funktioniert (Capture, Fit, Keep Results).
+
+### Nächster Schritt
+1. **Johannes führt die Prüfliste oben durch** (nach `cmake --install`). Besonders
+   Punkte 7/8 (Nähe-Gate, Phantom-Kanten-Vermeidung) und Punkt 3 (Metadaten im
+   Properties-Panel) sind die fachlich kritischsten.
+2. Bei Befunden aus der Abnahme: kleine Nachbesserungs-Tasks (R5, R6, …) spezifizieren,
+   nicht rückwirkend R0–R4 umschreiben.
+3. Danach: nächste Schritte laut `projectPlan.md` Abschnitt 5 "Später" (Drei-Ebenen-
+   Eckpunkte, Trimmen, CAD-Export, RelationGraph-Persistenz) — noch nicht spezifiziert,
+   vorher neu planen.
