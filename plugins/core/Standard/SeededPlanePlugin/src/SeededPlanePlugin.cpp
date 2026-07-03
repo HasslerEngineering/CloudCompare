@@ -573,10 +573,52 @@ void SeededPlanePlugin::runFitForAllSeeds()
 	m_fittedPlanes.reserve(m_seedManager.seeds().size());
 	clearPlaneResults();
 
+	const bool regionGrowing = m_dialog && m_dialog->regionGrowingEnabled();
+	double appliedDistanceThreshold = 0.0;
+
 	for (SeedRegion& seed : m_seedManager.seeds())
 	{
 		FittedPlane plane = m_planeFitter.fitPlane(seed.id, seed.points);
 		seed.fitted = true;
+
+		if (plane.valid && regionGrowing && m_selectedCloud && ensureCloudOctree(m_selectedCloud))
+		{
+			RegionGrowingParams params;
+			params.growthRadius = m_dialog->seedRadius();
+			params.distanceThreshold = m_dialog->regionGrowingDistanceThreshold();
+			if (params.distanceThreshold <= 0.0)
+			{
+				// Auto default: at least twice the initial (unfitted) RMS, with a small
+				// absolute floor so a near-perfect initial fit doesn't collapse the threshold
+				// to (near) zero and immediately halt growth.
+				params.distanceThreshold = std::max(2.0 * plane.rmsError, 1.0e-6);
+			}
+			params.maxPoints = m_dialog->regionGrowingMaxPoints();
+
+			ccOctree::Shared octree = m_selectedCloud->getOctree();
+			RegionGrowingResult grown = m_regionGrower.grow(octree.data(), seed.id, seed.pointIndices, params);
+
+			if (grown.finalFit.valid && grown.points.size() > seed.points.size())
+			{
+				ccLog::Print(QString("[SeededPlanePlugin] Seed %1: region growing %2 -> %3 points (threshold=%4).")
+					.arg(seed.id)
+					.arg(seed.points.size())
+					.arg(grown.points.size())
+					.arg(params.distanceThreshold, 0, 'f', 6));
+
+				seed.points = std::move(grown.points);
+				seed.pointIndices = std::move(grown.pointIndices);
+				plane = grown.finalFit;
+
+				m_seedColorFeedback.applySeed(m_selectedCloud, seed.id, seed.pointIndices);
+
+				if (appliedDistanceThreshold <= 0.0)
+				{
+					appliedDistanceThreshold = params.distanceThreshold;
+				}
+			}
+		}
+
 		m_fittedPlanes.push_back(plane);
 
 		if (plane.valid)
@@ -617,6 +659,11 @@ void SeededPlanePlugin::runFitForAllSeeds()
 		{
 			ccLog::Warning(QString("[SeededPlanePlugin] Seed %1 fit failed.").arg(seed.id));
 		}
+	}
+
+	if (m_dialog && appliedDistanceThreshold > 0.0)
+	{
+		m_dialog->setDefaultDistanceThreshold(appliedDistanceThreshold);
 	}
 
 	refreshDialog();

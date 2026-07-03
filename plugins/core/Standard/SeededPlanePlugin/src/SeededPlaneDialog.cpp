@@ -30,6 +30,9 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 	, m_seedRadiusSpinBox(new QDoubleSpinBox(this))
 	, m_pickToleranceSpinBox(new QSpinBox(this))
 	, m_showMarkersCheckBox(new QCheckBox(tr("Show markers"), this))
+	, m_regionGrowingCheckBox(new QCheckBox(tr("Region growing"), this))
+	, m_distanceThresholdSpinBox(new QDoubleSpinBox(this))
+	, m_maxPointsSpinBox(new QSpinBox(this))
 	, m_seedTable(new QTableWidget(this))
 {
 	setWindowTitle(tr("Seeded Plane Tool"));
@@ -55,6 +58,21 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 
 	m_showMarkersCheckBox->setChecked(true);
 
+	m_regionGrowingCheckBox->setChecked(true);
+	m_regionGrowingCheckBox->setToolTip(tr("Grow the fitted plane beyond the captured seed points (bounded by the distance threshold and max points below)."));
+
+	// 0 means "let the plugin auto-compute a default from the seed's initial RMS".
+	m_distanceThresholdSpinBox->setDecimals(6);
+	m_distanceThresholdSpinBox->setRange(0.0, 1.0e9);
+	m_distanceThresholdSpinBox->setValue(0.0);
+	m_distanceThresholdSpinBox->setSingleStep(0.001);
+	m_distanceThresholdSpinBox->setSpecialValueText(tr("Auto"));
+
+	// 0 means unlimited.
+	m_maxPointsSpinBox->setRange(0, 100000000);
+	m_maxPointsSpinBox->setValue(50000);
+	m_maxPointsSpinBox->setSpecialValueText(tr("Unlimited"));
+
 	m_dwellAnalysisLabel->setWordWrap(true);
 
 	m_removeSeedButton->setEnabled(false);
@@ -64,6 +82,9 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 	controlsLayout->addRow(tr("Seed Radius"), m_seedRadiusSpinBox);
 	controlsLayout->addRow(tr("Pick Tolerance (px)"), m_pickToleranceSpinBox);
 	controlsLayout->addRow(QString(), m_showMarkersCheckBox);
+	controlsLayout->addRow(QString(), m_regionGrowingCheckBox);
+	controlsLayout->addRow(tr("Distance Threshold"), m_distanceThresholdSpinBox);
+	controlsLayout->addRow(tr("Max Points"), m_maxPointsSpinBox);
 
 	auto* buttonLayout = new QHBoxLayout();
 	buttonLayout->addWidget(m_captureButton);
@@ -149,6 +170,30 @@ double SeededPlaneDialog::seedRadius() const
 int SeededPlaneDialog::pickTolerancePixels() const
 {
 	return m_pickToleranceSpinBox->value();
+}
+
+bool SeededPlaneDialog::regionGrowingEnabled() const
+{
+	return m_regionGrowingCheckBox->isChecked();
+}
+
+double SeededPlaneDialog::regionGrowingDistanceThreshold() const
+{
+	return m_distanceThresholdSpinBox->value();
+}
+
+unsigned SeededPlaneDialog::regionGrowingMaxPoints() const
+{
+	return static_cast<unsigned>(m_maxPointsSpinBox->value());
+}
+
+void SeededPlaneDialog::setDefaultDistanceThreshold(double threshold)
+{
+	if (threshold > 0.0)
+	{
+		const QSignalBlocker blocker(m_distanceThresholdSpinBox);
+		m_distanceThresholdSpinBox->setValue(threshold);
+	}
 }
 
 void SeededPlaneDialog::setShowMarkers(bool visible)

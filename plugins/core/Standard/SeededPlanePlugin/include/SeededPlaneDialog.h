@@ -29,6 +29,14 @@ public:
 	double seedRadius() const;
 	int pickTolerancePixels() const;
 
+	bool regionGrowingEnabled() const;
+	//! <= 0 means "let the plugin auto-compute a per-seed default from the initial RMS".
+	double regionGrowingDistanceThreshold() const;
+	//! 0 means unlimited.
+	unsigned regionGrowingMaxPoints() const;
+	//! Reflects an auto-computed distance threshold back into the field (does not emit signals).
+	void setDefaultDistanceThreshold(double threshold);
+
 	//! Sets the "Show markers" checkbox state without emitting showMarkersToggled().
 	void setShowMarkers(bool visible);
 	bool showMarkers() const;
@@ -71,5 +79,8 @@ private:
 	QDoubleSpinBox* m_seedRadiusSpinBox;
 	QSpinBox* m_pickToleranceSpinBox;
 	QCheckBox* m_showMarkersCheckBox;
+	QCheckBox* m_regionGrowingCheckBox;
+	QDoubleSpinBox* m_distanceThresholdSpinBox;
+	QSpinBox* m_maxPointsSpinBox;
 	QTableWidget* m_seedTable;
 };

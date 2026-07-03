@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PlaneFitter.h"
+#include "RegionGrower.h"
 #include "SeedColorFeedbackManager.h"
 #include "SeedManager.h"
 #include "SeedVisualizationManager.h"
@@ -69,6 +70,7 @@ private:
 	ccGLWindowInterface::INTERACTION_FLAGS m_previousInteractionMode;
 	SeedManager m_seedManager;
 	PlaneFitter m_planeFitter;
+	RegionGrower m_regionGrower;
 	SeedVisualizationManager m_seedVisualizationManager;
 	SeedColorFeedbackManager m_seedColorFeedback;
 	std::vector<FittedPlane> m_fittedPlanes;
