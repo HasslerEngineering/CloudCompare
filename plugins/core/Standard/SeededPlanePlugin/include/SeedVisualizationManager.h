@@ -1,7 +1,5 @@
 #pragma once
 
-#include <CCGeom.h>
-
 class ccHObject;
 class ccMainAppInterface;
 class ccPointCloud;
@@ -13,7 +11,11 @@ public:
 
 	void setApp(ccMainAppInterface* app);
 	void clear();
-	bool addSeedMarker(ccPointCloud* cloud, int seedId, unsigned pointIndex, const CCVector3& anchorPoint, float markerRadius);
+	bool addSeedMarker(ccPointCloud* cloud, int seedId, unsigned pointIndex);
+
+	//! Toggles visibility of all seed markers (current and future) without removing them.
+	void setMarkersVisible(bool visible);
+	bool markersVisible() const;
 
 private:
 	bool ensureRoot();
@@ -21,4 +23,5 @@ private:
 private:
 	ccMainAppInterface* m_app;
 	ccHObject* m_root;
+	bool m_markersVisible;
 };

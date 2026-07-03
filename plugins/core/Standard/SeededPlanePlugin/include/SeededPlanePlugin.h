@@ -43,6 +43,7 @@ private:
 	std::vector<CCVector3> captureSeedFromAnchorPoint(ccPointCloud* cloud, const CCVector3& pickedPoint, double seedRadius, std::vector<unsigned>& pointIndices) const;
 	void runFitForAllSeeds();
 	void clearSeeds();
+	void setMarkersVisible(bool visible);
 	void clearPlaneResults();
 	ccPlane* createPlaneEntity(const SeedRegion& seed, const FittedPlane& plane) const;
 

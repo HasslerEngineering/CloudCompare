@@ -4,6 +4,7 @@
 
 #include <vector>
 
+class QCheckBox;
 class QLabel;
 class QPushButton;
 class QTableWidget;
@@ -28,10 +29,15 @@ public:
 	double seedRadius() const;
 	int pickTolerancePixels() const;
 
+	//! Sets the "Show markers" checkbox state without emitting showMarkersToggled().
+	void setShowMarkers(bool visible);
+	bool showMarkers() const;
+
 signals:
 	void captureSeedRequested();
 	void runFitForAllSeedsRequested();
 	void clearSeedsRequested();
+	void showMarkersToggled(bool visible);
 	void dialogClosed();
 
 protected:
@@ -48,5 +54,6 @@ private:
 	QPushButton* m_clearSeedsButton;
 	QDoubleSpinBox* m_seedRadiusSpinBox;
 	QSpinBox* m_pickToleranceSpinBox;
+	QCheckBox* m_showMarkersCheckBox;
 	QTableWidget* m_seedTable;
 };

@@ -95,6 +95,7 @@ void SeededPlanePlugin::ensureDialog()
 	connect(m_dialog, &SeededPlaneDialog::captureSeedRequested, this, &SeededPlanePlugin::startSeedCapture);
 	connect(m_dialog, &SeededPlaneDialog::runFitForAllSeedsRequested, this, &SeededPlanePlugin::runFitForAllSeeds);
 	connect(m_dialog, &SeededPlaneDialog::clearSeedsRequested, this, &SeededPlanePlugin::clearSeeds);
+	connect(m_dialog, &SeededPlaneDialog::showMarkersToggled, this, &SeededPlanePlugin::setMarkersVisible);
 	connect(m_dialog, &SeededPlaneDialog::dialogClosed, this, [this]()
 	{
 		stopSeedCapture();
@@ -146,6 +147,7 @@ void SeededPlanePlugin::refreshDialog()
 	m_dialog->setActiveCloudName(m_selectedCloud ? m_selectedCloud->getName() : QString());
 	m_dialog->setCaptureMode(m_isCapturingSeed);
 	m_dialog->updateSeeds(m_seedManager.seeds(), m_fittedPlanes);
+	m_dialog->setShowMarkers(m_seedVisualizationManager.markersVisible());
 }
 
 void SeededPlanePlugin::startSeedCapture()
@@ -231,9 +233,7 @@ void SeededPlanePlugin::processViewportClick(int x, int y)
 
 	SeedRegion& seed = m_seedManager.addSeed(anchorPoint, std::move(points), pointIndices);
 
-	const double diag = m_selectedCloud->getOwnBB().getDiagNormd();
-	const float markerRadius = static_cast<float>(std::max(radius * 0.2, diag * 0.002));
-	if (!m_seedVisualizationManager.addSeedMarker(m_selectedCloud, seed.id, pickedPointIndex, anchorPoint, markerRadius))
+	if (!m_seedVisualizationManager.addSeedMarker(m_selectedCloud, seed.id, pickedPointIndex))
 	{
 		ccLog::Warning("[SeededPlanePlugin] Seed was captured, but marker creation failed.");
 	}
@@ -241,9 +241,7 @@ void SeededPlanePlugin::processViewportClick(int x, int y)
 	m_seedColorFeedback.applySeed(m_selectedCloud, seed.id, seed.pointIndices);
 
 	// TODO: Replace radius-based seed capture with true painted brush selection
-	// TODO: Add per-seed point cloud coloring for stronger visual feedback
 	// TODO: Add seed editing (move/delete individual seed)
-	// TODO: Make marker size constant in screen pixels if supported cleanly
 
 	ccLog::Print(QString("[SeededPlanePlugin] Captured seed %1 at (%2, %3, %4) with %5 points.")
 		.arg(seed.id)
@@ -433,6 +431,16 @@ void SeededPlanePlugin::clearSeeds()
 	m_seedColorFeedback.clear(m_selectedCloud);
 	ccLog::Print("[SeededPlanePlugin] Cleared all captured seeds.");
 	refreshDialog();
+}
+
+void SeededPlanePlugin::setMarkersVisible(bool visible)
+{
+	m_seedVisualizationManager.setMarkersVisible(visible);
+
+	if (m_selectedCloud && m_selectedCloud->getDisplay())
+	{
+		m_selectedCloud->getDisplay()->redraw(false);
+	}
 }
 
 void SeededPlanePlugin::clearPlaneResults()

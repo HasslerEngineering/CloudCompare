@@ -3,11 +3,13 @@
 #include "../include/FittedPlane.h"
 #include "../include/SeedRegion.h"
 
+#include <QCheckBox>
 #include <QCloseEvent>
 #include <QDoubleSpinBox>
 #include <QHeaderView>
 #include <QLabel>
 #include <QPushButton>
+#include <QSignalBlocker>
 #include <QSpinBox>
 #include <QTableWidget>
 #include <QTableWidgetItem>
@@ -24,6 +26,7 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 	, m_clearSeedsButton(new QPushButton(tr("Clear Seeds"), this))
 	, m_seedRadiusSpinBox(new QDoubleSpinBox(this))
 	, m_pickToleranceSpinBox(new QSpinBox(this))
+	, m_showMarkersCheckBox(new QCheckBox(tr("Show markers"), this))
 	, m_seedTable(new QTableWidget(this))
 {
 	setWindowTitle(tr("Seeded Plane Tool"));
@@ -47,9 +50,12 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 	m_pickToleranceSpinBox->setRange(2, 50);
 	m_pickToleranceSpinBox->setValue(10);
 
+	m_showMarkersCheckBox->setChecked(true);
+
 	auto* controlsLayout = new QFormLayout();
 	controlsLayout->addRow(tr("Seed Radius"), m_seedRadiusSpinBox);
 	controlsLayout->addRow(tr("Pick Tolerance (px)"), m_pickToleranceSpinBox);
+	controlsLayout->addRow(QString(), m_showMarkersCheckBox);
 
 	auto* buttonLayout = new QHBoxLayout();
 	buttonLayout->addWidget(m_captureButton);
@@ -66,6 +72,7 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 	connect(m_captureButton, &QPushButton::clicked, this, &SeededPlaneDialog::captureSeedRequested);
 	connect(m_runFitButton, &QPushButton::clicked, this, &SeededPlaneDialog::runFitForAllSeedsRequested);
 	connect(m_clearSeedsButton, &QPushButton::clicked, this, &SeededPlaneDialog::clearSeedsRequested);
+	connect(m_showMarkersCheckBox, &QCheckBox::toggled, this, &SeededPlaneDialog::showMarkersToggled);
 
 	setActiveCloudName(QString());
 	setCaptureMode(false);
@@ -124,6 +131,17 @@ double SeededPlaneDialog::seedRadius() const
 int SeededPlaneDialog::pickTolerancePixels() const
 {
 	return m_pickToleranceSpinBox->value();
+}
+
+void SeededPlaneDialog::setShowMarkers(bool visible)
+{
+	const QSignalBlocker blocker(m_showMarkersCheckBox);
+	m_showMarkersCheckBox->setChecked(visible);
+}
+
+bool SeededPlaneDialog::showMarkers() const
+{
+	return m_showMarkersCheckBox->isChecked();
 }
 
 void SeededPlaneDialog::closeEvent(QCloseEvent* event)

@@ -1,16 +1,21 @@
 #include "../include/SeedVisualizationManager.h"
 
 #include <cc2DLabel.h>
-#include <ccColorTypes.h>
-#include <ccGLMatrix.h>
 #include <ccHObject.h>
 #include <ccMainAppInterface.h>
 #include <ccPointCloud.h>
-#include <ccSphere.h>
+
+namespace
+{
+	// cc2DLabel's own point marker already renders at a screen-constant size;
+	// this only enlarges it so the seed anchor stays clearly visible.
+	constexpr float kSeedMarkerRelativeScale = 2.0f;
+}
 
 SeedVisualizationManager::SeedVisualizationManager(ccMainAppInterface* app)
 	: m_app(app)
 	, m_root(nullptr)
+	, m_markersVisible(true)
 {
 }
 
@@ -29,22 +34,12 @@ void SeedVisualizationManager::clear()
 	m_root = nullptr;
 }
 
-bool SeedVisualizationManager::addSeedMarker(ccPointCloud* cloud, int seedId, unsigned pointIndex, const CCVector3& anchorPoint, float markerRadius)
+bool SeedVisualizationManager::addSeedMarker(ccPointCloud* cloud, int seedId, unsigned pointIndex)
 {
 	if (!cloud || !ensureRoot())
 	{
 		return false;
 	}
-
-	ccGLMatrix markerTransform;
-	markerTransform.setTranslation(anchorPoint);
-
-	ccSphere* marker = new ccSphere(markerRadius, &markerTransform, QString("Seed %1").arg(seedId), 24);
-	marker->showNameIn3D(true);
-	marker->setTempColor(ccColor::magenta, true);
-	marker->setVisible(true);
-	marker->setDisplay(cloud->getDisplay());
-	m_root->addChild(marker);
 
 	cc2DLabel* label = new cc2DLabel(QString("%1").arg(seedId));
 	if (!label->addPickedPoint(cloud, pointIndex))
@@ -55,6 +50,7 @@ bool SeedVisualizationManager::addSeedMarker(ccPointCloud* cloud, int seedId, un
 
 	label->setDisplayedIn2D(false);
 	label->displayPointLegend(false);
+	label->setRelativeMarkerScale(kSeedMarkerRelativeScale);
 	label->setVisible(true);
 	label->setDisplay(cloud->getDisplay());
 	m_root->addChild(label);
@@ -65,6 +61,21 @@ bool SeedVisualizationManager::addSeedMarker(ccPointCloud* cloud, int seedId, un
 	}
 
 	return true;
+}
+
+void SeedVisualizationManager::setMarkersVisible(bool visible)
+{
+	m_markersVisible = visible;
+
+	if (m_root)
+	{
+		m_root->setEnabled(visible);
+	}
+}
+
+bool SeedVisualizationManager::markersVisible() const
+{
+	return m_markersVisible;
 }
 
 bool SeedVisualizationManager::ensureRoot()
@@ -81,6 +92,7 @@ bool SeedVisualizationManager::ensureRoot()
 
 	m_root = new ccHObject("SeededPlane Seed Markers");
 	m_root->setVisible(true);
+	m_root->setEnabled(m_markersVisible);
 	m_app->addToDB(m_root, false, false, false, false);
 	return true;
 }
