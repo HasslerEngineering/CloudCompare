@@ -71,6 +71,7 @@ Ort: `plugins/core/Standard/SeededPlanePlugin` · Build-Flag: `PLUGIN_STANDARD_S
 | Teardown | Kein manuelles `disconnect` nötig: Modus-Restore ohne `INTERACT_SIG_MOUSE_MOVED` lässt das Signal an der Quelle verstummen; Entity per `removeFromOwnDB()` entfernen. | `ccTracePolylineTool.cpp:375-376` |
 | Kugel verdeckt Pick? | Nein — `pointPicking()` betrachtet nur Punkte der übergebenen Cloud, die Vorschau-Sphäre ist kein Pick-Ziel. | T4a-Analyse |
 | Fehltreffer (leerer Raum) | Einfach `setEnabled(false)` + Redraw, kein Fehler-UI (Muster ccTracePolylineTool). | `ccTracePolylineTool.cpp:460-464` |
+| Metadata-Schiene | `ccObject::setMetaData(QVariantMap, true)` ist die vorhandene Schnittstelle für namespaced Metadaten; qCC zeigt sie automatisch im Properties-Panel unter "Meta data" (numerisch/bool sichtbar). Kein Namensparsing als Primärschnittstelle nötig. | T15-Implementierung |
 
 T4a (qBroom-Recherche) ist damit **erledigt**.
 
@@ -263,7 +264,7 @@ Ebenen durch idempotentes Re-Fit neu auf. Kein Redo, kein CloudCompare-weites Un
 gekepte Results-Knoten bleiben außerhalb des Plugin-Besitzes und des Undo-Scopes. Der
 Button ist bei leerem Stack deaktiviert.
 
-### T14 — Production UI Cleanup — ✅ IMPLEMENTIERT (2026-07-03, Build grün; manuelle qCC-Validierung ausstehend)
+### T14 — Production UI Cleanup — ✅ ERLEDIGT (2026-07-04, in qCC validiert)
 Nur UI-/Sprachbereinigung, keine Algorithmusänderung. Ziele: "Run Fit For All Seeds" in
 "Update Fits" umbenennen, Statussprache von "fitted/skipped" auf "updated/kept" drehen,
 die Debug-Tabelle standardmäßig einklappen/aus dem Hauptfluss nehmen, den Dwell-Hinweis
@@ -275,8 +276,11 @@ kompakter machen und den Dialog im Alltagszustand sichtbar beruhigen. Remove See
 standardmäßig eingeklappten "Debug Details"-Bereich; Remove Seed blieb daran gekoppelt und
 liegt deshalb ebenfalls dort. Dwell-Hinweis auf kompaktere "Hover pause"-Sprache gekürzt;
 Warnungen bleiben rot/fett.
+**Validierungsbefund:** Im Capture-Modus erzeugt der Beginn einer Links-Drag-Rotation
+fälschlich einen Seed. Das Verhalten ist vermutlich seit T4b latent und wurde erst durch
+die Alltagsnutzung auffällig; T16 behebt es.
 
-### T15 — Plane Result Metadata for Future Surface Consumers — ✅ IMPLEMENTIERT (2026-07-03, Build grün; manuelle qCC-Validierung ausstehend)
+### T15 — Plane Result Metadata for Future Surface Consumers — ✅ ERLEDIGT (2026-07-04, in qCC validiert)
 SeededPlane erzeugt weiter dieselben `ccPlane`-Ergebnisobjekte, ergänzt sie aber um ein
 stabiles namespaced Metadata-Schema auf Plane-Ebene und am aktuellen Results-Root. Ziel ist
 eine robuste Maschinen-Schnittstelle für spätere quellenagnostische Folge-Plugins, ohne
@@ -288,6 +292,24 @@ verwendeten Growing-Parameter. Der aktuelle Results-Root trägt ebenfalls `Seede
 (`SchemaVersion`, `CollectionType`, `SourcePlugin`); bei Keep Results kommen `Kept=true`
 und `KeptIndex` hinzu. Umsetzung basiert direkt auf `ccObject::setMetaData(QVariantMap, true)`,
 also ohne Namensparser und ohne Kopplung an ein künftiges Folge-Plugin.
+
+### T16 — Klick-vs-Drag: kein Seed bei Rotations-Drag
+Vor der Implementierung wird das tatsächliche Emissionsverhalten von
+`ccGLWindowInterface::leftButtonClicked` einschließlich vorhandener Drag-Unterdrückung und
+verfügbarer Press-/Release-/Move-Signale im Core verifiziert. Der Fix bleibt plugin-seitig:
+Ein Seed entsteht nur bei einem echten Klick ohne Bewegung über der Qt-Drag-Schwelle;
+Links-Drag rotiert die Kamera ohne Seed. Hover/Dwell, 30-ms-Gate und Capture-Teardown
+bleiben unverändert.
+
+### T17 — Kontinuierlicher Capture-Modus + ESC-Leiter
+Capture bleibt nach jedem Seed aktiv und der Capture-Button wird zum Start/Stop-Toggle.
+ESC beendet im aktiven Capture-Modus nur den Modus und räumt Interaktionsmodus, Preview und
+Dwell-Timer auf; außerhalb des Modus schließt ESC das Tool. Dialog-ESC und GL-Fokus werden
+über einen nur während Capture aktiven Event-Filter vereinheitlicht. Beim Schließen über ESC
+oder X werden ausstehende Fits mit der T11-Logik aktualisiert, aktuelle Results mit der
+Keep-Results-Semantik inklusive T15-Metadaten übernommen und anschließend Marker, Seed-SF,
+Cloud-Anzeigezustand und Undo-Stack vollständig zurückgebaut. Ohne Seeds entstehen keine
+Ergebnisse.
 
 ### Später (eigene Meilensteine, erst nach T0–T7 planen)
 - **SurfaceModel / Verschnitt / RelationGraph als eigenes künftiges Plugin:** Der

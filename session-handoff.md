@@ -6,6 +6,28 @@ Roadmap: `projectPlan.md` · Agentenregeln: `AGENTS.md`
 
 ---
 
+## Eintrag 2026-07-04 — Doku-Sync vor T16/T17
+
+### Erledigt
+- T14 und T15 nach manueller qCC-Abnahme als erledigt markiert.
+- T14-Validierungsbefund dokumentiert: Der Beginn einer Links-Drag-Rotation erzeugt im
+  Capture-Modus fälschlich einen Seed; vermutlich seit T4b latent.
+- Den vorhandenen T15-Metadatenpfad als verbindlichen technischen Fakt in
+  `projectPlan.md` Abschnitt 3 ergänzt. `AGENTS.md` enthielt denselben Fakt bereits.
+- T16 (Klick-vs-Drag) und T17 (kontinuierlicher Capture-Modus mit ESC-Leiter und
+  Übernahme beim Schließen) in die Roadmap aufgenommen.
+
+### Validiert
+- Reiner Dokumentationsstand; keine Code- oder Build-Validierung.
+
+### Offen
+- T16 und danach T17 gemäß Roadmap umsetzen, jeweils separat bauen und committen.
+
+### Nächster Schritt
+- Für T16 zuerst die Core-Signalemission und vorhandene Drag-Unterdrückung verifizieren.
+
+---
+
 ## Eintrag 2026-07-03 — Batch-Session: Schritt 0 + T14 + T15
 
 ### Erledigt
