@@ -6,6 +6,211 @@ Roadmap: `projectPlan.md` · Agentenregeln: `AGENTS.md`
 
 ---
 
+## Eintrag 2026-07-03 — Batch-Session: T9 (Region-Growing-Parameter-Rework) + T10 (Unit-Tests)
+
+**Wichtig:** Batch-Session gemäß `AGENTS.md` Regel 1. Beide Tasks einzeln committet,
+Build nach jedem Task grün. **T9 ist manuell in qCC noch unvalidiert** (Checkliste
+unten). T10 hat ausnahmsweise seine eigene Selbst-Validierung (Testlauf lokal grün +
+Negativ-Nachweis) anstelle von qCC.
+
+### Erledigt
+
+**Schritt 0 (Doku):** Vorherige Session hatte `AGENTS.md`/`projectPlan.md`/
+`session-handoff.md` bereits im Arbeitsverzeichnis aktualisiert (T6/T7-Validierung
+nachgetragen, T9/T10 spezifiziert), aber nicht committet — nachgeholt.
+Commit `c412b72d`.
+
+**T9 (Region-Growing-Parameter-Rework):**
+- **(a) Wachstumsradius entkoppelt:** Neues Dialogfeld "Growth Radius" (0 = Seed-Radius
+  verwenden), eigener `RegionGrowingParams::growthRadius`-Wert statt hart an
+  `seedRadius()` gekoppelt.
+- **(b) Umbenennung:** `distanceThreshold` → `maxNormalDistance` durchgängig (Struct,
+  Dialog-Getter `regionGrowingMaxNormalDistance()`, UI-Label "Max. Normal Distance").
+  Semantik unverändert (Punkt-zu-Ebene-Abstand entlang der Normalen).
+- **(c) Max. Fläche statt Max. Punkte:** Neues `RegionGrowingParams::maxArea` (0 =
+  unbegrenzt), UI-Feld "Max. Area" ersetzt das alte Max-Points-Feld. `RegionGrower.cpp`
+  bekam einen kleinen CC-freien Ebenen-Frame-Builder (Gram-Schmidt aus der Normalen,
+  bewusst *nicht* identisch mit `createPlaneEntity()`s `ccGLMatrix::FromToRotation` —
+  siehe Befunde) plus eine laufend mitgeführte 2D-Bounding-Box: bei jedem Refit
+  vollständig aus allen Regionspunkten neu aufgebaut (Ebenen-Frame dreht sich),
+  zwischen Refits inkrementell erweitert. Wachstum stoppt hart, sobald ein Kandidat
+  die Fläche über das Limit heben würde (Kandidat wird verworfen, Front-Schleife endet).
+  Interner `maxPoints`-Hardcap bleibt als Sicherheitsnetz im Struct, ist aber nicht
+  mehr UI-gebunden. Neue statische Hilfsfunktion
+  `RegionGrower::projectedBoundingBoxArea()` (auch von T10-Tests genutzt).
+- **(d) Idempotenz:** `SeedRegion` bekam `originalPoints`/`originalPointIndices`
+  (in `SeedManager::addSeed()` einmalig neben `points`/`pointIndices` gesetzt, nie
+  mutiert). `runFitForAllSeeds()` setzt `seed.points`/`seed.pointIndices` bei jedem
+  Durchlauf zuerst auf die Original-Region zurück, bevor gefittet/gewachsen wird —
+  wiederholtes "Run Fit" liefert dadurch identische Ergebnisse statt kumulativ zu
+  wachsen.
+- **(e) Auto-Schwellen-Anzeige:** `setDefaultDistanceThreshold()` (schrieb in das
+  Eingabefeld zurück) ersetzt durch `setLastUsedNormalDistance()` (aktualisiert nur
+  ein separates Label "Last used normal distance: …"); Eingabefeld bleibt bei jedem
+  Seed auf 0/Auto, erbt also nicht mehr stillschweigend den Wert eines vorherigen Seeds.
+- Dateien: `include/RegionGrower.h`, `src/RegionGrower.cpp`, `include/SeedRegion.h`,
+  `src/SeedManager.cpp`, `include/SeededPlaneDialog.h`, `src/SeededPlaneDialog.cpp`,
+  `src/SeededPlanePlugin.cpp`. Commit `558312fb`.
+
+**T10 (Unit-Tests):**
+- Neue CMake-Option `PLUGIN_STANDARD_SEEDED_PLANE_TESTS` (Default OFF), unabhängig von
+  `PLUGIN_STANDARD_SEEDED_PLANE` auswertbar (nur `CCCoreLib` als Bibliotheksziel nötig,
+  das immer verfügbar ist, da `libs/` unabhängig von Plugin-Flags verarbeitet wird).
+- Neues Verzeichnis `tests/`: `TestRunner.h` (minimaler selbstregistrierender
+  Test-Runner, kein externes Framework — `TEST_CASE`/`CHECK`-Makros, Rückgabecode),
+  `SyntheticClouds.h` (Gitter-Punktwolken-Generator inkl. Rauschen, `seedPatch()`-Helfer
+  für einen mehrpunktigen Seed-Ausschnitt), `test_plane_fitter.cpp` (Fälle 1+2),
+  `test_region_grower.cpp` (Fälle 3–6), `main.cpp`.
+- Kompiliert `PlaneFitter.cpp`/`RegionGrower.cpp` direkt in ein eigenständiges
+  Test-Executable (`SeededPlanePluginTests`), verlinkt nur `CCCoreLib` — kein Qt-Header,
+  kein qCC-Header in den Testdateien selbst.
+- Alle 6 spezifizierten Fälle umgesetzt und lokal grün (siehe Befunde für die genauen
+  Szenarien, insbesondere Fall 4 = T9-Kantentest).
+- **Negativ-Nachweis (Akzeptanzkriterium):** `maxNormalDistance` im Kantentest
+  probeweise von 0.02 auf 0.15 (über den Grid-Abstand 0.1 hinaus) gelockert → Test
+  schlägt korrekt fehl (`RegionGrower_PerpendicularEdge_NoCrossContamination`,
+  5/6 statt 6/6) → zurückgestellt, erneut grün gebaut, dann committet.
+- Dateien (neu): `tests/CMakeLists.txt`, `tests/TestRunner.h`, `tests/SyntheticClouds.h`,
+  `tests/main.cpp`, `tests/test_plane_fitter.cpp`, `tests/test_region_grower.cpp`.
+  Geändert: `CMakeLists.txt` (Plugin-Root). Commit `8781ffd3`.
+
+### Validiert
+
+**T9:** Nur Build-Grün (Release, beide Optionen an) — **manuelle qCC-Validierung steht
+komplett aus**, siehe Checkliste unten.
+
+**T10:** Vollständig selbst-validiert (ersetzt hier ausnahmsweise die manuelle
+qCC-Prüfung, wie im Auftrag vorgesehen): `SeededPlanePluginTests.exe` lokal gebaut und
+ausgeführt, 6/6 grün; Negativ-Nachweis (siehe oben) bestätigt, dass die Tests echte
+Regressionen erkennen, nicht nur immer grün sind.
+
+### Kombinierte manuelle Prüf-Checkliste T9 (nächste Session/Mensch)
+
+Build & Install gemäß `AGENTS.md`-Recipe (mit `-DPLUGIN_STANDARD_SEEDED_PLANE=ON`),
+dann in qCC:
+
+1. **Kantentest Wand/Boden:** Seed auf einer Wand nahe dem Boden capturen. "Growth
+   Radius" groß setzen (deutlich größer als "Seed Radius", z. B. 5×), "Max. Normal
+   Distance" eng lassen (klein, z. B. 0.02–0.05 je nach Wolkenmaßstab). "Run Fit" —
+   die gewachsene Region darf **nicht** auf den Boden überspringen, muss sauber an der
+   Kante enden. Vergleich: mit "Growth Radius" = 0/Seed-Radius sollte die Region viel
+   kleiner bleiben (alte Kopplung).
+2. **Flächenlimit:** "Max. Area" auf einen kleinen Wert setzen (kleiner als die
+   sichtbare Fläche der Testfläche) — Wachstum muss dort hart stoppen, die resultierende
+   `ccPlane`-Ausdehnung sollte spürbar kleiner sein als ohne Limit.
+3. **Idempotenz-Doppelklick:** "Run Fit For All Seeds" zweimal hintereinander klicken
+   (ohne Seeds zu ändern) — Punktzahl in der Tabelle darf sich beim zweiten Klick
+   **nicht** ändern (vorher: wuchs bei jedem Klick weiter).
+4. **Single-Shot-Regression:** "Region growing"-Häkchen entfernen, "Run Fit" klicken —
+   Verhalten muss exakt dem alten Single-Shot-Fit entsprechen (Punktzahl = Capture-Radius-
+   Nachbarschaft, keine Vergrößerung). Wieder anhaken, erneut fitten — Wachstum muss
+   wieder einsetzen (bestätigt, dass die Idempotenz-Änderung den Non-Growing-Pfad nicht
+   kaputt gemacht hat).
+5. **Anzeige-Label statt Rückschreibung:** Zwei Seeds mit unterschiedlicher initialer
+   RMS capturen und fitten (regionGrowing an, "Max. Normal Distance" auf 0/Auto lassen).
+   Nach dem Fit: Das Eingabefeld "Max. Normal Distance" muss weiterhin 0/Auto anzeigen
+   (nicht auf einen konkreten Wert springen); stattdessen zeigt das Label darunter
+   ("Last used normal distance: …") den zuletzt automatisch bestimmten Wert an.
+6. **Regressionscheck:** T1–T8-Kernfunktionalität (Capture, Clear, Remove Seed, Keep
+   Results, Hover-Vorschau, Dwell-Analyse) stichprobenartig unverändert.
+
+### Kurzanleitung: T10-Tests selbst bauen und starten
+
+```
+cmake -S C:\AI\CloudCompare -B C:\AI\CloudCompare\CloudCompare-build ^
+  -DCMAKE_PREFIX_PATH=C:\Qt\6.11.1\msvc2022_64 ^
+  -DPLUGIN_STANDARD_SEEDED_PLANE_TESTS=ON
+
+cmake --build C:\AI\CloudCompare\CloudCompare-build --config Release --parallel --target SeededPlanePluginTests
+```
+
+Das Test-Executable liegt danach unter
+`CloudCompare-build\plugins\core\Standard\SeededPlanePlugin\tests\Release\SeededPlanePluginTests.exe`.
+**Laufzeit-Stolperfalle:** `CCCoreLib.dll` (in diesem Fork gegen `Qt6Core.dll`/
+`Qt6Concurrent.dll` gelinkt, siehe Befunde) muss zusammen mit diesen beiden Qt-DLLs
+auf dem PATH liegen bzw. neben die `.exe` kopiert werden, sonst bricht der Start mit
+"DLL not found" ab (kein Testcode-Problem, reine Laufzeit-Pfadfrage):
+
+```
+copy C:\AI\CloudCompare\CloudCompare-build\libs\qCC_db\extern\CCCoreLib\Release\CCCoreLib.dll <exe-Ordner>
+copy C:\Qt\6.11.1\msvc2022_64\bin\Qt6Core.dll <exe-Ordner>
+copy C:\Qt\6.11.1\msvc2022_64\bin\Qt6Concurrent.dll <exe-Ordner>
+```
+
+Danach `SeededPlanePluginTests.exe` einfach ausführen; Ausgabe ist `[PASS]`/`[FAIL]`
+pro Testfall plus Summenzeile, Exitcode 0 bei Erfolg. Die Option ist unabhängig von
+`PLUGIN_STANDARD_SEEDED_PLANE` nutzbar (kein Qt-Header im Testcode, nur eine
+Laufzeit-DLL-Abhängigkeit von `CCCoreLib` selbst).
+
+### Befunde
+
+- **`CCCoreLib.dll` ist in diesem Fork nicht Qt-frei** (linkt gegen `Qt6Core.dll`,
+  `Qt6Concurrent.dll`, vermutlich für QtConcurrent-basierte Parallelisierung an anderer
+  Stelle in `CCCoreLib`) — widerspricht auf den ersten Blick der als "verbindlich"
+  dokumentierten Aussage "PlaneFitter/RegionGrower sind CC-/Qt-frei". Kein Widerspruch
+  bei genauerem Hinsehen: Diese Aussage bezieht sich auf den **Quellcode** von
+  `PlaneFitter`/`RegionGrower` (keine `ccXxx`/Qt-Header, kein Qt-Symbol referenziert) —
+  das stimmt weiterhin und wurde durch den erfolgreichen Test-Executable-Build ohne
+  ein einziges Qt-Include in `tests/*.cpp` bestätigt. Nur die **Laufzeit-Abhängigkeit**
+  der Bibliothek `CCCoreLib` selbst (in die `PlaneFitter.cpp`/`RegionGrower.cpp`
+  hineinkompiliert werden) zieht Qt-DLLs nach sich. Für T10 folgenlos (Test-Executable
+  läuft, sobald die Qt-DLLs neben der .exe liegen), aber wichtig für die
+  Wiederaufnahme: **"CC-/Qt-frei" gilt für den Quellcode/die Architektur, nicht für
+  die Laufzeit-Dependency-Chain von CCCoreLib.**
+- `CCCoreLib::DgmOctree` ist nicht kopier-/verschiebbar (enthält ein
+  `std::atomic<bool>`-Member) — Testcode muss den Octree in-place bauen
+  (`DgmOctree octree(&cloud); octree.build();`), keine Factory-Funktion mit
+  Rückgabe-by-value.
+- `CCCoreLib::PointCloud` (aus `PointCloud.h`) ist die richtige konkrete
+  `GenericIndexedCloudPersist`-Implementierung für synthetische Testwolken — kein
+  Grund, eine eigene Cloud-Klasse zu bauen (Hinweis aus dem Auftrag bestätigt).
+- `RegionGrower::grow()` verlangt mindestens 3 Seed-Punkte (früher Ausstieg bei
+  `seedPointIndices.size() < 3`, da `PlaneFitter::fitPlane()` ohnehin mindestens 3
+  Punkte braucht) — Tests müssen ein kleines Punkt-Patch (`seedPatch()`, Default 3×3)
+  statt eines Einzelpunkts als Seed übergeben.
+- Für das Flächenlimit (T9c) wurde bewusst **kein** Versuch unternommen, den
+  RegionGrower-internen Ebenen-Frame bit-genau mit `createPlaneEntity()`s
+  `ccGLMatrix::FromToRotation`-Konvention abzugleichen (das hätte eine Rodrigues-
+  Rotationsformel dupliziert, die einzige praktische Alternative wäre ein zusätzlicher
+  CC-Header-Import gewesen, was der Architekturregel "RegionGrower CC-frei halten"
+  widerspricht). Beide sind unabhängig konstruierte, aber gültige orthonormale
+  In-Ebene-Frames derselben Ebene — die projizierte Bounding-Box-*Fläche* der beiden
+  Frames kann sich um bis zu ~40% unterscheiden (Rotation der Achsen gegeneinander),
+  bei nicht-kreisförmigen Punktverteilungen. Für den praktischen Zweck (Nutzer gibt
+  eine ungefähre Flächen-Obergrenze vor) ausreichend, aber kein exaktes Versprechen,
+  dass die finale `ccPlane`-Fläche exakt dem Limit entspricht — bei Bedarf in einer
+  späteren Session durch eine gemeinsame Frame-Hilfsfunktion (CC-frei, in
+  `RegionGrower` implementiert und von `createPlaneEntity()` mitgenutzt) angleichen.
+- Build-Erkenntnis: `PLUGIN_STANDARD_SEEDED_PLANE_TESTS` funktioniert unabhängig von
+  `PLUGIN_STANDARD_SEEDED_PLANE`, da `libs/` (inkl. `CCCoreLib`) immer prozessiert wird,
+  unabhängig von Plugin-Flags — kein `AddPlugin()`-Aufruf oder Qt-MOC-Infrastruktur
+  nötig für das Test-Target.
+
+### Offen
+
+- **T9-Checkliste oben (5 Punkte) — komplett unvalidiert**, höchste Priorität für die
+  nächste Session.
+- Frame-Diskrepanz zwischen `RegionGrower`s Flächenberechnung und
+  `createPlaneEntity()`s tatsächlicher `ccPlane`-Ausdehnung (siehe Befunde) — kein
+  Blocker, aber Kandidat für spätere Angleichung, falls Nutzer eine exaktere
+  Flächen-Entsprechung braucht.
+- T10b (Dwell-Warnschwellen aus T5 als Testfall #7) nicht umgesetzt — laut Auftrag nur
+  bei Restbudget > 20 % vorgesehen, aus Vorsicht in dieser Session nicht begonnen.
+  `kDwellRmsWarningFactor`/`kDwellEigenRatioWarningThreshold` bleiben ungetunt.
+
+### Nächster Schritt
+
+1. **Sofort:** T9-Checkliste oben durchgehen (Build + qCC), besonders Punkt 1
+   (Kantentest) und Punkt 3 (Idempotenz) — das sind die beiden Punkte mit dem höchsten
+   Risiko für stille Fehler.
+2. Falls Checkliste durchläuft: T10b (Dwell-Warnschwellen-Tests) als kleiner
+   Nachfolge-Task, dann Warnschwellen-Tuning testgestützt statt manuell.
+3. Danach: nächster Roadmap-Punkt laut `projectPlan.md` "Später"-Abschnitt
+   (SurfaceModel/Batch-Auswertung oder Pinsel-Selektion) — noch nicht als konkreter
+   Task spezifiziert, vorher neu planen.
+
+---
+
 ## Eintrag 2026-07-03 — Validierung der Batch-Session + Planung T9/T10 (kein Code geändert)
 
 ### Erledigt
