@@ -16,8 +16,6 @@
 #include <ccProgressDialog.h>
 #include <ccSphere.h>
 
-#include <ReferenceCloud.h>
-
 #include <QMainWindow>
 
 #include <algorithm>
