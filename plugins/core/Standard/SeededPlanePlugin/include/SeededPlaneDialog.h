@@ -59,6 +59,7 @@ public:
 signals:
 	void captureSeedRequested();
 	void runFitForAllSeedsRequested();
+	void refitAllSeedsRequested();
 	void clearSeedsRequested();
 	void removeSeedRequested(int seedId);
 	void keepResultsRequested();
@@ -81,6 +82,7 @@ private:
 	QLabel* m_lastUsedNormalDistanceLabel;
 	QPushButton* m_captureButton;
 	QPushButton* m_runFitButton;
+	QPushButton* m_refitAllButton;
 	QPushButton* m_clearSeedsButton;
 	QPushButton* m_removeSeedButton;
 	QPushButton* m_keepResultsButton;

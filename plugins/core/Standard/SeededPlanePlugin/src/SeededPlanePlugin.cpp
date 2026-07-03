@@ -19,6 +19,7 @@
 #include <QMainWindow>
 
 #include <algorithm>
+#include <cmath>
 
 namespace
 {
@@ -126,6 +127,7 @@ void SeededPlanePlugin::ensureDialog()
 
 	connect(m_dialog, &SeededPlaneDialog::captureSeedRequested, this, &SeededPlanePlugin::startSeedCapture);
 	connect(m_dialog, &SeededPlaneDialog::runFitForAllSeedsRequested, this, &SeededPlanePlugin::runFitForAllSeeds);
+	connect(m_dialog, &SeededPlaneDialog::refitAllSeedsRequested, this, &SeededPlanePlugin::refitAllSeeds);
 	connect(m_dialog, &SeededPlaneDialog::clearSeedsRequested, this, &SeededPlanePlugin::clearSeeds);
 	connect(m_dialog, &SeededPlaneDialog::removeSeedRequested, this, &SeededPlanePlugin::removeSeed);
 	connect(m_dialog, &SeededPlaneDialog::keepResultsRequested, this, &SeededPlanePlugin::keepResults);
@@ -561,21 +563,66 @@ std::vector<CCVector3> SeededPlanePlugin::captureSeedFromAnchorPoint(ccPointClou
 
 void SeededPlanePlugin::runFitForAllSeeds()
 {
+	runFitForAllSeedsImpl(false);
+}
+
+void SeededPlanePlugin::refitAllSeeds()
+{
+	runFitForAllSeedsImpl(true);
+}
+
+void SeededPlanePlugin::runFitForAllSeedsImpl(bool forceRefit)
+{
 	if (m_seedManager.seeds().empty())
 	{
 		ccLog::Warning("[SeededPlanePlugin] No seeds captured yet.");
 		return;
 	}
 
+	const std::vector<FittedPlane> previousPlanes = m_fittedPlanes;
 	m_fittedPlanes.clear();
 	m_fittedPlanes.reserve(m_seedManager.seeds().size());
-	clearPlaneResults();
 
 	const bool regionGrowing = m_dialog && m_dialog->regionGrowingEnabled();
 	double appliedNormalDistance = 0.0;
+	int fittedCount = 0;
+	int skippedCount = 0;
 
 	for (SeedRegion& seed : m_seedManager.seeds())
 	{
+		const double configuredGrowthRadius = m_dialog ? m_dialog->regionGrowingGrowthRadius() : 0.0;
+		const double effectiveGrowthRadius = m_dialog
+			? (configuredGrowthRadius > 0.0 ? configuredGrowthRadius : m_dialog->seedRadius())
+			: 0.0;
+		const double configuredNormalDistance = m_dialog ? m_dialog->regionGrowingMaxNormalDistance() : 0.0;
+		const double configuredMaxArea = m_dialog ? m_dialog->regionGrowingMaxArea() : 0.0;
+		const double configuredMaxAngle = m_dialog ? m_dialog->regionGrowingMaxNormalAngleDeg() : 0.0;
+
+		auto sameDouble = [](double a, double b)
+		{
+			return std::abs(a - b) <= 1.0e-12 * std::max({ 1.0, std::abs(a), std::abs(b) });
+		};
+		const bool paramsMatch = seed.fitParameters.valid
+			&& seed.fitParameters.regionGrowingEnabled == regionGrowing
+			&& (!regionGrowing
+				|| (sameDouble(seed.fitParameters.growthRadius, effectiveGrowthRadius)
+					&& sameDouble(seed.fitParameters.maxArea, configuredMaxArea)
+					&& sameDouble(seed.fitParameters.maxNormalAngleDeg, configuredMaxAngle)
+					&& ((configuredNormalDistance <= 0.0 && seed.fitParameters.normalDistanceAuto)
+						|| (configuredNormalDistance > 0.0 && !seed.fitParameters.normalDistanceAuto
+							&& sameDouble(seed.fitParameters.effectiveNormalDistance, configuredNormalDistance)))));
+
+		const auto previousPlaneIt = std::find_if(previousPlanes.begin(), previousPlanes.end(),
+			[&seed](const FittedPlane& plane) { return plane.seedId == seed.id && plane.valid; });
+		if (!forceRefit && seed.fitted && paramsMatch
+			&& previousPlaneIt != previousPlanes.end()
+			&& m_planeEntitiesBySeed.find(seed.id) != m_planeEntitiesBySeed.end())
+		{
+			m_fittedPlanes.push_back(*previousPlaneIt);
+			++skippedCount;
+			continue;
+		}
+
 		// T9(d): always restart from the original captured region rather than a previously
 		// grown one, so repeated "Run Fit" calls are idempotent instead of compounding growth.
 		seed.points = seed.originalPoints;
@@ -583,13 +630,20 @@ void SeededPlanePlugin::runFitForAllSeeds()
 
 		FittedPlane plane = m_planeFitter.fitPlane(seed.id, seed.points);
 		seed.fitted = true;
+		SeedFitParameters usedParameters;
+		usedParameters.valid = false;
+		usedParameters.regionGrowingEnabled = regionGrowing;
+		usedParameters.normalDistanceAuto = regionGrowing && configuredNormalDistance <= 0.0;
+		usedParameters.growthRadius = regionGrowing ? effectiveGrowthRadius : 0.0;
+		usedParameters.maxArea = regionGrowing ? configuredMaxArea : 0.0;
+		usedParameters.maxNormalAngleDeg = regionGrowing ? configuredMaxAngle : 0.0;
+		bool growingParametersApplied = !regionGrowing;
 
 		if (plane.valid && regionGrowing && m_selectedCloud && ensureCloudOctree(m_selectedCloud))
 		{
 			RegionGrowingParams params;
-			const double growthRadius = m_dialog->regionGrowingGrowthRadius();
-			params.growthRadius = growthRadius > 0.0 ? growthRadius : m_dialog->seedRadius();
-			params.maxNormalDistance = m_dialog->regionGrowingMaxNormalDistance();
+			params.growthRadius = effectiveGrowthRadius;
+			params.maxNormalDistance = configuredNormalDistance;
 			if (params.maxNormalDistance <= 0.0)
 			{
 				// Auto default: at least twice the initial (unfitted) RMS, with a small
@@ -597,13 +651,15 @@ void SeededPlanePlugin::runFitForAllSeeds()
 				// to (near) zero and immediately halt growth.
 				params.maxNormalDistance = std::max(2.0 * plane.rmsError, 1.0e-6);
 			}
-			params.maxArea = m_dialog->regionGrowingMaxArea();
-			params.maxNormalAngleDeg = m_dialog->regionGrowingMaxNormalAngleDeg();
+			params.maxArea = configuredMaxArea;
+			params.maxNormalAngleDeg = configuredMaxAngle;
+			usedParameters.effectiveNormalDistance = params.maxNormalDistance;
 			// params.maxPoints keeps its struct default as an internal safety net only (T9:
 			// no longer user-configurable, maxArea is the growth limit users tune).
 
 			ccOctree::Shared octree = m_selectedCloud->getOctree();
 			RegionGrowingResult grown = m_regionGrower.grow(octree.data(), seed.id, seed.pointIndices, params);
+			growingParametersApplied = true;
 
 			if (grown.finalFit.valid && grown.points.size() > seed.points.size())
 			{
@@ -625,6 +681,15 @@ void SeededPlanePlugin::runFitForAllSeeds()
 				}
 			}
 		}
+		else if (regionGrowing)
+		{
+			usedParameters.effectiveNormalDistance = configuredNormalDistance;
+		}
+
+		usedParameters.valid = plane.valid && growingParametersApplied;
+		seed.fitParameters = usedParameters;
+		removePlaneResult(seed.id);
+		++fittedCount;
 
 		m_fittedPlanes.push_back(plane);
 
@@ -673,6 +738,10 @@ void SeededPlanePlugin::runFitForAllSeeds()
 		m_dialog->setLastUsedNormalDistance(appliedNormalDistance);
 	}
 
+	ccLog::Print(QString("[SeededPlanePlugin] Fit complete: fitted %1, skipped %2.")
+		.arg(fittedCount)
+		.arg(skippedCount));
+
 	refreshDialog();
 }
 
@@ -707,6 +776,26 @@ void SeededPlanePlugin::clearPlaneResults()
 
 	m_planeResultsRoot = nullptr;
 	m_planeEntitiesBySeed.clear();
+}
+
+void SeededPlanePlugin::removePlaneResult(int seedId)
+{
+	auto planeIt = m_planeEntitiesBySeed.find(seedId);
+	if (planeIt == m_planeEntitiesBySeed.end())
+	{
+		return;
+	}
+
+	if (m_app)
+	{
+		m_app->removeFromDB(planeIt->second, true);
+	}
+	m_planeEntitiesBySeed.erase(planeIt);
+
+	if (m_planeResultsRoot && m_planeResultsRoot->getChildrenNumber() == 0)
+	{
+		clearPlaneResults();
+	}
 }
 
 void SeededPlanePlugin::removeSeed(int seedId)

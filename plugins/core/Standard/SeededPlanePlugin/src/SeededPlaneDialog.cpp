@@ -25,6 +25,7 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 	, m_lastUsedNormalDistanceLabel(new QLabel(this))
 	, m_captureButton(new QPushButton(tr("Capture Seed"), this))
 	, m_runFitButton(new QPushButton(tr("Run Fit For All Seeds"), this))
+	, m_refitAllButton(new QPushButton(tr("Refit All"), this))
 	, m_clearSeedsButton(new QPushButton(tr("Clear Seeds"), this))
 	, m_removeSeedButton(new QPushButton(tr("Remove Seed"), this))
 	, m_keepResultsButton(new QPushButton(tr("Keep Results"), this))
@@ -116,6 +117,7 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 	auto* buttonLayout = new QHBoxLayout();
 	buttonLayout->addWidget(m_captureButton);
 	buttonLayout->addWidget(m_runFitButton);
+	buttonLayout->addWidget(m_refitAllButton);
 	buttonLayout->addWidget(m_clearSeedsButton);
 	buttonLayout->addWidget(m_removeSeedButton);
 	buttonLayout->addWidget(m_keepResultsButton);
@@ -130,6 +132,7 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 
 	connect(m_captureButton, &QPushButton::clicked, this, &SeededPlaneDialog::captureSeedRequested);
 	connect(m_runFitButton, &QPushButton::clicked, this, &SeededPlaneDialog::runFitForAllSeedsRequested);
+	connect(m_refitAllButton, &QPushButton::clicked, this, &SeededPlaneDialog::refitAllSeedsRequested);
 	connect(m_clearSeedsButton, &QPushButton::clicked, this, &SeededPlaneDialog::clearSeedsRequested);
 	connect(m_removeSeedButton, &QPushButton::clicked, this, &SeededPlaneDialog::onRemoveSeedClicked);
 	connect(m_keepResultsButton, &QPushButton::clicked, this, &SeededPlaneDialog::keepResultsRequested);

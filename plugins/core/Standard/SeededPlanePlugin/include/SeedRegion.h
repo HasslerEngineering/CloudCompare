@@ -6,6 +6,17 @@
 
 #include <vector>
 
+struct SeedFitParameters
+{
+	bool valid = false;
+	bool regionGrowingEnabled = false;
+	bool normalDistanceAuto = false;
+	double effectiveNormalDistance = 0.0;
+	double growthRadius = 0.0;
+	double maxArea = 0.0;
+	double maxNormalAngleDeg = 0.0;
+};
+
 struct SeedRegion
 {
 	int id = -1;
@@ -18,4 +29,5 @@ struct SeedRegion
 	std::vector<CCVector3> originalPoints;
 	std::vector<unsigned> originalPointIndices;
 	bool fitted = false;
+	SeedFitParameters fitParameters;
 };
