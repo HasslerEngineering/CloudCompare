@@ -294,7 +294,7 @@ verwendeten Growing-Parameter. Der aktuelle Results-Root trägt ebenfalls `Seede
 und `KeptIndex` hinzu. Umsetzung basiert direkt auf `ccObject::setMetaData(QVariantMap, true)`,
 also ohne Namensparser und ohne Kopplung an ein künftiges Folge-Plugin.
 
-### T16 — Klick-vs-Drag: kein Seed bei Rotations-Drag — ✅ IMPLEMENTIERT (2026-07-04, Build grün; manuelle qCC-Validierung ausstehend)
+### T16 — Klick-vs-Drag: kein Seed bei Rotations-Drag — ✅ ERLEDIGT (2026-07-04, in qCC validiert)
 Vor der Implementierung wird das tatsächliche Emissionsverhalten von
 `ccGLWindowInterface::leftButtonClicked` einschließlich vorhandener Drag-Unterdrückung und
 verfügbarer Press-/Release-/Move-Signale im Core verifiziert. Der Fix bleibt plugin-seitig:
@@ -305,7 +305,7 @@ bleiben unverändert.
 Linksbewegung ab `QApplication::startDragDistance()`; erst `buttonReleased()` erzeugt den
 Seed an der Press-Position. Der Pending-Zustand wird bei Capture-Start und -Ende verworfen.
 
-### T17 — Kontinuierlicher Capture-Modus + ESC-Leiter — ✅ IMPLEMENTIERT (2026-07-04, Build grün; manuelle qCC-Validierung ausstehend)
+### T17 — Kontinuierlicher Capture-Modus + ESC-Leiter — ✅ ERLEDIGT (2026-07-04, in qCC validiert)
 Capture bleibt nach jedem Seed aktiv und der Capture-Button wird zum Start/Stop-Toggle.
 ESC beendet im aktiven Capture-Modus nur den Modus und räumt Interaktionsmodus, Preview und
 Dwell-Timer auf; außerhalb des Modus schließt ESC das Tool. Dialog-ESC und GL-Fokus werden
@@ -319,6 +319,25 @@ ESC sowie ein am zuletzt verwendeten GL-Widget installierter Event-Filter bilden
 zweistufige ESC-Leiter auch bei unverändertem GL-Fokus ab; der Filter bleibt deshalb bis zum
 Tool-Schließen installiert. Der gemeinsame Close-Finalizer aktualisiert Fits inkrementell,
 keept den aktuellen Results-Root und räumt Seeds, Marker, Seed-SF sowie Undo vollständig auf.
+**Validierungsbefunde:** Nach einem Undo-Klick verschwindet der Dialog optisch und wird erst
+nach einem App-Fokuswechsel wieder sichtbar (T18). Außerdem wurden nach erneutem Plugin-Start
+und anschließendem Speichern einmalig doppelte gefittete Ebenen beobachtet; der Befund war
+bisher nicht reproduzierbar und wird in T19 über den Wiederöffnungs-/Instanzpfad untersucht.
+
+### T18 — Dialog nach Undo verdeckt/verschwunden
+Den Undo-Pfad einschließlich Snapshot-Rebuild, DB-/Redraw-Aufrufen und Dialogzustand vor
+und nach dem Rebuild untersuchen. Window-Parent/-Flags und `isVisible()` verifizieren; die
+Arbeitshypothese einer reinen Z-Order-Verdeckung nicht ungeprüft übernehmen. Minimaler Fix
+entsprechend dem Befund, ohne Timer oder Polling. Undo, Clear+Undo und Undo im Capture-Modus
+müssen den Dialog durchgehend sichtbar und bedienbar lassen; T17s ESC-Leiter bleibt intakt.
+
+### T19 — Single-Instance-Guard + Duplikat-Pfad schließen
+Den heutigen `doAction()`-/`ensureDialog()`-Pfad bei bereits offenem Tool und den gemeldeten
+Duplikatpfad explizit analysieren und soweit lokal möglich reproduzieren. Wiederholtes
+Auslösen der Plugin-Action darf keine zweite Dialog-/State-Instanz erzeugen, sondern muss
+den bestehenden Dialog mit unverändertem Seed-/Result-/Undo-Zustand per `raise()` und
+`activateWindow()` nach vorn holen. Zu jedem Zeitpunkt existieren höchstens ein vom Plugin
+verwalteter Results-Root und ein Undo-Stack.
 
 ### Später (eigene Meilensteine, erst nach T0–T7 planen)
 - **SurfaceModel / Verschnitt / RelationGraph als eigenes künftiges Plugin:** Der

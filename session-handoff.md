@@ -6,6 +6,28 @@ Roadmap: `projectPlan.md` · Agentenregeln: `AGENTS.md`
 
 ---
 
+## Eintrag 2026-07-04 — Doku-Sync vor T18/T19
+
+### Erledigt
+- T16 und T17 nach manueller qCC-Abnahme als erledigt markiert.
+- Zwei Validierungsbefunde aufgenommen: Dialog nach Undo optisch verdeckt bis zum
+  App-Fokuswechsel; einmalig doppelte Fit-Ebenen nach erneutem Plugin-Start und Speichern,
+  bislang nicht reproduziert.
+- T18 (Undo/Dialog-Z-Order) und T19 (Single-Instance-/Duplikatpfad) in die Roadmap
+  aufgenommen.
+
+### Validiert
+- Reiner Dokumentationsnachzug auf Basis der qCC-Abnahme durch Johannes.
+
+### Offen
+- T18 analysieren, minimal beheben, bauen und separat committen; danach T19.
+
+### Nächster Schritt
+- Im T18-Undo-Pfad Dialogsichtbarkeit, Window-Flags/-Parent und potenziell aktivierende
+  DB-/Redraw-Aufrufe vor jeder Änderung verifizieren.
+
+---
+
 ## Eintrag 2026-07-04 — Batch-Session: Doku-Sync + T16 + T17
 
 ### Erledigt
