@@ -6,6 +6,97 @@ Roadmap: `projectPlan.md` · Agentenregeln: `AGENTS.md`
 
 ---
 
+## Eintrag 2026-07-04 — Einzeltask-Session T20
+
+### Erledigt
+- Schritt 0: T18/T19 nach manueller qCC-Abnahme durch Johannes als erledigt markiert.
+  Duplikat-Rätsel aus T19 geklärt (Ursache: Semantik-Konflikt T6b × T17, nicht
+  Dialog-Instanzen) und in der Roadmap dokumentiert. T20 spezifiziert und aufgenommen.
+  Commit `cbada92c`.
+- T20: `runFitForAllSeedsImpl()` bekommt den neuen Parameter `onlyResultlessSeeds`
+  (Default `false`, ändert keinen bestehenden Aufrufer). Ist er `true` (nur vom T17-
+  Close-Pfad genutzt), reduziert sich die Skip-Bedingung auf `seed.fitted` allein —
+  `paramsMatch` und der `m_planeEntitiesBySeed`-Lookup entfallen für diesen Modus
+  komplett. Die Buttons "Update Fits"/"Refit All" laufen unverändert über die alte
+  Bedingung. `finalizeAndClose()` ruft jetzt `runFitForAllSeedsImpl(false,
+  /*onlyResultlessSeeds=*/true)`. Commit `25e69e53`.
+
+### Automatisch validiert
+- `SeededPlanePlugin`-Release-Target nach T20 grün gebaut.
+- `SeededPlanePluginTests.exe` erneut ausgeführt (Regressionscheck, da `PlaneFitter`/
+  `RegionGrower` von T20 nicht berührt werden): weiterhin 10/10 grün.
+
+### Befunde — T11 × Keep-Interaktion (Kern des Duplikat-Rätsels)
+- **`keepResults()` (T6b) berührt die T11-Fit-Zustände nicht:** Es setzt nur
+  `m_planeResultsRoot = nullptr` und leert `m_planeEntitiesBySeed`
+  (`SeededPlanePlugin.cpp`, `keepResults()`). `seed.fitted`, `seed.fitParameters`
+  (beide T11, pro Seed in `SeedRegion`) und das Plugin-Member `m_fittedPlanes` bleiben
+  nach Keep unverändert stehen — aus fachlicher Sicht korrekt (die Seeds *haben*
+  weiterhin ein gültiges Ergebnis, es gehört dem Plugin nur nicht mehr).
+- **Die alte Skip-Bedingung in `runFitForAllSeedsImpl()` verwechselte "hat Ergebnis" mit
+  "Plugin trackt eine lebende Entity dafür":** Sie verlangte zusätzlich zu
+  `seed.fitted && paramsMatch`, dass `m_planeEntitiesBySeed.find(seed.id)` einen Treffer
+  liefert. Nach Keep ist diese Map für **alle** Seeds leer, obwohl deren Ergebnisse
+  weiterhin im Baum sichtbar sind (nur eben umbenannt und aus der Plugin-Verwaltung
+  entlassen). Der T17-Close-Pfad interpretierte das als "alle Seeds ergebnislos" und
+  fittete sie komplett neu — daraus entstand der zweite, identische Ebenensatz.
+- **Zwei fachlich unterschiedliche Fragen wurden über dieselbe Bedingung beantwortet:**
+  (a) "Muss dieser Seed für die Buttons Update-Fits/Refit-All neu gefittet werden?"
+  (Antwort hängt an `paramsMatch` und Entity-Tracking, weil diese Buttons aktualisierte
+  Parameter tatsächlich anwenden sollen) vs. (b) "Braucht dieser Seed beim Schließen
+  überhaupt einen ersten Fit?" (Antwort hängt nur an `seed.fitted`, weil der Close-Pfad
+  laut T20-Design-Entscheidung explizit KEINE Parameteränderungen mehr nachziehen soll).
+  T20 trennt beide Fragen über den neuen Modus-Parameter, statt eine dritte Bedingung in
+  dieselbe Fallunterscheidung zu quetschen.
+- **`m_fittedPlanes` (Member) ist der Schlüssel zur Lösung:** Es überlebt `keepResults()`
+  unverändert und enthält weiterhin die zuletzt gültige `FittedPlane` pro Seed-ID. Der
+  neue `onlyResultlessSeeds`-Zweig nutzt exakt dieselbe `previousPlaneIt`-Suche wie der
+  alte Skip-Pfad, nur ohne die zusätzlichen (für diesen Zweck irreführenden) Bedingungen
+  — kein neuer Zustand, keine zweite Datenstruktur nötig (Vorgabe "kein paralleles
+  Flag-System" eingehalten).
+- **Warum die T19-Analyse trotzdem korrekt bleibt:** T19 hatte den Zwei-Dialog-Pfad über
+  `doAction()`/`ensureDialog()` untersucht und widerlegt — das ist ein komplett anderer
+  Mechanismus als der hier gefundene. Beide Befunde schließen sich nicht gegenseitig aus;
+  das Duplikat entstand ausschließlich im Fit-/Keep-Zustand einer einzigen Plugin-Instanz,
+  nie durch eine zweite Instanz.
+
+### Offen
+- **T20 ist noch nicht manuell in der installierten qCC-Instanz validiert** — siehe
+  Prüfliste unten.
+- `finalizeAndClose()` ruft `pushUndoSnapshot()` weiterhin unverändert am Anfang von
+  `runFitForAllSeedsImpl()` (auch im `onlyResultlessSeeds`-Modus) — harmlos, da
+  `m_undoStack.clear()` direkt danach im Close-Pfad läuft, aber technisch unnötige Arbeit.
+  Nicht behoben (Regel "minimal-invasiv", kein Scope-Creep über die Akzeptanzkriterien
+  hinaus).
+
+### Kompakte qCC-Prüfliste für Johannes (entlang der vier T20-Akzeptanzfälle)
+1. **Kern-Reproduktion (muss jetzt verschwunden sein):** Mehrere Seeds fitten (Update
+   Fits), "Keep Results" klicken, Tool schließen — einmal über ESC-ESC, einmal separat
+   über X (neu öffnen dazwischen). In beiden Fällen: genau EIN Ebenensatz im Baum (der
+   gekeepte), kein zweiter "SeededPlane Results (kept #…)"-Knoten, keine Log-Zeile über
+   erneutes Fitten der bereits gekeepten Seeds.
+2. **Neuer Seed nach Keep:** Fitten → Keep → einen weiteren Seed setzen (nicht fitten) →
+   Schließen. Der gekeepte Satz bleibt unverändert (Anzahl Ebenen, Namen); ein neuer
+   Results-Knoten entsteht und enthält ausschließlich die Ebene des neuen Seeds.
+3. **Parameteränderung ohne Update Fits:** Fitten → im Dialog einen Region-Growing-
+   Parameter ändern (z. B. Growth Radius) → "Update Fits" NICHT klicken → Schließen.
+   Die sichtbaren Ebenen entsprechen exakt dem Stand vor der Parameteränderung; kein
+   Refit mit den neuen Werten.
+4. **Normalfall ohne Keep:** Fitten → direkt schließen (kein Keep dazwischen). Verhalten
+   wie bisher: ein Ebenensatz entsteht/bleibt bestehen und wird beim Schließen gekeept.
+5. **Regression:** T17-ESC-Leiter (Capture-Stop vs. Tool-Schließen) weiterhin korrekt;
+   T13-Undo weiterhin funktionsfähig; T11 "Update Fits" (überspringt unveränderte Seeds)
+   und "Refit All" (erzwingt alle) unverändert; T19-Guard (zweites Öffnen der Action holt
+   denselben Dialog nach vorn, kein neuer State) weiterhin korrekt.
+
+### Nächster Schritt
+- Johannes validiert T20 anhand der Prüfliste oben (Punkt 1 ist der eigentliche
+  Regressionsnachweis für das gemeldete Duplikat-Problem).
+- Bei bestandener Abnahme: nächster Roadmap-Punkt laut `projectPlan.md` Abschnitt 4
+  "Später" (SurfaceModel/Batch-Auswertung oder Pinsel-Selektion) — noch nicht spezifiziert.
+
+---
+
 ## Eintrag 2026-07-04 — Batch-Session: T18 + T19
 
 ### Erledigt
