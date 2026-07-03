@@ -6,11 +6,46 @@ Roadmap: `projectPlan.md` · Agentenregeln: `AGENTS.md`
 
 ---
 
+## Eintrag 2026-07-03 — Schritt 0: Doku-Sync nach manueller qCC-Abnahme von T11/T12/T13
+
+### Erledigt
+- `projectPlan.md` und `session-handoff.md` auf den tatsächlichen Abnahmestand gebracht.
+- T11, T12 und T13 als manuell in qCC validiert markiert.
+- Neue Folge-Tasks T14 (Production UI Cleanup) und T15 (Plane Result Metadata) in die
+  Roadmap aufgenommen.
+- Architektur-/Später-Teil präzisiert: Verschnitt/RelationGraph voraussichtlich als
+  eigenes Folge-Plugin; SeededPlanePlugin und qRANSAC_SD sind nur Zulieferer planarer
+  Entitäten, das spätere Plugin konsumiert diese quellenagnostisch und ohne Kopplung an
+  SeededPlane-interne Datenstrukturen.
+
+### Validiert
+- Keine neue Code-Validierung; dies ist reiner Doku-Nachzug auf Basis der bereits
+  erfolgten manuellen qCC-Abnahme durch Johannes.
+
+### Befunde
+- T11 ist fachlich korrekt validiert, aber die UI-Sprache war missverständlich:
+  "Run Fit For All Seeds" suggeriert Voll-Refit, obwohl der normale Lauf seit T11 nur
+  neue/geänderte Seeds aktualisiert und unveränderte Ergebnisse behält. T14 bereinigt
+  Button- und Statustexte.
+- Praxiswert für "Max. Normal Angle": Auf glatten Holzflächen mit SLAM-/MLS-Rundung kann
+  deutlich strenger als der Default sinnvoll sein; **5°** war im aktuellen Fall passend.
+- Erfasster Scanner-/Filter-Kontext der Validierung: SLAM-Scanner ungefähr ±1,5 cm
+  Ungenauigkeit; MLS-Filter mit 5 cm Suchradius, voraussichtlich hätten 3 cm gereicht.
+
+### Offen
+- Nächster Implementierungsschritt ist T14, danach T15, jeweils mit eigenem Commit und
+  grünem Build.
+
+### Nächster Schritt
+- T14 gemäß aktualisierter Roadmap umsetzen; danach Build, Commit, Handoff aktualisieren.
+
+---
+
 ## Eintrag 2026-07-03 — Batch-Session: T12 + T11 + T13 + T10b
 
 **Wichtig:** Alle vier Tasks wurden einzeln committet und ihre betroffenen Targets nach
-jedem Task grün gebaut. Die manuelle qCC-Validierung von T12/T11/T13 ist gesammelt
-ausstehend; T10b und die T12-Algorithmik sind automatisch abgedeckt.
+jedem Task grün gebaut. **T11, T12 und T13 sind inzwischen manuell in qCC abgenommen.**
+T10b und die T12-Algorithmik sind automatisch abgedeckt.
 
 ### Erledigt
 
@@ -47,6 +82,20 @@ ausstehend; T10b und die T12-Algorithmik sind automatisch abgedeckt.
   Task-relevanten Targets wurden danach gezielt grün gebaut; laufende Benutzerprozesse
   wurden nicht ungefragt beendet.
 
+### Manuell in qCC validiert (nachträglich abgenommen)
+
+- T11: Inkrementelles Update funktioniert fachlich korrekt; der einzige fachliche Befund
+  war missverständliche UI-Sprache. "Run Fit For All Seeds" klingt nach Voll-Refit, obwohl
+  der normale Lauf nur neue/geänderte Seeds aktualisiert und unveränderte Ergebnisse
+  behält.
+- T12: Wachstumsgates funktionieren im Zielkontext; auf glatten Holzflächen mit
+  SLAM-/MLS-Rundung war ein deutlich strengerer Wert als der Default sinnvoll, konkret
+  **Max. Normal Angle = 5°**.
+- T12 Kontextnotiz zur Datengrundlage: SLAM-Scanner ungefähr ±1,5 cm Ungenauigkeit;
+  MLS-Filter lief mit 5 cm Suchradius, vermutlich wären 3 cm ausreichend gewesen.
+- T13: Clear-Schutz und Snapshot-Undo wurden im qCC-Workflow bestätigt; kein zusätzlicher
+  fachlicher Befund über die bereits dokumentierte Funktion hinaus.
+
 ### Kombinierte manuelle Prüf-Checkliste (qCC)
 
 1. T12 Nutzer-Reproduktion: Schnittlinie zweier deutlich unterschiedlich orientierter
@@ -73,8 +122,10 @@ ausstehend; T10b und die T12-Algorithmik sind automatisch abgedeckt.
 
 ### Offen / nächster Schritt
 
-- Obige 10 qCC-Punkte manuell durchführen; besonders T12 Punkt 1/2 und der vollständige
-  Visual-Rebuild nach T13 Clear/Undo.
+- T14 (Production UI Cleanup): UI-Sprache an T11 anpassen, Debug-Tabelle einklappen,
+  Dialog kompakter machen, Dwell-Hinweis beruhigen.
+- T15 (Plane Result Metadata): stabiles namespaced Metadata-Schema auf Ergebnis-Planes und
+  Results-Root, inklusive Keep-Results- und Undo/Rebuild-Pfaden.
 - Für einen global grünen ALL-Build ggf. laufende qCC/ccViewer-Instanzen schließen und das
   dokumentierte Build+Install-Recipe erneut ausführen. Kein weiterer Feature-Task begonnen.
 

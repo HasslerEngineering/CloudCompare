@@ -1,6 +1,6 @@
 # Projektplan: SeededPlanePlugin für CloudCompare
 
-Stand: 2026-07-03 (nach Validierung T6/T6b/T7) · Ersetzt das alte Handoff-Dokument aus der ExamplePlugin-Phase (obsolet).
+Stand: 2026-07-03 (nach Validierung T11/T12/T13 und Planung T14/T15) · Ersetzt das alte Handoff-Dokument aus der ExamplePlugin-Phase (obsolet).
 
 ---
 
@@ -227,16 +227,20 @@ fehl, wenn man eine Schwelle absichtlich verstellt (kurzer Negativ-Nachweis im H
 **Zweck:** Schwellen-Tuning und künftige Algorithmus-Änderungen ohne manuelle
 qCC-Validierungsrunden — der Mensch ist aktuell der Flaschenhals, nicht die Agent-Kapazität.
 
-### T11 — Inkrementelles Fitten — ✅ IMPLEMENTIERT (manuelle qCC-Validierung ausstehend)
+### T11 — Inkrementelles Fitten — ✅ ERLEDIGT (2026-07-03, in qCC validiert)
 `SeedRegion` speichert nach einem erfolgreichen Fit die effektiv verwendeten Parameter:
 Normalabstand, Wachstumsradius, Flächenlimit, Winkel-Gate und Growing an/aus. "Run Fit For
 All Seeds" überspringt Seeds mit gültigem Ergebnis und unveränderten Parametern; alle
 anderen werden gemäß T9-Idempotenz von ihrer Original-Region aus neu gefittet. Ergebnis-
 Ebenen übersprungener Seeds bleiben unangetastet: Replace-Semantik gilt pro Seed über die
 vorhandene `seedId → ccPlane*`-Map, nicht mehr pauschal für den Results-Knoten. Neuer Button
-"Refit All" erzwingt die Neuberechnung aller Seeds. Log-Ausgabe: "fitted N, skipped M".
+"Refit All" erzwingt die Neuberechnung aller Seeds.
+**Validierungsbefund:** Die Logik funktioniert fachlich wie beabsichtigt (nur neue/geänderte
+Seeds werden aktualisiert, unveränderte Ergebnisse bleiben erhalten). Der UI-Text
+"Run Fit For All Seeds" bzw. die Sprachregel "fitted N, skipped M" ist dafür aber irreführend
+und wird in T14 auf "Update Fits" / "updated N, kept M" bereinigt.
 
-### T12 — Wachstums-Gates gegen Schnittlinien-Kriechen — ✅ IMPLEMENTIERT (10/10 Tests grün, manuelle qCC-Validierung ausstehend)
+### T12 — Wachstums-Gates gegen Schnittlinien-Kriechen — ✅ ERLEDIGT (2026-07-03, 10/10 Tests grün und in qCC validiert)
 Beim Expandieren eines Front-Punkts wird dessen ohnehin abgefragte Kugelnachbarschaft genau
 einmal per Patch-PCA (`PlaneFitter`) geprüft. Expansion nur, wenn der orientierungsfreie
 Winkel zwischen Patch- und Regionsnormale höchstens `maxNormalAngleDeg` beträgt (Dialog,
@@ -245,8 +249,12 @@ orientierten Planaritätsschwelle entspricht. Patches mit weniger als 3 Punkten 
 das Gate nicht; keine PCA pro Kandidat. `RegionGrower` bleibt CC-/Qt-frei. Tests: Fall 7
 zwei sich mit 60° schneidende Ebenen ohne Übertritt; Fall 8 ein 170°-Knick, mit Gate
 getrennt und mit 0°-Gate zusammengewachsen, inklusive Negativ-Nachweis.
+**Praxisbefund:** Auf glatten Holzflächen mit SLAM-/MLS-Rundung kann ein deutlich strengerer
+Wert als der Default sinnvoll sein; im validierten Fall war **5°** für "Max. Normal Angle"
+passend. Kontext der Testdaten: SLAM-Scanner ungefähr ±1,5 cm Ungenauigkeit; MLS-Filter mit
+5 cm Suchradius, wobei 3 cm vermutlich ebenfalls gereicht hätten.
 
-### T13 — Clear-Schutz und Snapshot-Undo — ✅ IMPLEMENTIERT (manuelle qCC-Validierung ausstehend)
+### T13 — Clear-Schutz und Snapshot-Undo — ✅ ERLEDIGT (2026-07-03, in qCC validiert)
 "Clear Seeds" fragt bei mindestens einem Seed per `QMessageBox` nach. Plugin-interner
 Undo-Stack (Tiefe 10) speichert Snapshots des vollständigen `SeedManager`-Zustands vor
 Capture, Remove, Clear und Run Fit/Refit All. "Undo" stellt Seeds einschließlich Original-
@@ -255,7 +263,30 @@ Ebenen durch idempotentes Re-Fit neu auf. Kein Redo, kein CloudCompare-weites Un
 gekepte Results-Knoten bleiben außerhalb des Plugin-Besitzes und des Undo-Scopes. Der
 Button ist bei leerem Stack deaktiviert.
 
+### T14 — Production UI Cleanup (klein)
+Nur UI-/Sprachbereinigung, keine Algorithmusänderung. Ziele: "Run Fit For All Seeds" in
+"Update Fits" umbenennen, Statussprache von "fitted/skipped" auf "updated/kept" drehen,
+die Debug-Tabelle standardmäßig einklappen/aus dem Hauptfluss nehmen, den Dwell-Hinweis
+kompakter machen und den Dialog im Alltagszustand sichtbar beruhigen. Remove Seed bleibt
+über den Details-Bereich bzw. die Tabellenselektion erreichbar. Regressionen auf T11–T13
+(Update/Refit, Undo/Clear, Keep Results, Hover/Dwell) manuell gegenprüfen.
+
+### T15 — Plane Result Metadata for Future Surface Consumers (klein)
+SeededPlane erzeugt weiter dieselben `ccPlane`-Ergebnisobjekte, ergänzt sie aber um ein
+stabiles namespaced Metadata-Schema auf Plane-Ebene und am aktuellen Results-Root. Ziel ist
+eine robuste Maschinen-Schnittstelle für spätere quellenagnostische Folge-Plugins, ohne
+jetzt schon ein SurfaceModel-/Verschnitt-Plugin oder einen RelationGraph zu bauen. Keep
+Results muss Metadaten erhalten; Undo/Rebuild muss sie beim Neuaufbau erneut korrekt setzen.
+
 ### Später (eigene Meilensteine, erst nach T0–T7 planen)
+- **SurfaceModel / Verschnitt / RelationGraph als eigenes künftiges Plugin:** Der
+  quellenagnostische Verbraucher planarer Entitäten soll separat von SeededPlane geplant
+  werden, nicht als Ausbau der aktuellen Plugin-internen Datenstrukturen.
+- **Zulieferer-Modell:** SeededPlanePlugin (manuell, wenige Flächen) und qRANSAC_SD
+  (automatisch, viele Flächen) sind gleichberechtigte Produzenten planarer Entitäten.
+- **Design-Constraint für das künftige Plugin:** Es konsumiert planare Entitäten
+  quellenagnostisch über stabile Metadaten/Objekteigenschaften und darf nicht an
+  SeededPlane-interne Datenstrukturen gekoppelt werden.
 - **SurfaceModel + Batch-Auswertung (Ur-Vision):** gefittete Ebenen als eigenständige
   Ergebnisobjekte mit Metadaten; "Evaluate All Seeds"-Workflow über alle Seeds.
 - **RelationGraph / Flächenbeziehungen (Ur-Vision):** Nachbarschaften, Winkel, Schnittkanten
