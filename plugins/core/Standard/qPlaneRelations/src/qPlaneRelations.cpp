@@ -58,6 +58,17 @@ namespace
 		                 static_cast<PointCoordinateType>(v.y),
 		                 static_cast<PointCoordinateType>(v.z));
 	}
+
+	//! R9c/V2 finding: a bare ccHObject group is invisible+visibility-locked by default
+	//! (ccHObject's base constructor) -- make our own results groups visible/unlockable
+	//! from the start, same reasoning as the corner-point fix in createCornerEntity().
+	ccHObject* makeResultsGroup(const QString& name)
+	{
+		ccHObject* group = new ccHObject(name);
+		group->setVisible(true);
+		group->lockVisibility(false);
+		return group;
+	}
 }
 
 qPlaneRelations::qPlaneRelations(QObject* parent)
@@ -126,10 +137,9 @@ void qPlaneRelations::doAction()
 		connect(m_dialog, &PlaneRelationsDialog::aboutToCloseWhileActive, this, &qPlaneRelations::onDialogClosingWhileActive);
 	}
 
-	// Initial run with the dialog's current (default) parameters; "Compute Relations"
-	// re-runs with whatever the user has changed since.
-	computeAndBuildResults(m_dialog->relationParams());
-
+	// R9c: opening the dialog is passive -- no computation, no deletion of existing
+	// results, no new entities. Only the "Compute Relations" button (onComputeRequested)
+	// triggers a run; see AGENTS.md/projectPlan.md R9c for the acceptance rationale.
 	m_dialog->show();
 	m_dialog->raise();
 	m_dialog->activateWindow();
@@ -205,6 +215,12 @@ ccPointCloud* qPlaneRelations::createCornerEntity(const CornerPoint& corner, con
 	cloud->setPointSize(kCornerPointSize);
 	cloud->setColor(kCornerColor);
 	cloud->showColors(true);
+	// R9c/V2 finding: a bare ccPointCloud is NOT visible by default (ccHObject's base
+	// constructor sets visible=false, lockVisibility=true; unlike ccPolyline, which
+	// overrides this itself) -- without this, corner markers are silently invisible and
+	// can't even be un-hidden via the Properties panel (locked).
+	cloud->setVisible(true);
+	cloud->lockVisibility(false);
 
 	QVariantMap metadata;
 	metadata[kMetaSchemaVersion] = kPlaneRelationsMetadataSchemaVersion;
@@ -349,7 +365,7 @@ void qPlaneRelations::computeAndBuildResults(const RelationParams& params)
 	// what actually gets built.
 	const std::vector<CornerPoint> corners = RelationEngine::computeCornerPoints(surfaces, relations, params);
 
-	ccHObject* root = new ccHObject("Plane Relations");
+	ccHObject* root = makeResultsGroup("Plane Relations");
 	int edgeCount = 0;
 	std::vector<RelationTableRow> tableRows;
 	tableRows.reserve(relations.size());
@@ -831,7 +847,7 @@ void qPlaneRelations::onItemPicked(const ccPickingListener::PickedItem& pickedIt
 		{
 			// R9 additive semantics: only a macro "Compute Relations" run replaces a results
 			// root (see R8); the interactive mode creates one lazily if none exists yet.
-			root = new ccHObject("Plane Relations");
+			root = makeResultsGroup("Plane Relations");
 			QVariantMap rootMetadata;
 			rootMetadata[kMetaSchemaVersion] = kPlaneRelationsMetadataSchemaVersion;
 			rootMetadata[kMetaCollectionType] = QStringLiteral("RelationResults");

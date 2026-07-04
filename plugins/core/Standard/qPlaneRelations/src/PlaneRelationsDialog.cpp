@@ -100,6 +100,10 @@ PlaneRelationsDialog::PlaneRelationsDialog(QWidget* parent)
 
 	connect(m_computeButton, &QPushButton::clicked, this, &PlaneRelationsDialog::computeRequested);
 	connect(m_pickPairButton, &QPushButton::clicked, this, &PlaneRelationsDialog::pickPairButtonClicked);
+
+	// R9c: the dialog opens passively (no auto-compute) -- make that explicit instead of
+	// showing a blank status line.
+	m_statusLabel->setText(tr("No results yet -- click Compute Relations."));
 }
 
 void PlaneRelationsDialog::setStatusMessage(const QString& message)
