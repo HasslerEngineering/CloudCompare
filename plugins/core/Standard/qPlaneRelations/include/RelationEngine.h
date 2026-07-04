@@ -101,9 +101,17 @@ namespace RelationEngine
 	                                  const RelationParams& params);
 
 	//! Computes validated three-plane corner points from already-computed pairwise
-	//! `relations` (as produced by computeRelations() on the same `surfaces`), and -- if
+	//! `relations` (as produced by computeRelations() on the same `surfaces`). After the
+	//! degeneracy/topology/distance gates (1-3), a fourth shadowing gate (R7) rejects a
+	//! candidate that lies beyond a given end of one of its triple's real edges if another
+	//! gate-1..3 candidate beyond that *same* end is strictly nearer to it -- unless the
+	//! candidate falls inside the edge's clipped interval (T-junction case), which is always
+	//! admissible. A candidate is accepted only if it is admissible on every real edge of its
+	//! triple. Single pass over the fixed gate-1..3 candidate set: rejecting one shadowed
+	//! candidate could in theory free one further behind it, but no fixpoint iteration is
+	//! done until a real case forces it (documented M2 simplification). Then -- if
 	//! params.extendEdges -- extends each intersecting pair's edge outward to the nearest
-	//! accepted corner beyond either end (never shortens). Mutates `relations` in place
+	//! *accepted* corner beyond either end (never shortens). Mutates `relations` in place
 	//! (edge geometry/extension flags only, never indices/type/angle/distance).
 	std::vector<CornerPoint> computeCornerPoints(const std::vector<PlanarSurface>& surfaces,
 	                                             std::vector<PlaneRelation>& relations,

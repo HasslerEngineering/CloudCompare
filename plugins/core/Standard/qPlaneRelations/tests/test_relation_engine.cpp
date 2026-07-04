@@ -517,6 +517,160 @@ TEST_CASE(RelationEngine_ExtendEdgesDisabled_EdgesStayClipped)
 	CHECK(approx(floorWallOther->edgeLength, floorWallOther->clippedLength), "length == clippedLength when disabled");
 }
 
+// --- R7: shadowing gate for corner candidates beyond a nearer corner --------------------
+
+// S1: practice-finding reproduction. Pair (floor,wallOtherShort) has a real edge (y in
+// [0.2,1.0] on the y-axis). Triple (floor,wallSide,wallOtherShort) produces corner P1 at the
+// origin (t=-0.2, beyond the start end). A second triple (floor,wallOtherShort,wallShadow)
+// produces candidate P2 at (0,-0.05,0) (t=-0.25), further beyond the *same* end -- both pass
+// gates 1-3 (orthogonal normals, >=2 real edges each, well within maxCornerDistance). Gate 4
+// must reject P2 (farther from the interval than P1) and keep P1; the edge must extend exactly
+// to P1.
+TEST_CASE(RelationEngine_R7_FartherShadowedCandidate_Rejected_NearerAccepted)
+{
+	const PlanarSurface floor = makeFloor();
+	const PlanarSurface wallSide = makeWallSide();
+	const PlanarSurface wallOtherShort = makeWallOther(0.2, 1.0);
+	// Same shape as wallSide, shifted to the y=-0.05 plane.
+	const PlanarSurface wallShadow =
+	    makeRect(CCVector3d(0, -0.05, 1), CCVector3d(0, 1, 0), CCVector3d(1, 0, 0), 1.0, 1.0, "wallShadow");
+
+	std::vector<PlanarSurface> surfaces = { floor, wallSide, wallOtherShort, wallShadow };
+	std::vector<PlaneRelation> relations = RelationEngine::computeRelations(surfaces, defaultParams());
+	const std::vector<CornerPoint> corners =
+	    RelationEngine::computeCornerPoints(surfaces, relations, defaultParams());
+
+	CHECK(corners.size() == 1, "the farther candidate must be shadowed away, got " << corners.size());
+	CHECK(approxVec(corners[0].position, CCVector3d(0, 0, 0)), "surviving corner must be the nearer one (origin)");
+
+	const PlaneRelation* floorWallOther = findRelation(relations, 0, 2);
+	CHECK(floorWallOther && floorWallOther->hasEdge, "floor-wallOtherShort must have an edge");
+	CHECK(approx(floorWallOther->clippedLength, 0.8), "pre-extension length 0.8, got " << floorWallOther->clippedLength);
+	CHECK(approx(floorWallOther->edgeLength, 1.0), "must extend exactly to the nearer corner, got " << floorWallOther->edgeLength);
+	const bool reachesNearerCorner = approxVec(floorWallOther->edgeStart, CCVector3d(0, 0, 0)) ||
+	                                approxVec(floorWallOther->edgeEnd, CCVector3d(0, 0, 0));
+	CHECK(reachesNearerCorner, "extended endpoint must be exactly the accepted (nearer) corner");
+}
+
+// S2: regression of the E7 pattern -- candidates beyond *both* ends of the same edge (bottom
+// and top corners) must both be accepted; shadowing acts per end, not across the whole line.
+TEST_CASE(RelationEngine_R7_CandidatesBeyondBothEnds_ShadowingActsPerEndOnly)
+{
+	const PlanarSurface floor = makeFloor();
+	const PlanarSurface ceiling =
+	    makeRect(CCVector3d(0, 0, 2), CCVector3d(0, 0, 1), CCVector3d(1, 0, 0), 2.0, 2.0);
+	const PlanarSurface wallSide = makeWallSide(-0.5, 2.5);
+	const PlanarSurface wallOther = makeWallOther(-1.0, 1.0, 0.3, 1.7);
+
+	std::vector<PlanarSurface> surfaces = { floor, ceiling, wallSide, wallOther };
+	std::vector<PlaneRelation> relations = RelationEngine::computeRelations(surfaces, defaultParams());
+	const std::vector<CornerPoint> corners =
+	    RelationEngine::computeCornerPoints(surfaces, relations, defaultParams());
+
+	CHECK(corners.size() == 2, "bottom and top corners must both survive gate 4, got " << corners.size());
+
+	const PlaneRelation* wallWall = findRelation(relations, 2, 3);
+	CHECK(wallWall && wallWall->extendedStart && wallWall->extendedEnd, "both ends must still be extended");
+	CHECK(approx(wallWall->edgeLength, 2.0), "must span floor to ceiling, got " << wallWall->edgeLength);
+}
+
+// S3: regression of the E8 pattern -- a T-junction candidate (interior of the clipped
+// interval, case a) and a candidate strictly beyond one end (case b) on the *same* edge line
+// must both be accepted; case (a) is immune to shadowing regardless of other candidates.
+TEST_CASE(RelationEngine_R7_IntervalInteriorAndBeyondEnd_BothAccepted)
+{
+	const PlanarSurface floor = makeFloor();
+	const PlanarSurface wallSide = makeWallSide();
+	const PlanarSurface wallOther = makeWallOther(-1.0, 1.0); // full contact, cube-corner (E1/E8)
+	// Same shape as wallOther, but its own plane is x=1.5 instead of x=0 -- forms a second
+	// corner on the floor-wallSide line (the x-axis), beyond its x=1 end.
+	const PlanarSurface wallFar =
+	    makeRect(CCVector3d(1.5, 0, 1), CCVector3d(1, 0, 0), CCVector3d(0, 1, 0), 1.0, 1.0, "wallFar");
+
+	std::vector<PlanarSurface> surfaces = { floor, wallSide, wallOther, wallFar };
+	std::vector<PlaneRelation> relations = RelationEngine::computeRelations(surfaces, defaultParams());
+	const std::vector<CornerPoint> corners =
+	    RelationEngine::computeCornerPoints(surfaces, relations, defaultParams());
+
+	CHECK(corners.size() == 2, "T-junction corner (origin) and beyond-end corner (1.5,0,0) must both survive, got " << corners.size());
+
+	bool foundOrigin = false;
+	bool foundFar = false;
+	for (const CornerPoint& c : corners)
+	{
+		if (approxVec(c.position, CCVector3d(0, 0, 0)))
+			foundOrigin = true;
+		if (approxVec(c.position, CCVector3d(1.5, 0, 0)))
+			foundFar = true;
+	}
+	CHECK(foundOrigin, "T-junction corner at the origin must survive (case a is immune to shadowing)");
+	CHECK(foundFar, "beyond-end corner at (1.5,0,0) must survive (sole candidate for that end)");
+
+	const PlaneRelation* floorWallSide = findRelation(relations, 0, 1);
+	CHECK(floorWallSide && (floorWallSide->extendedStart != floorWallSide->extendedEnd),
+	      "floor-wallSide must extend at exactly one end, toward the far corner");
+	CHECK(floorWallSide && approx(floorWallSide->edgeLength, 2.5),
+	      "extended from x in [-1,1] to include x=1.5, got " << (floorWallSide ? floorWallSide->edgeLength : -1.0));
+}
+
+// S4: AND rule -- a candidate admissible on one of its triple's real edges (interior/case a)
+// but shadowed on the *other* real edge (a nearer competitor beyond the same end) must still be
+// rejected overall.
+TEST_CASE(RelationEngine_R7_AndRule_ShadowedOnOneLineRejectsDespiteOtherLine)
+{
+	const PlanarSurface floor = makeFloor();
+	const PlanarSurface wallSide = makeWallSide();                        // y=0 plane
+	const PlanarSurface wallOtherShort = makeWallOther(0.2, 1.0);         // x=0 plane, y in [0.2,1.0]
+	// Same shape as wallSide, shifted to the y=0.1 plane -- forms a corner nearer to
+	// wallOtherShort's clipped interval than the origin.
+	const PlanarSurface wallNear =
+	    makeRect(CCVector3d(0, 0.1, 1), CCVector3d(0, 1, 0), CCVector3d(1, 0, 0), 1.0, 1.0, "wallNear");
+
+	std::vector<PlanarSurface> surfaces = { floor, wallSide, wallOtherShort, wallNear };
+	std::vector<PlaneRelation> relations = RelationEngine::computeRelations(surfaces, defaultParams());
+	const std::vector<CornerPoint> corners =
+	    RelationEngine::computeCornerPoints(surfaces, relations, defaultParams());
+
+	// Origin candidate (floor,wallSide,wallOtherShort): interior/admissible on floor-wallSide,
+	// but shadowed on floor-wallOtherShort by (0,0.1,0) -- must be rejected overall (AND).
+	bool foundOrigin = false;
+	bool foundNear = false;
+	for (const CornerPoint& c : corners)
+	{
+		if (approxVec(c.position, CCVector3d(0, 0, 0)))
+			foundOrigin = true;
+		if (approxVec(c.position, CCVector3d(0, 0.1, 0)))
+			foundNear = true;
+	}
+	CHECK(!foundOrigin, "origin must be rejected: admissible on one line is not enough under the AND rule");
+	CHECK(foundNear, "the nearer competitor (0,0.1,0) must be accepted");
+}
+
+// S5: extendEdges = false -- gate 4 still filters the corner set (acceptance is geometric
+// truth, independent of the extension option), even though edges stay unextended.
+TEST_CASE(RelationEngine_R7_ExtendEdgesDisabled_GateStillFilters)
+{
+	const PlanarSurface floor = makeFloor();
+	const PlanarSurface wallSide = makeWallSide();
+	const PlanarSurface wallOtherShort = makeWallOther(0.2, 1.0);
+	const PlanarSurface wallShadow =
+	    makeRect(CCVector3d(0, -0.05, 1), CCVector3d(0, 1, 0), CCVector3d(1, 0, 0), 1.0, 1.0, "wallShadow");
+
+	RelationParams params = defaultParams();
+	params.extendEdges = false;
+	std::vector<PlanarSurface> surfaces = { floor, wallSide, wallOtherShort, wallShadow };
+	std::vector<PlaneRelation> relations = RelationEngine::computeRelations(surfaces, params);
+	const std::vector<CornerPoint> corners =
+	    RelationEngine::computeCornerPoints(surfaces, relations, params);
+
+	CHECK(corners.size() == 1, "gate 4 must still reject the farther candidate with extension off, got " << corners.size());
+	CHECK(approxVec(corners[0].position, CCVector3d(0, 0, 0)), "surviving corner must still be the nearer one");
+
+	const PlaneRelation* floorWallOther = findRelation(relations, 0, 2);
+	CHECK(floorWallOther && approx(floorWallOther->edgeLength, 0.8), "edge must stay at the M1-clipped length, got " << floorWallOther->edgeLength);
+	CHECK(!floorWallOther->extendedStart && !floorWallOther->extendedEnd, "no extension flags with the flag off");
+}
+
 // Negative-proof companion (R5): tighten maxCornerDistance below the E2 gap (0.2) so the
 // otherwise-accepted incomplete-wall corner is rejected -- proves the test actually exercises
 // the distance gate rather than always passing.

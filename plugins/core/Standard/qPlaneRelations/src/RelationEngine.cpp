@@ -453,6 +453,90 @@ namespace RelationEngine
 			}
 		}
 
+		// Gate 4 (R7): shadowing. A candidate that lies beyond a given end of one of its
+		// triple's real edges is rejected if a *nearer* gate-1..3 candidate lies beyond that
+		// same end -- unless the candidate falls inside the edge's clipped interval (T-junction
+		// contact, e.g. E8), which is always admissible regardless of other candidates on that
+		// line. Accepted only if admissible on every real edge of the triple (AND). Single pass
+		// over the fixed candidate set from stage 1 above -- rejecting a shadowed candidate
+		// could in theory free one further behind it, but a fixpoint iteration is deliberately
+		// not implemented until a real scene forces it (M2 simplification).
+		{
+			std::vector<bool> admissible(corners.size(), true);
+
+			for (const auto& entry : relationByPair)
+			{
+				const PlaneRelation& r = relations[entry.second];
+				if (!r.hasEdge)
+				{
+					continue;
+				}
+
+				std::vector<size_t> beyondStart;
+				std::vector<size_t> beyondEnd;
+				for (size_t c = 0; c < corners.size(); ++c)
+				{
+					const CornerPoint& corner = corners[c];
+					const bool referencesPair =
+					    (corner.indexA == r.indexA || corner.indexB == r.indexA || corner.indexC == r.indexA)
+					    && (corner.indexA == r.indexB || corner.indexB == r.indexB || corner.indexC == r.indexB);
+					if (!referencesPair)
+					{
+						continue;
+					}
+
+					const double t = (corner.position - r.edgeStart).dot(r.edgeDirection);
+					if (t < -kExtensionEpsilon)
+					{
+						beyondStart.push_back(c);
+					}
+					else if (t > r.edgeLength + kExtensionEpsilon)
+					{
+						beyondEnd.push_back(c);
+					}
+					// else: inside the clipped interval -- T-junction case, always admissible.
+				}
+
+				auto rejectAllButNearest = [&](const std::vector<size_t>& group, bool towardStart) {
+					if (group.size() <= 1)
+					{
+						return;
+					}
+					size_t bestIdx = group.front();
+					double bestT = (corners[bestIdx].position - r.edgeStart).dot(r.edgeDirection);
+					for (size_t idx : group)
+					{
+						const double t = (corners[idx].position - r.edgeStart).dot(r.edgeDirection);
+						if (towardStart ? (t > bestT) : (t < bestT))
+						{
+							bestT = t;
+							bestIdx = idx;
+						}
+					}
+					for (size_t idx : group)
+					{
+						if (idx != bestIdx)
+						{
+							admissible[idx] = false;
+						}
+					}
+				};
+				rejectAllButNearest(beyondStart, true);
+				rejectAllButNearest(beyondEnd, false);
+			}
+
+			std::vector<CornerPoint> acceptedCorners;
+			acceptedCorners.reserve(corners.size());
+			for (size_t c = 0; c < corners.size(); ++c)
+			{
+				if (admissible[c])
+				{
+					acceptedCorners.push_back(corners[c]);
+				}
+			}
+			corners = std::move(acceptedCorners);
+		}
+
 		// Stage 2: extend each intersecting edge outward to the nearest accepted corner
 		// beyond either end. Never shortens (a corner within the interval is a no-op).
 		if (params.extendEdges)
