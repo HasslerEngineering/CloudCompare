@@ -804,5 +804,157 @@ Mechanismus ("Wolken temporär `visible=false`") funktioniert daher wie angenomm
 Alternative nötig.
 
 ### Erledigt
+- **R9c (kein Auto-Compute; Ergebnis-Sichtbarkeit):** `doAction()` ruft
+  `computeAndBuildResults()` nicht mehr auf — der Klick auf die Plugin-Action zeigt/hebt
+  nur noch den (ggf. bereits existierenden) Dialog an; Berechnung ausschließlich über den
+  Compute-Button (`onComputeRequested()`, unverändert). `PlaneRelationsDialog`s
+  Statuszeile zeigt beim allerersten Öffnen `"No results yet -- click Compute
+  Relations."` statt leer zu bleiben. **Zusätzlich behoben (V2-Fund, kein separater Bug,
+  aber Teil der R9c-Akzeptanz "Ergebnisse sofort sichtbar"):** `createCornerEntity()`
+  und beide Stellen, die den `"Plane Relations"`-Root bzw. später den
+  `"Interactive"`-Unterordner anlegen, setzen jetzt explizit
+  `setVisible(true)`/`lockVisibility(false)` (neuer gemeinsamer Helper
+  `makeResultsGroup()` für die beiden Gruppen-Fälle). Commit `f34d3f96`.
+- **R9d (Replace-Schutz für interaktive Ergebnisse):** Neues Metadaten-Tag
+  `PlaneRelations.Source = "auto" | "interactive"` auf jeder Kante/jedem Eckpunkt.
+  `computeAndBuildResults()` löscht bei einem erneuten Lauf nicht mehr den kompletten
+  Results-Root, sondern nur dessen direkte Kinder mit `Source=="auto"` (Root selbst wird
+  wiederverwendet, falls vorhanden — `findExistingResultsRoot()` unverändert als Finder,
+  neue Variable `isNewRoot` steuert, ob `attachResultsRoot()` nötig ist). Interaktive
+  Kanten (`onItemPicked()`) hängen jetzt in einem `"Interactive"`-Unterordner des Roots
+  (neuer `findOrCreateInteractiveGroup()`, gefunden über
+  `PlaneRelations.CollectionType=="InteractiveGroup"`-Metadaten, nicht über den Namen —
+  gleiches Muster wie `findExistingResultsRoot()`), getaggt `Source=="interactive"`.
+  Kein automatisierter Test (Begründung: Replace-/Scoping-Logik ist an `ccHObject`/
+  DB-Baum/Metadaten gebunden, nicht im CC-freien `RelationEngine`-Testbaum abbildbar) —
+  stattdessen manueller Prüfpunkt P3 unten (höchste Priorität dieser Session). Commit
+  `476fc39e`.
+- **R9e (Picking-Ergonomie):** Neue Checkbox "Hide point clouds" im Dialog
+  (`hidePointCloudsToggled(bool)`-Signal, `setHidePointCloudsChecked()` zum
+  Zurücksetzen ohne Signal-Rückkopplung via `QSignalBlocker`). `qPlaneRelations`:
+  `collectObstructingClouds()` sammelt für die aktuelle Selektion (via
+  `PlanarEntityAdapter::collect()`, dieselbe Sammel-Semantik wie Compute Relations) alle
+  Punktwolken-Vorfahren jeder planaren Kandidaten-Entität (deckt z. B. qRANSAC_SDs
+  "Plane_0001"-Wolke-dann-Primitiv-Struktur ab, F1-Fakt). `hideObstructingClouds()`
+  merkt sich pro Wolke `isVisible()` vor dem Ausblenden (No-op falls schon etwas gemerkt
+  ist, gegen doppeltes Verklemmen); `restoreObstructingClouds()` stellt exakt diesen
+  Zustand wieder her und leert die Merkliste. Beide Funktionen sind unabhängig vom
+  interaktiven Modus aufrufbar, werden aber zusätzlich unbedingt aus
+  `stopInteractiveMode()` UND `onDialogClosingWhileActive()` aufgerufen (Checkbox wird
+  dabei per `setHidePointCloudsChecked(false)` optisch zurückgesetzt) — deckt Keep/ESC/
+  Dialog-Schließen als "Modus-Ende" gemäß Akzeptanzkriterium ab, auch wenn die Checkbox
+  nie explizit deaktiviert wurde. `onItemPicked()`s bestehende (schon vor dieser Session
+  vorhandene) Miss-Behandlung um eine wolken-spezifische Meldung ergänzt ("Pick Pair: hit
+  a point cloud -- pick a planar surface, or hide point clouds." bzw. die
+  Zwei-Klick-Variante mit Anker-Hinweis). Commit `7cff3cf8`.
 
-*(wird nach Abschluss von R9c/R9d/R9e ergänzt)*
+### Automatisch validiert
+- Nach R9c, R9d und R9e jeweils `qPlaneRelations`-Release-Target grün gebaut
+  (`cmake --build ... --target qPlaneRelations --config Release`).
+- Nach R9e zusätzlich `qPlaneRelationsTests.exe` erneut ausgeführt (Regressionscheck, da
+  keine dieser drei Tasks die `RelationEngine` selbst anfasst): weiterhin 28/28 grün.
+
+### Nicht automatisch validiert
+- **Komplette manuelle qCC-Validierung von R9c/R9d/R9e steht aus** — insbesondere P3
+  (Replace-Schutz interaktiver Kanten) und P4/P5 (Checkbox-Sichtbarkeits-Restore) wurden
+  nur im Code, nie in qCC geklickt. Siehe Prüfliste unten.
+- Kein `cmake --install` in dieser Session ausgeführt; Johannes muss vor der Abnahme
+  installieren.
+- `collectObstructingClouds()`s Interpretation von "Punktwolken, die planare
+  Kandidaten-Entities enthalten" (Vorfahren-Wolken der aktuell selektierten planaren
+  Kandidaten, nicht z. B. beliebige unselektierte Wolken in der Szene) ist ein
+  Erstentwurf ohne Praxis-Feedback — siehe Befunde unten, evtl. Nachbesserungsbedarf bei
+  Szenen, in denen die störende Wolke kein Vorfahre einer aktuell selektierten Ebene ist
+  (z. B. SeededPlane-Szenen, wo Ebene und Rohwolke Geschwister statt Eltern/Kind sind).
+
+### Befunde
+- **V1-V5 (siehe oben im Eintrag "Verifikationsbefunde") sind die zentralen Befunde
+  dieser Session** — insbesondere V2 (widerlegte Hypothese "Auto-Pfad vergisst
+  Display-Zuweisung"; tatsächlicher Fund: `ccPointCloud`/`ccHObject`-Standardkonstruktion
+  ist immer unsichtbar+gesperrt) und V5 (Picking respektiert `visible==false`, bestätigt
+  den in der Spec vorausgesetzten Mechanismus für die R9e-Checkbox).
+- **`collectObstructingClouds()`-Interpretationsentscheidung:** Die Spec-Formulierung
+  "Punktwolken, die planare Kandidaten-Entities enthalten" wurde als "Punktwolken-Vorfahren
+  (`getParent()`-Kette) jeder aktuell kollektierten planaren Entität" umgesetzt — passt
+  exakt auf qRANSAC_SDs Baumstruktur (F1-Fakt: Wolke ist direkter Elternteil der
+  `ccPlane`). Für SeededPlane-Szenen, in denen die Rohwolke und die gekeepten
+  SeededPlane-Ergebnis-Ebenen typischerweise als Geschwister (nicht Eltern/Kind) im Baum
+  hängen, greift dieser Mechanismus **nicht** — dort bleibt B1 durch die Checkbox
+  ungelöst, der bestehende Workaround (Objekt-Property "visible" der Wolke von Hand)
+  bleibt nötig. Bewusste Entscheidung angesichts des Kontextbudgets dieser Session, im
+  Code kommentiert; falls das in der Abnahme (Prüfpunkt P4) auffällt, ist die naheliegende
+  Erweiterung eine zusätzliche Geschwister-Suche (alle Punktwolken unter demselben
+  `findCommonAncestor()`-Elternknoten wie die Kandidaten, nicht nur echte Vorfahren).
+- **`ccHObject::addChild()`'s automatische Display-Vererbung
+  (`if (!child->getDisplay()) child->setDisplay(getDisplay());`, `ccHObject.cpp:424-427`)
+  ist der Grund, warum `root->addChild(edge)` (R9b, unverändert) und jetzt auch
+  `interactiveGroup->addChild(edge)` (R9d) ohne einen zusätzlichen `addToDB()`-Aufruf pro
+  Kind funktionieren** — einmal am (Unter-)Gruppenknoten per `attachResultsRoot()`
+  gesetzt, vererbt sich die Anzeige rekursiv über jeden weiteren `addChild()`-Aufruf.
+  Kein neuer Mechanismus für R9d nötig, nur wiedererkannt und genutzt.
+
+### Offen
+- **Komplette manuelle qCC-Abnahme von R9c/R9d/R9e** (siehe Prüfliste unten), höchste
+  Priorität — insbesondere P3 (Replace-Schutz) als fachlicher Kernnachweis dieser Session.
+- `collectObstructingClouds()`-Lücke bei Geschwister-Wolken (siehe Befunde) — bekannte
+  Einschränkung, kein Bug, ggf. Nachbesserungs-Task nach der Abnahme.
+- B1 bleibt für Szenen mit Geschwister-Wolke nur über den alten manuellen
+  "visible"-Workaround lösbar, nicht über die neue Checkbox (siehe Befunde).
+- Kein Trimmen, kein CAD-Export, keine RelationGraph-Persistenz — weiterhin "Später"
+  (`projectPlan.md` Abschnitt 5).
+
+### Gesammelte manuelle qCC-Prüfliste für Johannes (R9c/R9d/R9e)
+
+Vorher: `cmake --install C:\AI\CloudCompare\CloudCompare-build --config Release`
+ausführen.
+
+1. **P1 (R9c):** Szene mit bereits bestehenden `"Plane Relations"`-Ergebnissen im Baum
+   (z. B. aus einer früheren Session/einem früheren Lauf) → Plugin-Action erneut anklicken
+   → Dialog öffnet sich, **nichts** im Baum wird gelöscht oder neu erzeugt (Statuszeile
+   zeigt den Hinweistext, Tabelle bleibt/war leer bis zum ersten Compute-Klick in dieser
+   Dialog-Instanz).
+2. **P2 (R9c):** "Compute Relations" klicken → Kanten UND Eckpunkte erscheinen **sofort**
+   sichtbar in der aktiven 3D-Ansicht, ohne dass im DB-Baum manuell etwas an-/ausgehakt
+   werden muss (insbesondere die magenta Eckpunkt-Marker — die waren vor dieser Session
+   nie sichtbar, siehe V2-Fund).
+3. **P3 (R9d, kritischster Punkt):** "Compute Relations" → interaktive Kante erzeugen
+   ("Pick Pair", zwei Flächen anklicken) → "Compute Relations" erneut klicken → die
+   interaktive Kante (im `"Interactive"`-Unterordner) bleibt unverändert vorhanden und
+   sichtbar, der komplette automatische Kanten-/Eckpunktsatz wird ersetzt (keine
+   Duplikate, keine verwaisten Alt-Kanten).
+4. **P4 (R9e):** Szene, in der eine Punktwolke eine dahinterliegende Ebene verdeckt
+   (B1-Reproduktion) → "Pick Pair" aktivieren → Checkbox "Hide point clouds" anhaken →
+   die Wolke(n), die eine aktuell kollektierte planare Kandidaten-Entität als
+   **Nachfahren** enthalten (z. B. qRANSAC_SD-Szene), verschwinden; Ebenen/Kanten bleiben
+   sichtbar; die zuvor blockierte Ebene ist jetzt anklickbar. **Falls die störende Wolke
+   stattdessen ein Geschwisterknoten der Ebenen ist (typische SeededPlane-Szene): bekannte
+   Lücke (siehe Befunde) — bitte explizit rückmelden, ob das in der Praxis relevant ist.**
+5. **P5 (R9e):** Checkbox wieder ausschalten → exakt der vorherige Sichtbarkeitszustand
+   jeder betroffenen Wolke ist wiederhergestellt (auch bei mehreren Wolken mit
+   unterschiedlichem Ausgangszustand, z. B. eine vorher sichtbare und eine vorher schon
+   ausgeblendete Wolke gleichzeitig testen). Dasselbe erneut prüfen, aber diesmal den
+   Modus stattdessen über ESC (ohne Anker) bzw. Dialog-Schließen beenden, OHNE die
+   Checkbox vorher manuell auszuschalten — Wiederherstellung muss trotzdem greifen.
+6. **P6 (R9e):** Bei eingeblendeter (nicht ausgeblendeter) Punktwolke im "Pick Pair"-Modus
+   gezielt einen Wolkenpunkt anklicken (statt einer Ebene) → Statuszeile zeigt die neue,
+   wolken-spezifische Meldung ("hit a point cloud -- pick a planar surface, or hide point
+   clouds"), Modus bleibt aktiv, kein Absturz, kein Abbruch.
+7. **Regression R8/R9 (aus der vorherigen, bereits bestandenen Abnahme):** Rotation
+   zwischen den beiden Klicks weiterhin möglich; Kante überspannt sichtbar beide Flächen
+   inkl. Lücke; ESC-Leiter (mit/ohne Anker) weiterhin zweistufig; R8-Scoping (getrennte
+   Results-Roots pro Wolke) weiterhin intakt.
+8. **Regression SeededPlane/qRANSAC:** Beide Zulieferer-Plugins funktionieren weiterhin
+   unverändert (diese Session hat ausschließlich `qPlaneRelations`-Dateien angefasst).
+
+### Nächster Schritt
+1. **Johannes führt die Prüfliste oben durch**, insbesondere P3 (Replace-Schutz) und P4
+   (Checkbox-Wirksamkeit inkl. der bekannten Geschwister-Wolken-Lücke) als fachliche
+   Kernnachweise dieser Session.
+2. Bei Befunden: kleine Nachbesserungs-Tasks (R9f, …) spezifizieren, nicht rückwirkend
+   R9c-R9e umschreiben. Insbesondere falls P4 die Geschwister-Wolken-Lücke als praxisrelevant
+   bestätigt, `collectObstructingClouds()` um eine Geschwister-Suche über
+   `findCommonAncestor()` erweitern.
+3. Danach: Backlog aus dem Meilenstein-3-Pivot (Makro-UIX, Hover-Highlight,
+   Gummiband-Strichelung) sowie `projectPlan.md` Abschnitt 5 "Später" (Trimmen/
+   Facet-Erzeugung, CAD-Export, RelationGraph-Persistenz) — noch nicht spezifiziert,
+   vorher neu planen.
