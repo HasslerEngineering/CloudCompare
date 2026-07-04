@@ -434,6 +434,10 @@ bestehenden T11-Zustandsstrukturen (`SeedRegion::fitted`, `SeedFitParameters`).
   (Scheiben-Filter darf den Gate-Schutz an Kanten nicht aushebeln).
 - **Backlog — Parameter-Presets im Dialog** (TLS eng / SLAM grob). **Trigger:**
   regelmäßiger Scanner-Wechsel im Workflow.
+- **T22 (geparkt, nicht spezifiziert) — Polygon-Kontur-Repräsentation der gewachsenen
+  Region als alternatives Ergebnisformat zur Rechteck-ccPlane** (Leica-Vorbild;
+  konvergiert mit der qPlaneRelations-Facet-Richtung, siehe dortiges Meilenstein-3/R10-
+  Vorhaben). **Trigger:** nächste größere SeededPlane-Überarbeitung.
 
 ## 5. Arbeitsweise (verbindlich)
 

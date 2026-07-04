@@ -113,6 +113,29 @@ da `ccOctree : public QObject, public CCCoreLib::DgmOctree`), ohne dass RegionGr
   dagegen die nötigen Daten. Plugin-seitiges Muster: Press-Position vormerken, bei
   Linksbewegung ab `QApplication::startDragDistance()` verwerfen, erst bei Release capturen.
 
+### ESC-Leiter-Fakten (aus T16/T17, jetzt repo-/plugin-übergreifend relevant)
+
+- Klick-vs-Drag-Diskriminierung (T16, SeededPlanePlugin-Muster): Press-Position in
+  `leftButtonClicked(x,y)` merken (`m_pendingClickPosition`, `m_pendingClick = true`); im
+  `mouseMoved(x,y,buttons)`-Slot bei gehaltener Linkstaste prüfen, ob
+  `(pos - pendingClickPosition).manhattanLength() >= QApplication::startDragDistance()`
+  überschritten ist — wenn ja, `m_pendingClick = false` (Geste wird zur Kamera-Drehung, kein
+  Pick). `buttonReleased()` führt den Pick nur aus, wenn `m_pendingClick` noch `true` ist.
+  Referenz: `SeededPlanePlugin.cpp:386-395` (`beginViewportClick`/`finishViewportClick`),
+  `SeededPlanePlugin.cpp:599-612` (`updateSeedPreview`, Drag-Abbruch).
+- Zweistufige ESC-Leiter (T17): ein `QEvent::KeyPress`-Eventfilter wird auf das GL-Widget
+  selbst installiert (`glWindow->asWidget()->installEventFilter(this)`), nicht auf den
+  Dialog — reagiert auf `Qt::Key_Escape` unabhängig vom Fokus, solange der Modus aktiv ist.
+  `handleEscape()` bricht bei aktivem Modus nur die laufende Aktion/den Modus ab (Referenz:
+  `SeededPlanePlugin.cpp:328-353`); ohne aktiven Modus schließt derselbe Handler stattdessen
+  den Dialog (zweite Stufe der Leiter).
+- **`QDialog`-Standardverhalten für ESC muss überschrieben werden**, sonst schließt ESC im
+  Dialog selbst den kompletten Dialog (statt nur den Modus zu verlassen): eigenes
+  `keyPressEvent(QKeyEvent*)`, das bei `Qt::Key_Escape` ein eigenes Signal emittiert
+  (`emit escapePressed(); event->accept(); return;`) und NICHT `QDialog::keyPressEvent()`
+  aufruft — sonst greift Qts Default (`reject()`/Schließen). Referenz:
+  `SeededPlaneDialog.cpp:353-363`.
+
 ### Werkzeugdialog-Fakten (aus T18, 2026-07-04)
 
 - Ein nicht-modaler Plugin-Werkzeugdialog mit Hauptfenster-Parent sollte wie die qCC-

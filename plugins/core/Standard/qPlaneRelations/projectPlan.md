@@ -26,6 +26,23 @@ keine Kopplung an SeededPlane-interne Datenstrukturen.
 **Fernziele (nicht M1):** Trimmen von Flächen an Schnittkanten, Treppenerkennung,
 CAD-Export, RelationGraph mit Persistenz. M1 hält den Beziehungsgraphen bewusst flüchtig.
 
+**Strategischer Pivot Meilenstein 3 (2026-07-04): semiautomatischer interaktiver
+Verschnitt.** Statt (oder zusätzlich zu) dem reinen Batch-Modus ("Compute Relations" über
+die ganze Selektion) erhält das Plugin einen interaktiven Modus: Nutzer wählt gezielt ein
+Flächenpaar per Klick-Klick aus und erzwingt eine Kante zwischen genau diesem Paar. Der
+Makro-/Batch-Modus bleibt bestehen (ersetzt nichts, siehe R8). Interaktionsentwurf ist
+bewusst **Klick-Move-Klick statt Leica-Press-Drag** (der ursprünglich erwogenen 1:1-Geste
+mit gehaltener Maustaste) — Begründung: erhält die Kamera-Rotation zwischen den Klicks
+(von Johannes explizit höher gewichtet als originalgetreue Leica-Optik) und vermeidet
+Hover-Picking während der Bewegung, für das es kein Repo-Vorbild gibt (siehe F6–F10-Fakten
+unten). Geparkt/entfallen aus dem ursprünglichen Leica-Entwurf:
+- Makro-UIX (Slider/Live-Vorschau, Tabelle↔3D-Verknüpfung, Filter, CSV-Export) — Backlog,
+  nicht Teil von Meilenstein 3.
+- Force-Edge-per-Rechtsklick — entfällt ersatzlos, R9 (Klick-Move-Klick) löst dasselbe
+  fachliche Bedürfnis (gezielte Kante zwischen einem gewählten Paar).
+- Hover-Highlight einer Fläche während der Move-Phase (zwischen den beiden Klicks) —
+  Kosmetik-Backlog, kein Blocker für R9.
+
 **Workflow-Ebene:** Wie beim Schwesterprojekt ist der Mensch der Validierungs-Flaschenhals.
 Deshalb wird der Rechenkern von Tag 1 an CC-/Qt-frei gebaut und testgetrieben entwickelt —
 Toleranz-Tuning läuft über die Testsuite, nicht über qCC-Klickerei.
@@ -114,6 +131,17 @@ Bearbeitung der Quell-Entitäten.
 | Gruppierung "jenseits desselben Endes" wiederverwendet dieselbe Lookup wie Gate 2 | `relationByPair` (bereits für das topologische Gate aufgebaut) liefert auch für Gate 4 die Kandidaten-zu-Kante-Zuordnung — kein zweiter Index nötig. | `RelationEngine.cpp::computeCornerPoints` |
 | T-Stoß-Fall ist strukturell immun gegen Abschattung | Kandidaten innerhalb des M1-geclippten Intervalls werden gar nicht in die "jenseits Start"/"jenseits Ende"-Gruppen einsortiert — sie bleiben beim Default `true`, unabhängig davon, wie viele andere Kandidaten auf derselben Linie liegen. Kein Sonderfall-Check nötig, ergibt sich aus der Gruppierungslogik selbst. | `RelationEngine.cpp::computeCornerPoints`; Testfall S3 |
 | Gate 4 muss vor der `extendEdges`-Prüfung laufen | Damit S5 (`extendEdges=false`) weiterhin gefiltert wird, sitzt der Gate-4-Block vor dem `if (params.extendEdges)` der Stufe 2 — Akzeptanz ist geometrische Wahrheit, unabhängig von der Verlängerungs-Option. | `RelationEngine.cpp::computeCornerPoints` |
+
+### F6–F10 — Interaktions-Machinerie für Meilenstein 3 (2026-07-04-Recherche, nicht erneut recherchieren)
+
+| Frage | Antwort | Beleg |
+|---|---|---|
+| Picking für Plugins | `ccPickingHub::addListener(...)` bzw. On-Demand `startPicking(PickingParameters)` mit Modus `POINT_OR_TRIANGLE_PICKING`. **ACHTUNG:** `ENTITY_PICKING` erreicht den Hub NICHT (emittiert `entitySelectionChanged` statt `itemPicked`). `ccPlane` ist als `ccMesh`-Subklasse triangle-pickbar; `PickedItem` liefert `entity` + `P3D`. | `ccGLWindowInterface.cpp:2417-2445`; `ccPickingListener.h:30-55`; `ccGenericMesh.cpp:217-236` |
+| Kamera-Konflikt-Landkarte | Links-Drag rotiert unter `MODE_TRANSFORM_CAMERA`; qBroom-Ausweg wäre `MODE_PAN_ONLY` ohne `INTERACT_ROTATE` (`qBroomDlg.cpp:1240,1294`) — für Klick-Move-Klick **nicht nötig**, stattdessen T16-Klick-vs-Drag-Diskriminierung bei erhaltener Rotation (SeededPlane-Muster, produktiv validiert, siehe `AGENTS.md`). | `qBroomDlg.cpp:1240,1294`; `AGENTS.md` T16 |
+| Highlight | `ccDrawableObject::setTempColor()`/`enableTempColor()` wirkt direkt auf `ccPlane` (kein `showColors()` nötig, anders als `ccPointCloud`); Restore ausschließlich via `enableTempColor(false)`. | `ccDrawableObject.h:206-233`; `ccThicknessTool.cpp:31-72` |
+| 2D-Gummiband | `ccPolyline` mit `set2DMode(true)`+`setForeground(true)`, Vertices in Bildschirmkoordinaten (`toCenteredGLCoordinates`), fixes Ende pro `mouseMoved` aus der 3D-Ankerposition via `camera.project()` reprojiziert, Update mit `redraw(true,false)` — überlebt dadurch auch Kamera-Rotationen zwischen den Klicks. `GL_LINE_STIPPLE` existiert im Repo nicht → durchgezogene Linie, Strichelung = Kosmetik-Backlog. | `ccTracePolylineTool.cpp:74-90,417-449` |
+| `ccFacet` aus fertigem Polygon | Nicht direkt konstruierbar (`Create()` erzwingt Hüllenberechnung; `m_planeEquation` ohne public Setter) — relevant erst für R10 (Trimmen/Facet-Erzeugung), nicht für R9. `ccPlane::setXWidth/setYWidth(autoUpdate=true)` aktualisiert die Darstellung selbstständig. | `ccFacet.cpp:137-238`; `ccPlane.h:84-97`; `ccGenericPrimitive.cpp:226-235` |
+| Results-Root unter beliebigem Baumknoten (R8-Mechanik) | `ccDBRoot::addElement()` reparentet NUR, wenn `object->getParent() == nullptr`; ist der Parent vor `m_app->addToDB(obj)` bereits per `parent->addChild(obj)` gesetzt, fügt `addElement()` das Objekt korrekt (mit `beginInsertRows`/`endInsertRows`) unter diesem Parent in den DB-Baum ein, statt es an die Wurzel zu hängen. Kein anderes Plugin im Repo nutzt dieses Muster (qRANSAC_SD baut seine Ergebnisgruppe komplett unparented und hängt sie erst am Ende per `addToDB()` an die Wurzel) — verifiziert direkt am Framework-Code, kein Analogieschluss. | `ccDBRoot.cpp:375-418` (`addElement`); Gegenbeispiel `qRANSAC_SD.cpp:317,878-939` |
 
 ## 4. Architektur (entschieden)
 
@@ -321,7 +349,15 @@ entlang der Linie). **R5/R6 bleiben "in Abnahme", nicht validiert** — motivier
 **Akzeptanz:** Eckpunkte sichtbar und benannt, Kanten-Metadaten korrekt erweitert,
 Dialog-Controls wirken nachvollziehbar, Replace-Semantik weiterhin ohne Duplikate.
 
-### R7 — Abschattungs-Gate für Eckpunkte (RelationEngine, CC-frei) — ✅ ERLEDIGT (2026-07-04, Engine-Ebene automatisiert validiert, qCC-Abnahme aussstehend)
+### R7 — Abschattungs-Gate für Eckpunkte (RelationEngine, CC-frei) — ✅ ERLEDIGT (2026-07-04, IN QCC VALIDIERT: Abnahme Johannes — überflüssiger Eckpunkt der Originalszene verschwunden, Regressionen 1/2/4 und Replace-Semantik bestanden. Damit R5–R7 komplett validiert.)
+
+**Neuer Befund aus derselben Abnahme (motiviert R8):** Ein erneuter Lauf auf Flächen von
+Wolke B löscht den bestehenden Results-Root von Wolke A — die Replace-Semantik ist global
+(`m_resultsRoot`, ein einziger gecachter Zeiger pro Plugin-Instanz), obwohl fachlich pro
+Szene/Wolke getrennte Ergebnisse erwartet werden. Wird durch R8 behoben (Scoping auf den
+gemeinsamen Eltern-Knoten der Quell-Entitäten).
+
+
 **Motivation:** R5/R6-Praxisbefund (siehe oben) — Kandidaten jenseits eines bereits
 terminierenden Eckpunkts derselben Linie passierten Gates 1-3 unverändert und erzeugten
 überflüssige Eckpunkte/zu weite Verlängerungen.
@@ -368,6 +404,41 @@ S1, S4, S5 schlagen korrekt fehl (21/24) → zurückgestellt, wieder 24/24 grün
 
 **Akzeptanz:** 24/24 Tests grün, Negativ-Nachweis erbracht, keine qCC-/Qt-Includes im
 Engine-Code, Release-Target grün.
+
+### R8 — Results-Root-Scoping (Fix des Abnahme-Befunds)
+**Semantik:** Der Results-Root wird unter dem gemeinsamen Eltern-Knoten aller Quell-
+Entitäten des Laufs eingehängt (tiefster gemeinsamer Vorfahre im DB-Baum via `getParent()`-
+Kette; Fallback DB-Root bei szenenübergreifender Selektion oder leerer Eingabe). Ersetzt
+wird ausschließlich ein unter DIESEM Eltern-Knoten vorhandener früherer Root, erkannt über
+Metadaten (`PlaneRelations.CollectionType=="RelationResults"`), nicht über den gecachten
+Member-Pointer (der bleibt nur Komfort-Cache für den zuletzt erzeugten Root). Roots unter
+anderen Eltern bleiben unangetastet. Mechanik siehe F6–F10-Tabelle oben (`addElement()`-
+Parent-Respekt).
+**Akzeptanz:** Lauf auf Flächen von Wolke A, dann Lauf auf Flächen von Wolke B → beide
+Roots koexistieren (je unter ihrer Wolke); erneuter Lauf auf B ersetzt nur Bs Root,
+erneuter Lauf auf A nur As. Interaktive Kanten (R9) folgen derselben Regel.
+
+### R9 — Interaktiver Modus: Klick-Move-Klick → erzwungene Kante (Meilenstein 3)
+**Engine (R9a, CC-frei):** `RelationEngine::computeForcedEdge(A, B, params)` — für
+nicht-parallele Paare Schnittgerade wie gehabt, aber Intervall = Vereinigung der
+Vertex-Projektionen beider Boundaries (kein Nähe-Gate, kein Schnitt der Intervalle) — die
+Kante überspannt beide Flächen inklusive Lücke. Für parallele/koplanare Paare kein
+Ergebnis, aber unterscheidbarer Rückgabegrund (Status-Feedback). Ergebnis trägt
+`forced=true`.
+
+**UI (R9b):** Dialog-Toggle "Pick Pair (Esc)" (Muster: SeededPlane-Capture, T4b/T16/T17).
+Aktivierung lässt den Kamera-Interaktionsmodus unverändert (Rotation/Pan/Zoom zwischen den
+Klicks bleiben voll erhalten), setzt nur `INTERACT_SIG_LB_CLICKED`/`INTERACT_SIG_MOUSE_MOVED`
+additiv. Picking on-demand per `startPicking(POINT_OR_TRIANGLE_PICKING)` an Klick-Positionen
+(kein Hover-Picking während der Move-Phase). Klick-vs-Drag über T16-Diskriminierung. Klick 1
+setzt Anker (Highlight, 3D-Ankerpunkt, 2D-Gummiband); Klick 2 auf zweite Fläche berechnet
+die erzwungene Kante additiv unter dem R8-gescopten Results-Root (`.Type="InteractiveEdge"`,
+`.Forced=true`); nur ein Makro-Lauf räumt den Root ab. Zweistufige ESC-Leiter (T17): mit
+Anker → nur Geste abbrechen, Modus bleibt aktiv; ohne Anker → Modus beenden (vollständiger
+Teardown, auch bei Dialog-Schließen).
+**Akzeptanz:** siehe Kickoff-Prompt/Handoff — Rotation zwischen den Klicks funktioniert,
+Kante überspannt Lücke, additive Kanten, R8-Scoping über zwei Wolken, ESC-Leiter
+zweistufig, kein Zustandsleck nach Modusende.
 
 ### Später (nach Meilenstein 2, eigene Meilensteine)
 - Trimmen: Quell-Flächen an Kanten beschneiden (erzeugt ccFacet-artige Konturen).
