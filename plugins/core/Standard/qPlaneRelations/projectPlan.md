@@ -106,6 +106,15 @@ Bearbeitung der Quell-Entitäten.
 | `ccPointCloud`-Sichtbarkeit für Einzelpunkt-Marker | `setPointSize(unsigned)` (`ccGenericPointCloud.h`) + `setColor(ccColor::Rgb)` (füllt die RGBA-Tabelle, aktiviert aber keine Anzeige) + `showColors(true)` (`ccDrawableObject.h`) sind alle drei nötig für einen deutlich sichtbaren, einheitlich gefärbten 1-Punkt-Marker — `setColor()` allein reicht nicht. | `ccGenericPointCloud.h:264`; `ccPointCloud.cpp:2232-2243` (`setColor`); `ccDrawableObject.h:110` (`showColors`) |
 | Reihenfolge Kantenverlängerung vs. Kanten-Entity-Erzeugung | `computeCornerPoints()` muss vor dem Bau der `ccPolyline`-Kanten aufgerufen werden (mutiert `relations` in place), sonst würden die entstandenen `ccPolyline`s die unverlängerte M1-Geometrie einfrieren. | `qPlaneRelations.cpp::computeAndBuildResults` |
 
+### Implementierungsbefunde R7 (2026-07-04, nicht erneut recherchieren)
+
+| Frage | Antwort | Beleg |
+|---|---|---|
+| AND-Regel über mehrere Kanten eines Tripels ohne Zusatzlogik | Ein `admissible`-Flag pro Kandidat startet `true` und wird beim Durchlaufen der Kantenpaare nur auf `false` gesetzt, nie zurück auf `true` — die AND-Verknüpfung über bis zu drei reale Kanten desselben Tripels ergibt sich daraus automatisch, ohne separate Aggregation am Ende. | `RelationEngine.cpp::computeCornerPoints` (Gate-4-Block) |
+| Gruppierung "jenseits desselben Endes" wiederverwendet dieselbe Lookup wie Gate 2 | `relationByPair` (bereits für das topologische Gate aufgebaut) liefert auch für Gate 4 die Kandidaten-zu-Kante-Zuordnung — kein zweiter Index nötig. | `RelationEngine.cpp::computeCornerPoints` |
+| T-Stoß-Fall ist strukturell immun gegen Abschattung | Kandidaten innerhalb des M1-geclippten Intervalls werden gar nicht in die "jenseits Start"/"jenseits Ende"-Gruppen einsortiert — sie bleiben beim Default `true`, unabhängig davon, wie viele andere Kandidaten auf derselben Linie liegen. Kein Sonderfall-Check nötig, ergibt sich aus der Gruppierungslogik selbst. | `RelationEngine.cpp::computeCornerPoints`; Testfall S3 |
+| Gate 4 muss vor der `extendEdges`-Prüfung laufen | Damit S5 (`extendEdges=false`) weiterhin gefiltert wird, sitzt der Gate-4-Block vor dem `if (params.extendEdges)` der Stufe 2 — Akzeptanz ist geometrische Wahrheit, unabhängig von der Verlängerungs-Option. | `RelationEngine.cpp::computeCornerPoints` |
+
 ## 4. Architektur (entschieden)
 
 ```

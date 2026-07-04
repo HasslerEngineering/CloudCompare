@@ -460,3 +460,103 @@ ausführen.
    umschreiben.
 3. Danach: nächste Schritte laut `projectPlan.md` Abschnitt 5 "Später" (Trimmen,
    CAD-Export, RelationGraph-Persistenz) — noch nicht spezifiziert, vorher neu planen.
+
+---
+
+## Eintrag 2026-07-04 — Einzeltask-Session: R7 (Abschattungs-Gate, Nachbesserung aus der laufenden R5/R6-Abnahme)
+
+**Wichtig:** R5/R6 wurden von Johannes nur **teilweise** abgenommen (siehe Befund unten) — R7
+behebt genau diesen Teilbefund. R5/R6 bleiben formal "in Abnahme", bis die Prüfliste unten
+komplett durchlaufen ist.
+
+### Erledigt
+- **Schritt 0 (Doku):** `projectPlan.md` Abschnitt "R5/R6": Teilbefund von Johannes
+  dokumentiert (überflüssige Eckpunkte an Linienkreuzungen jenseits eines bereits
+  terminierenden Eckpunkts derselben Linie — Kandidat passiert Gates 1-3, es fehlt eine
+  Ordnungsprüfung entlang der Linie). R7-Spec als neuer Roadmap-Abschnitt integriert.
+  Commit `91415aba`.
+- **R7 (Abschattungs-Gate, `RelationEngine`):** Neues Gate 4 in `computeCornerPoints()`,
+  nach den bestehenden drei Gates (Determinante, Topologie, Abstand): pro realer Kante
+  (`hasEdge`) eines Tripels werden alle referenzierenden Gate-1..3-Kandidaten nach
+  "jenseits Start"/"jenseits Ende" gruppiert (Kandidaten *innerhalb* des M1-geclippten
+  Intervalls — T-Stoß-Fall — werden nicht gruppiert, bleiben immer zulässig). Je Gruppe
+  überlebt nur der dem jeweiligen Ende nächstgelegene Kandidat. Ein Kandidat wird
+  akzeptiert, wenn er auf JEDER seiner realen Kantenlinien zulässig ist (AND, ergibt sich
+  automatisch aus einem `admissible`-Flag, das nur `true`→`false` läuft, nie zurück).
+  Einmaliger Pass über die feste Gate-1..3-Kandidatenmenge — bewusst keine
+  Fixpunkt-Iteration (dokumentierte M2-Vereinfachung, siehe Header-Kommentar in
+  `RelationEngine.h`). Gate 4 läuft unabhängig von `extendEdges` (Akzeptanz ist
+  geometrische Wahrheit). 5 neue Testfälle S1-S5 (Praxisbefund-Reproduktion, Regression
+  E7-/E8-Muster, AND-Regel, `extendEdges=false`), alle 19 bestehenden Tests unverändert
+  grün (24/24 gesamt). Negativ-Nachweis: Gate 4 probeweise deaktiviert (`if (false)` um
+  den Block) → S1/S4/S5 schlagen korrekt fehl (21/24) → zurückgestellt, wieder 24/24
+  grün, dann committet. Commit `1fa3d95e`.
+- **Doku:** Neuer Abschnitt "Implementierungsbefunde R7" in `projectPlan.md` Abschnitt 3
+  nachgetragen (AND-Regel ohne Zusatzlogik, Wiederverwendung der `relationByPair`-Lookup,
+  T-Stoß-Immunität, Reihenfolge Gate 4 vs. `extendEdges`).
+
+### Automatisch validiert
+- `qPlaneRelationsTests.exe`: 24/24 grün (19 bestehende + 5 neue S1-S5).
+- Negativ-Nachweis erbracht (siehe oben, 21/24 mit deaktiviertem Gate 4).
+- `qPlaneRelations`-Release-Target grün gebaut (`cmake --build ... --target
+  qPlaneRelations --config Release`).
+
+### Nicht automatisch validiert
+- **Manuelle qCC-Abnahme von R7 steht aus** — siehe Prüfliste unten. Kein
+  `cmake --install` in dieser Session ausgeführt; Johannes muss vor der Abnahme
+  installieren.
+- R5/R6 selbst wurden in dieser Session nicht angefasst (kein Umbau rückwirkend) — nur
+  das neue Gate 4 ergänzt.
+
+### Befunde
+- **Abschattung ist kein Sonderfall von Gate 3 (Abstands-Sanity):** Ein Kandidat kann
+  problemlos innerhalb von `maxCornerDistance` liegen (Gate 3 besteht) und trotzdem
+  abgeschattet werden, wenn ein näherer Kandidat auf derselben Linie jenseits desselben
+  Endes existiert — die beiden Gates prüfen orthogonale Eigenschaften (absolute Nähe zur
+  Kante vs. relative Ordnung mehrerer Kandidaten zueinander).
+- **T-Stoß-Immunität (Fall a) ergibt sich strukturell, nicht durch Sonderfall-Code:** Da
+  Kandidaten innerhalb des Intervalls gar nicht in die Endpunkt-Gruppen einsortiert
+  werden, können sie durch die Gruppen-Konkurrenz gar nicht verworfen werden — die
+  Testfälle S3 und E8 zusammen sichern das gegen Regression ab.
+- **Testfixtures für S1/S4/S5 sind wieder geometrisch sensibel** (wie schon bei R5/E1-E9
+  angemerkt): Die zweite/dritte Hilfsebene (`wallShadow`, `wallFar`, `wallNear`) musste
+  gezielt so positioniert werden, dass sie selbst alle drei Gates 1-3 besteht, aber exakt
+  auf der zu testenden Seite (näher/ferner) der jeweiligen Kante liegt — Vorabrechnung
+  hat sich wie bei R5 gelohnt, alle 5 neuen Fixtures liefen im ersten Durchlauf grün.
+
+### Offen
+- **Komplette manuelle qCC-Abnahme von R7** (siehe Prüfliste unten), höchste Priorität.
+- R5/R6 bleiben formal "in Abnahme" bis diese Prüfliste plus die noch offenen Punkte der
+  R5/R6-Prüfliste (voriger Eintrag) komplett durchlaufen sind.
+- Keine weiteren aus R7 bekannten offenen Punkte — bewusste M2-Vereinfachung (keine
+  Fixpunkt-Iteration) ist dokumentiert, kein Bug.
+
+### Kompakte qCC-Prüfliste für Johannes (R7)
+
+Vorher: `cmake --install C:\AI\CloudCompare\CloudCompare-build --config Release`
+ausführen.
+
+1. **Johannes' Original-Praxisszene (aus dem Befund):** Szene erneut mit "Compute
+   Relations" rechnen — der zuvor beobachtete überflüssige Eckpunkt (Linienkreuzung
+   jenseits eines bereits terminierenden Eckpunkts derselben Linie) muss verschwunden
+   sein; die echten Ecken und ihre Kantenverlängerungen bleiben unverändert sichtbar.
+2. **Regression aus der R5/R6-Prüfliste, Punkte 1/2/4:**
+   - Punkt 1 (Würfelecke): Raumecke Wand/Wand/Boden → weiterhin genau ein Eckpunkt, alle
+     drei Kanten laufen bis zur Ecke.
+   - Punkt 2 (unvollständige Wand): Kante mit `.Extended=true`/`.ClippedLength <
+     .Length` weiterhin wie zuvor.
+   - Punkt 4 (Checkbox): "Extend edges to corners" deaktivieren/aktivieren → Verhalten
+     wie zuvor beschrieben (Eckpunkte bleiben nach R7 ggf. zahlenmäßig reduziert, wenn
+     Abschattung greift — das ist der gewünschte R7-Effekt, kein Fehler).
+3. **Replace-Semantik:** "Compute Relations" zweimal hintereinander klicken (ohne
+   Selektion zu ändern) — keine doppelten oder "geisterhaft" wiederkehrenden
+   abgeschatteten Eckpunkte im Baum.
+
+### Nächster Schritt
+1. **Johannes führt die R7-Prüfliste oben durch**, im Zusammenspiel mit den noch offenen
+   Punkten der R5/R6-Prüfliste (voriger Eintrag) — beide zusammen ergeben die vollständige
+   Abnahme von Meilenstein 2.
+2. Bei weiteren Befunden: erneut kleine Nachbesserungs-Tasks (R8, …) spezifizieren, nicht
+   rückwirkend R5-R7 umschreiben.
+3. Danach: nächste Schritte laut `projectPlan.md` Abschnitt 5 "Später" (Trimmen,
+   CAD-Export, RelationGraph-Persistenz) — noch nicht spezifiziert, vorher neu planen.
