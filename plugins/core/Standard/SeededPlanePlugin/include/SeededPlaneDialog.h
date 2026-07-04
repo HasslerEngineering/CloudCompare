@@ -44,6 +44,13 @@ public:
 	//! <= 0 means unlimited. Area of the projected 2D bounding box (T9: replaces the old
 	//! point-count limit).
 	double regionGrowingMaxArea() const;
+	//! T25: false (default) = original refitEveryNPoints cadence, bit-identical to pre-T25
+	//! growth. True = refit once per BFS growth ring instead, with the seed-offset rollback
+	//! check below active.
+	bool regionGrowingAdaptiveRefit() const;
+	//! T25: 0 disables the seed-offset rollback check (only consulted when
+	//! regionGrowingAdaptiveRefit() is true).
+	double regionGrowingMaxSeedOffset() const;
 	//! Displays the last auto-computed normal distance as an informational label only (T9:
 	//! no longer written back into the input field, so a later seed can't silently inherit an
 	//! earlier seed's auto threshold).
@@ -113,6 +120,8 @@ private:
 	QDoubleSpinBox* m_maxNormalDistanceSpinBox;
 	QDoubleSpinBox* m_maxNormalAngleSpinBox;
 	QDoubleSpinBox* m_maxAreaSpinBox;
+	QCheckBox* m_adaptiveRefitCheckBox;
+	QDoubleSpinBox* m_maxSeedOffsetSpinBox;
 	QTableWidget* m_seedTable;
 	QShortcut* m_captureToggleShortcut;
 	QString m_idleStatusMessage;

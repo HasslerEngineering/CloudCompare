@@ -7,6 +7,7 @@
 #include <PointCloud.h>
 
 #include <algorithm>
+#include <cmath>
 #include <random>
 #include <vector>
 
@@ -103,5 +104,41 @@ namespace test_clouds
 			indices.push_back(grid.baseIndex + i);
 		}
 		return indices;
+	}
+
+	//! Appends a chain of flat segments approximating a section of a cylinder mantle (T25): each
+	//! segment is a flat PlaneGrid of the same width/height, tangent to the previous one but
+	//! rotated by 'dihedralDeg' more around the world Y axis, so consecutive segments join edge to
+	//! edge like the facets of a low-poly cylinder. segments[0] starts at the origin, spanning
+	//! +X/+Y; the sweep bends the strip towards +Z. Useful for exercising T25's adaptive-refit /
+	//! seed-offset rollback: a plane that keeps refitting against the accumulated region can
+	//! "follow" a few segments of the bend, unlike a single seed-local PCA normal.
+	inline std::vector<PlaneGrid> appendBentStrip(CCCoreLib::PointCloud& cloud,
+	                                               int                    segmentCount,
+	                                               double                 segmentWidth,
+	                                               double                 height,
+	                                               double                 dihedralDeg,
+	                                               double                 spacing,
+	                                               std::mt19937&          rng)
+	{
+		std::vector<PlaneGrid> segments;
+		segments.reserve(static_cast<size_t>(segmentCount));
+
+		const double dihedralRad = dihedralDeg * 3.14159265358979323846 / 180.0;
+		CCVector3 origin(0, 0, 0);
+
+		for (int k = 0; k < segmentCount; ++k)
+		{
+			const double theta = k * dihedralRad;
+			const CCVector3 uAxis(static_cast<PointCoordinateType>(std::cos(theta)), 0, static_cast<PointCoordinateType>(std::sin(theta)));
+			const CCVector3 vAxis(0, 1, 0);
+			const CCVector3 normal(static_cast<PointCoordinateType>(-std::sin(theta)), 0, static_cast<PointCoordinateType>(std::cos(theta)));
+
+			segments.push_back(appendPlaneGrid(cloud, origin, uAxis, vAxis, normal, segmentWidth, height, spacing, 0.0, rng));
+
+			origin = origin + uAxis * static_cast<PointCoordinateType>(segmentWidth);
+		}
+
+		return segments;
 	}
 }

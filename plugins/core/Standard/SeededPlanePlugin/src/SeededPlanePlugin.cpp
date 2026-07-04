@@ -66,6 +66,8 @@ namespace
 	const char* kMetaGrowthRadius = "SeededPlane.GrowthRadius";
 	const char* kMetaMaxArea = "SeededPlane.MaxArea";
 	const char* kMetaMaxNormalAngleDeg = "SeededPlane.MaxNormalAngleDeg";
+	const char* kMetaAdaptiveRefit = "SeededPlane.AdaptiveRefit";
+	const char* kMetaMaxSeedOffset = "SeededPlane.MaxSeedOffset";
 	const char* kMetaSourceCloudName = "SeededPlane.SourceCloudName";
 	const char* kMetaSourceCloudId = "SeededPlane.SourceCloudUniqueId";
 	const char* kMetaKept = "SeededPlane.Kept";
@@ -858,6 +860,8 @@ void SeededPlanePlugin::fitSeedUnit(const std::vector<SeedRegion*>& members,
 	const double configuredNormalDistance = m_dialog ? m_dialog->regionGrowingMaxNormalDistance() : 0.0;
 	const double configuredMaxArea = m_dialog ? m_dialog->regionGrowingMaxArea() : 0.0;
 	const double configuredMaxAngle = m_dialog ? m_dialog->regionGrowingMaxNormalAngleDeg() : 0.0;
+	const bool configuredAdaptiveRefit = m_dialog && m_dialog->regionGrowingAdaptiveRefit();
+	const double configuredMaxSeedOffset = m_dialog ? m_dialog->regionGrowingMaxSeedOffset() : 0.0;
 
 	auto sameDouble = [](double a, double b)
 	{
@@ -872,6 +876,8 @@ void SeededPlanePlugin::fitSeedUnit(const std::vector<SeedRegion*>& members,
 			|| (sameDouble(primary.fitParameters.growthRadius, effectiveGrowthRadius)
 				&& sameDouble(primary.fitParameters.maxArea, configuredMaxArea)
 				&& sameDouble(primary.fitParameters.maxNormalAngleDeg, configuredMaxAngle)
+				&& primary.fitParameters.adaptiveRefit == configuredAdaptiveRefit
+				&& sameDouble(primary.fitParameters.maxSeedOffset, configuredMaxSeedOffset)
 				&& ((configuredNormalDistance <= 0.0 && primary.fitParameters.normalDistanceAuto)
 					|| (configuredNormalDistance > 0.0 && !primary.fitParameters.normalDistanceAuto
 						&& sameDouble(primary.fitParameters.effectiveNormalDistance, configuredNormalDistance)))));
@@ -942,6 +948,8 @@ void SeededPlanePlugin::fitSeedUnit(const std::vector<SeedRegion*>& members,
 	usedParameters.growthRadius = regionGrowing ? effectiveGrowthRadius : 0.0;
 	usedParameters.maxArea = regionGrowing ? configuredMaxArea : 0.0;
 	usedParameters.maxNormalAngleDeg = regionGrowing ? configuredMaxAngle : 0.0;
+	usedParameters.adaptiveRefit = regionGrowing && configuredAdaptiveRefit;
+	usedParameters.maxSeedOffset = regionGrowing && configuredAdaptiveRefit ? configuredMaxSeedOffset : 0.0;
 	bool growingParametersApplied = !regionGrowing;
 
 	if (plane.valid && regionGrowing && m_selectedCloud && ensureCloudOctree(m_selectedCloud))
@@ -953,18 +961,32 @@ void SeededPlanePlugin::fitSeedUnit(const std::vector<SeedRegion*>& members,
 		{
 			// Auto default: at least twice the initial (unfitted) RMS of the union, with a
 			// small absolute floor so a near-perfect initial fit doesn't collapse the
-			// threshold to (near) zero and immediately halt growth.
+			// threshold to (near) zero and immediately halt growth. T25: unaffected by
+			// adaptiveRefit -- this threshold is computed once, up front, from the initial
+			// (pre-growth) union fit and never recomputed mid-growth either way.
 			params.maxNormalDistance = std::max(2.0 * plane.rmsError, 1.0e-6);
 		}
 		params.maxArea = configuredMaxArea;
 		params.maxNormalAngleDeg = configuredMaxAngle;
+		params.adaptiveRefit = configuredAdaptiveRefit;
+		params.maxSeedOffset = configuredAdaptiveRefit ? configuredMaxSeedOffset : 0.0;
 		usedParameters.effectiveNormalDistance = params.maxNormalDistance;
+
+		// T25: one anchor per contributing seed, consulted by the adaptive-refit rollback
+		// check (ignored otherwise). "Der Seed bleibt der Anker": the seed's original click
+		// point, not its whole captured patch.
+		std::vector<CCVector3> anchorPoints;
+		anchorPoints.reserve(members.size());
+		for (const SeedRegion* member : members)
+		{
+			anchorPoints.push_back(member->anchorPoint);
+		}
 
 		// Growth starts from the union of all member seeds' original points as one FIFO
 		// frontier -- RegionGrower already de-duplicates via its 'included' set, so this
 		// naturally implements "grow from every seed of the group, union the regions" (T24).
 		ccOctree::Shared octree = m_selectedCloud->getOctree();
-		RegionGrowingResult grown = m_regionGrower.grow(octree.data(), primary.id, unionIndices, params);
+		RegionGrowingResult grown = m_regionGrower.grow(octree.data(), primary.id, unionIndices, params, anchorPoints);
 		growingParametersApplied = true;
 
 		if (grown.finalFit.valid && grown.points.size() > unionPoints.size())
@@ -1380,8 +1402,16 @@ void SeededPlanePlugin::restoreVisualsFromSeedState()
 			params.maxNormalDistance = primary.fitParameters.effectiveNormalDistance;
 			params.maxArea = primary.fitParameters.maxArea;
 			params.maxNormalAngleDeg = primary.fitParameters.maxNormalAngleDeg;
+			params.adaptiveRefit = primary.fitParameters.adaptiveRefit;
+			params.maxSeedOffset = primary.fitParameters.maxSeedOffset;
+			std::vector<CCVector3> anchorPoints;
+			anchorPoints.reserve(members.size());
+			for (const SeedRegion* member : members)
+			{
+				anchorPoints.push_back(member->anchorPoint);
+			}
 			ccOctree::Shared octree = m_selectedCloud->getOctree();
-			RegionGrowingResult grown = m_regionGrower.grow(octree.data(), primary.id, unionIndices, params);
+			RegionGrowingResult grown = m_regionGrower.grow(octree.data(), primary.id, unionIndices, params, anchorPoints);
 			if (grown.finalFit.valid && grown.points.size() > unionPoints.size())
 			{
 				unionPoints = std::move(grown.points);
@@ -1496,6 +1526,8 @@ void SeededPlanePlugin::applyPlaneMetadata(ccPlane* planeEntity, const SeedRegio
 	metadata.insert(kMetaGrowthRadius, seed.fitParameters.growthRadius);
 	metadata.insert(kMetaMaxArea, seed.fitParameters.maxArea);
 	metadata.insert(kMetaMaxNormalAngleDeg, seed.fitParameters.maxNormalAngleDeg);
+	metadata.insert(kMetaAdaptiveRefit, seed.fitParameters.adaptiveRefit);
+	metadata.insert(kMetaMaxSeedOffset, seed.fitParameters.maxSeedOffset);
 
 	if (m_selectedCloud)
 	{

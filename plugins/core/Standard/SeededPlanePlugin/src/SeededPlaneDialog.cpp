@@ -48,6 +48,8 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 	, m_maxNormalDistanceSpinBox(new QDoubleSpinBox(this))
 	, m_maxNormalAngleSpinBox(new QDoubleSpinBox(this))
 	, m_maxAreaSpinBox(new QDoubleSpinBox(this))
+	, m_adaptiveRefitCheckBox(new QCheckBox(tr("Adaptive refit"), this))
+	, m_maxSeedOffsetSpinBox(new QDoubleSpinBox(this))
 	, m_seedTable(new QTableWidget(this))
 	, m_captureToggleShortcut(new QShortcut(QKeySequence(Qt::Key_Space), this))
 	, m_idleStatusMessage(tr("Ready."))
@@ -110,6 +112,23 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 	m_maxAreaSpinBox->setSingleStep(0.1);
 	m_maxAreaSpinBox->setSpecialValueText(tr("Unlimited"));
 
+	// T25: default OFF keeps growth bit-identical to pre-T25 behavior (original
+	// refitEveryNPoints cadence, no seed-offset check).
+	m_adaptiveRefitCheckBox->setChecked(false);
+	m_adaptiveRefitCheckBox->setToolTip(tr("Refit the plane once per growth ring instead of every N accepted points, "
+		"so growth follows the region's actual shape (e.g. on noisy/curved surfaces). "
+		"Combine with Max. Seed Offset to stop growth if the plane strays too far from the seed."));
+
+	// 0 disables the seed-offset rollback check (only consulted while Adaptive refit is on).
+	m_maxSeedOffsetSpinBox->setDecimals(6);
+	m_maxSeedOffsetSpinBox->setRange(0.0, 1.0e9);
+	m_maxSeedOffsetSpinBox->setValue(0.0);
+	m_maxSeedOffsetSpinBox->setSingleStep(0.001);
+	m_maxSeedOffsetSpinBox->setSpecialValueText(tr("Off"));
+	m_maxSeedOffsetSpinBox->setToolTip(tr("If, after a ring refit, the seed point(s) end up farther than this from the "
+		"plane, that refit is rolled back and growth stops there instead of running away from the seed. "
+		"Only used when Adaptive refit is on."));
+
 	m_dwellAnalysisLabel->setWordWrap(true);
 	m_lastUsedNormalDistanceLabel->setWordWrap(true);
 	m_lastUsedNormalDistanceLabel->setText(tr("Last used normal distance: -"));
@@ -132,6 +151,8 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 	controlsLayout->addRow(tr("Max. Normal Distance"), m_maxNormalDistanceSpinBox);
 	controlsLayout->addRow(tr("Max. Normal Angle"), m_maxNormalAngleSpinBox);
 	controlsLayout->addRow(tr("Max. Area"), m_maxAreaSpinBox);
+	controlsLayout->addRow(QString(), m_adaptiveRefitCheckBox);
+	controlsLayout->addRow(tr("Max. Seed Offset"), m_maxSeedOffsetSpinBox);
 	controlsLayout->addRow(QString(), m_lastUsedNormalDistanceLabel);
 
 	auto* buttonLayout = new QGridLayout();
@@ -277,6 +298,16 @@ double SeededPlaneDialog::regionGrowingMaxNormalAngleDeg() const
 double SeededPlaneDialog::regionGrowingMaxArea() const
 {
 	return m_maxAreaSpinBox->value();
+}
+
+bool SeededPlaneDialog::regionGrowingAdaptiveRefit() const
+{
+	return m_adaptiveRefitCheckBox->isChecked();
+}
+
+double SeededPlaneDialog::regionGrowingMaxSeedOffset() const
+{
+	return m_maxSeedOffsetSpinBox->value();
 }
 
 void SeededPlaneDialog::setLastUsedNormalDistance(double distance)

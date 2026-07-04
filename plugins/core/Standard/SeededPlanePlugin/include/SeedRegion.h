@@ -15,6 +15,10 @@ struct SeedFitParameters
 	double growthRadius = 0.0;
 	double maxArea = 0.0;
 	double maxNormalAngleDeg = 0.0;
+	//! T25: false (default) = original refitEveryNPoints cadence, bit-identical to pre-T25.
+	bool adaptiveRefit = false;
+	//! T25: 0 = disabled (no seed-offset rollback check performed during growth).
+	double maxSeedOffset = 0.0;
 };
 
 struct SeedRegion

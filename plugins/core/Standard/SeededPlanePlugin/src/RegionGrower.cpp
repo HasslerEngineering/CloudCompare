@@ -127,7 +127,8 @@ double RegionGrower::projectedBoundingBoxArea(const FittedPlane& plane, const st
 RegionGrowingResult RegionGrower::grow(CCCoreLib::DgmOctree*         octree,
                                         int                           seedId,
                                         const std::vector<unsigned>& seedPointIndices,
-                                        const RegionGrowingParams&    params) const
+                                        const RegionGrowingParams&    params,
+                                        const std::vector<CCVector3>& seedAnchorPoints) const
 {
 	RegionGrowingResult result;
 
@@ -175,7 +176,13 @@ RegionGrowingResult RegionGrower::grow(CCCoreLib::DgmOctree*         octree,
 	unsigned pointsSinceRefit = 0;
 	unsigned iterations = 0;
 
+	// T25: only tracked/used when params.adaptiveRefit is true -- otherwise these never
+	// influence the loop below, preserving the exact pre-T25 growth for the default case.
+	size_t ringRemaining = params.adaptiveRefit ? frontier.size() : 0;
+	bool stopGrowth = false;
+
 	while (!areaLimitReached
+		&& !stopGrowth
 		&& !frontier.empty()
 		&& (params.maxPoints == 0 || result.points.size() < params.maxPoints)
 		&& iterations < params.maxIterations)
@@ -184,6 +191,10 @@ RegionGrowingResult RegionGrower::grow(CCCoreLib::DgmOctree*         octree,
 
 		const unsigned frontPointIndex = frontier.front();
 		frontier.pop_front();
+		if (params.adaptiveRefit && ringRemaining > 0)
+		{
+			--ringRemaining;
+		}
 
 		CCCoreLib::DgmOctree::NeighboursSet neighbours;
 		octree->getPointsInSphericalNeighbourhood(
@@ -260,7 +271,9 @@ RegionGrowingResult RegionGrower::grow(CCCoreLib::DgmOctree*         octree,
 			frontier.push_back(neighbour.pointIndex);
 			bbox.extend(currentPlane, *neighbour.point);
 
-			if (++pointsSinceRefit >= params.refitEveryNPoints)
+			// T25: when adaptiveRefit is on, the point-count cadence is superseded by the
+			// per-ring cadence below -- this branch is then simply never taken.
+			if (!params.adaptiveRefit && ++pointsSinceRefit >= params.refitEveryNPoints)
 			{
 				FittedPlane refit = m_planeFitter.fitPlane(seedId, result.points);
 				if (refit.valid)
@@ -281,6 +294,51 @@ RegionGrowingResult RegionGrower::grow(CCCoreLib::DgmOctree*         octree,
 			{
 				break;
 			}
+		}
+
+		// T25: a ring is complete once every point that was queued at its start has been
+		// processed (ringRemaining reaches 0) and it produced at least one accepted point for
+		// the next ring. Refit against the whole region so far; if any seed anchor has drifted
+		// too far from the result, roll the refit back (keep the previous stable plane) and
+		// stop growth here instead of letting the plane wander away from the seed.
+		if (params.adaptiveRefit && ringRemaining == 0 && !areaLimitReached && !frontier.empty())
+		{
+			const FittedPlane ringRefit = m_planeFitter.fitPlane(seedId, result.points);
+			if (ringRefit.valid)
+			{
+				bool seedOffsetExceeded = false;
+				if (params.maxSeedOffset > 0.0)
+				{
+					for (const CCVector3& anchor : seedAnchorPoints)
+					{
+						double anchorDistance = 0.0;
+						if (pointToPlaneDistance(ringRefit, anchor, anchorDistance) && anchorDistance > params.maxSeedOffset)
+						{
+							seedOffsetExceeded = true;
+							break;
+						}
+					}
+				}
+
+				if (seedOffsetExceeded)
+				{
+					// Rollback: currentPlane (the last stable plane) is left untouched; the
+					// points already accepted into this ring stay (they were accepted against
+					// that stable plane, before this rejected refit), but no further rings run.
+					stopGrowth = true;
+				}
+				else
+				{
+					currentPlane = ringRefit;
+					bbox.rebuild(currentPlane, result.points);
+					if (params.maxArea > 0.0 && bbox.area() > params.maxArea)
+					{
+						areaLimitReached = true;
+					}
+				}
+			}
+
+			ringRemaining = frontier.size();
 		}
 	}
 

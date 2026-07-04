@@ -43,10 +43,22 @@ struct RegionGrowingParams
 	//! Plane is re-fitted after this many newly accepted points (keeps the growth direction
 	//! correct as the region extends away from the initial seed). The projected bounding box
 	//! used for maxArea is fully rebuilt from all region points at each refit, since the plane
-	//! frame rotates.
+	//! frame rotates. Ignored when adaptiveRefit is true (T25: ring cadence supersedes it).
 	unsigned refitEveryNPoints = 50;
 	//! Safety cap on FIFO iterations, independent of maxPoints (avoids runaway loops).
 	unsigned maxIterations = 200000;
+	//! T25: false (default) preserves the original refitEveryNPoints-based cadence exactly,
+	//! bit-identical to pre-T25 growth. True switches the refit cadence to once per fully
+	//! processed BFS frontier generation ("ring") instead of every refitEveryNPoints accepted
+	//! points, and activates the maxSeedOffset rollback check below.
+	bool adaptiveRefit = false;
+	//! T25: only consulted when adaptiveRefit is true. If, after a ring refit, any point in
+	//! seedAnchorPoints (see grow()) is farther than this from the newly refitted plane, that
+	//! refit is rolled back (the previous stable plane is kept instead) and growth stops at
+	//! that ring -- keeps the plane from wandering away from the seed on curved surfaces. 0
+	//! disables the check (a ring refit is then never rejected on this basis). Same units as
+	//! maxNormalDistance.
+	double maxSeedOffset = 0.0;
 };
 
 //! Result of a region-growing pass: the final point set and its plane fit.
@@ -66,10 +78,14 @@ struct RegionGrowingResult
 class RegionGrower
 {
 public:
+	//! seedAnchorPoints (T25): one point per contributing seed (its capture anchor), consulted
+	//! only when params.adaptiveRefit is true. Empty is fine when adaptiveRefit is false or
+	//! params.maxSeedOffset is 0 (the check is skipped either way).
 	RegionGrowingResult grow(CCCoreLib::DgmOctree* octree,
 	                          int                   seedId,
 	                          const std::vector<unsigned>& seedPointIndices,
-	                          const RegionGrowingParams&   params) const;
+	                          const RegionGrowingParams&   params,
+	                          const std::vector<CCVector3>& seedAnchorPoints = {}) const;
 
 	//! Area of the 2D axis-aligned bounding box of `points` projected onto `plane`'s local
 	//! frame (same basis createPlaneEntity() uses for the ccPlane extent). Exposed as a static

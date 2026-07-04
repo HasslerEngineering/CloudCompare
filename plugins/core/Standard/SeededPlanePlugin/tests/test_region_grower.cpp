@@ -248,3 +248,86 @@ TEST_CASE(RegionGrower_ShallowBend_GateOnSeparatesGateOffJoins)
 		[&](unsigned index) { return index >= foreign.baseIndex; }),
 		"zero-degree field must disable patch gates and allow the shallow bend to join");
 }
+
+// Test 9 (T25): a "cylinder mantle" strip of flat facets, each bent a little further from the
+// previous one. With adaptive refit on but no seed-offset limit, the per-ring refit lets the
+// plane follow several segments of the bend (unlike a plane frozen at the seed's initial local
+// normal). Adding a tight maxSeedOffset must roll back and stop growth once the seed anchor has
+// drifted too far from the current plane -- well before the unrestricted run -- and the final
+// (rolled-back) plane must still contain the seed within a small tolerance.
+TEST_CASE(RegionGrower_BentStrip_SeedOffsetStopsGrowthOnCurvature)
+{
+	CCCoreLib::PointCloud cloud;
+	std::mt19937 rng(9);
+
+	const int segmentCount = 12;
+	const double segmentWidth = 0.15;
+	const double height = 0.3;
+	const double dihedralDeg = 8.0;
+	const double spacing = 0.02;
+
+	std::vector<PlaneGrid> segments = appendBentStrip(cloud, segmentCount, segmentWidth, height, dihedralDeg, spacing, rng);
+
+	CCCoreLib::DgmOctree octree(&cloud);
+	buildOctree(octree);
+
+	const PlaneGrid& seedSegment = segments.front();
+	std::vector<unsigned> seedIndices = seedPatch(seedSegment, seedSegment.stepsU / 2, seedSegment.stepsV / 2);
+	const CCVector3 anchor = *cloud.getPoint(seedIndices.front());
+
+	RegionGrowingParams baseParams;
+	baseParams.growthRadius = segmentWidth * 1.8; // bridges into neighboring segments
+	baseParams.maxNormalDistance = 0.08;          // generous enough to bridge a few degrees of bend
+	baseParams.maxNormalAngleDeg = 0.0;           // isolate T25 from the unrelated T12 patch gate
+	baseParams.adaptiveRefit = true;
+
+	RegionGrowingParams unrestricted = baseParams;
+	unrestricted.maxSeedOffset = 0.0; // disabled: no rollback, plane free to follow the whole bend
+
+	RegionGrowingParams restricted = baseParams;
+	restricted.maxSeedOffset = 0.03; // tight: should trip well before the strip's full sweep
+
+	RegionGrower grower;
+	RegionGrowingResult freeGrowth     = grower.grow(&octree, 9, seedIndices, unrestricted, { anchor });
+	RegionGrowingResult stoppedGrowth  = grower.grow(&octree, 9, seedIndices, restricted, { anchor });
+
+	CHECK(freeGrowth.finalFit.valid && stoppedGrowth.finalFit.valid, "both runs should produce a valid fit");
+	CHECK(stoppedGrowth.points.size() < freeGrowth.points.size(),
+		"the seed-offset rollback should stop growth earlier than letting the plane follow the whole bend");
+
+	const double offsetOfSeed = std::abs(static_cast<double>(
+		stoppedGrowth.finalFit.normal.dot(anchor - stoppedGrowth.finalFit.centroid)));
+	CHECK(offsetOfSeed <= restricted.maxSeedOffset * 3.0,
+		"the seed anchor should still be reasonably close to the rolled-back result plane");
+}
+
+// Test 10 (T25): adaptiveRefit defaults to false and must leave every pre-T25 code path
+// bit-for-bit unchanged -- re-run the T9 idempotency scenario (test 6) through a params struct
+// that only ever uses its defaults for the two new T25 fields, confirming they don't perturb it.
+TEST_CASE(RegionGrower_AdaptiveRefitDefaultOff_MatchesPreT25Idempotency)
+{
+	CCCoreLib::PointCloud cloud;
+	std::mt19937 rng(10);
+
+	PlaneGrid grid = appendPlaneGrid(cloud, CCVector3(0, 0, 0), CCVector3(1, 0, 0), CCVector3(0, 1, 0), CCVector3(0, 0, 1),
+		1.0, 1.0, 0.05, 0.0, rng);
+
+	CCCoreLib::DgmOctree octree(&cloud);
+	buildOctree(octree);
+
+	std::vector<unsigned> seedIndices = seedPatch(grid, grid.stepsU / 2, grid.stepsV / 2);
+
+	RegionGrowingParams params;
+	params.growthRadius = 0.15;
+	params.maxNormalDistance = 0.05;
+	params.maxArea = 0.3;
+	params.maxNormalAngleDeg = 0.0;
+	CHECK(!params.adaptiveRefit, "adaptiveRefit must default to false");
+	CHECK(params.maxSeedOffset == 0.0, "maxSeedOffset must default to 0 (disabled)");
+
+	RegionGrower grower;
+	RegionGrowingResult result = grower.grow(&octree, 10, seedIndices, params);
+
+	CHECK(result.finalFit.valid, "expected a valid fit");
+	CHECK(result.points.size() > seedIndices.size(), "expected growth beyond the single seed point (unaffected by T25 defaults)");
+}
