@@ -27,6 +27,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <unordered_set>
 
 namespace
 {
@@ -49,6 +50,8 @@ namespace
 	const char* kMetaSourcePlugin = "SeededPlane.SourcePlugin";
 	const char* kMetaSourceKind = "SeededPlane.SourceKind";
 	const char* kMetaSeedId = "SeededPlane.SeedId";
+	//! T24: -1 for a single-seed plane; the shared group id for a seed-group plane.
+	const char* kMetaGroupId = "SeededPlane.GroupId";
 	const char* kMetaPointCount = "SeededPlane.PointCount";
 	const char* kMetaRmsError = "SeededPlane.RmsError";
 	const char* kMetaNormalX = "SeededPlane.NormalX";
@@ -84,6 +87,7 @@ SeededPlanePlugin::SeededPlanePlugin(QObject* parent)
 	, m_dwellTimer(new QTimer(this))
 	, m_lastHoverPoint(0, 0, 0)
 	, m_pendingClick(false)
+	, m_pendingClickCtrl(false)
 	, m_isCapturingSeed(false)
 {
 	m_dwellTimer->setSingleShot(true);
@@ -392,6 +396,10 @@ void SeededPlanePlugin::beginViewportClick(int x, int y)
 
 	m_pendingClickPosition = QPoint(x, y);
 	m_pendingClick = true;
+	// T24: sampled at press time (mirrors the existing click-vs-drag position sampling, T16)
+	// so it reflects the modifier held down for *this* click rather than whatever is held at
+	// release, which could differ across a drag.
+	m_pendingClickCtrl = QApplication::keyboardModifiers().testFlag(Qt::ControlModifier);
 }
 
 void SeededPlanePlugin::finishViewportClick()
@@ -431,9 +439,44 @@ void SeededPlanePlugin::captureSeedAt(int x, int y)
 	}
 
 	pushUndoSnapshot();
+	const bool ctrlHeld = m_pendingClickCtrl;
+	m_pendingClickCtrl = false;
 	SeedRegion& seed = m_seedManager.addSeed(anchorPoint, std::move(points), pointIndices);
 
-	if (!m_seedVisualizationManager.addSeedMarker(m_selectedCloud, seed.id, pickedPointIndex))
+	// T24: Ctrl+Click chains the new seed onto the group of the most-recently-captured seed
+	// (the element just before this one in capture order -- vector append order, so it stays
+	// correct after undo/remove without needing a separate "last seed id" member to keep in
+	// sync). A plain click always starts a new, ungrouped seed.
+	std::vector<SeedRegion>& allSeeds = m_seedManager.seeds();
+	if (ctrlHeld && allSeeds.size() >= 2)
+	{
+		SeedRegion& previousSeed = allSeeds[allSeeds.size() - 2];
+		int groupId = previousSeed.groupId;
+		if (groupId <= 0)
+		{
+			groupId = 0;
+			for (const SeedRegion& s : allSeeds)
+			{
+				groupId = std::max(groupId, s.groupId);
+			}
+			++groupId;
+			previousSeed.groupId = groupId;
+			m_seedVisualizationManager.setSeedMarkerGroup(previousSeed.id, groupId);
+		}
+		seed.groupId = groupId;
+		ccLog::Print(QString("[SeededPlanePlugin] Seed %1 joined group %2 (with seed %3).")
+			.arg(seed.id).arg(groupId).arg(previousSeed.id));
+	}
+	else if (ctrlHeld)
+	{
+		ccLog::Print("[SeededPlanePlugin] Ctrl+Click had no previous seed to group with; started a new seed instead.");
+		if (m_dialog)
+		{
+			m_dialog->setIdleStatusMessage(tr("Ctrl+Click had no previous seed to group with; started a new seed."));
+		}
+	}
+
+	if (!m_seedVisualizationManager.addSeedMarker(m_selectedCloud, seed.id, pickedPointIndex, seed.groupId))
 	{
 		ccLog::Warning("[SeededPlanePlugin] Seed was captured, but marker creation failed.");
 	}
@@ -737,161 +780,39 @@ void SeededPlanePlugin::runFitForAllSeedsImpl(bool forceRefit, bool onlyResultle
 	int updatedCount = 0;
 	int keptCount = 0;
 
-	for (SeedRegion& seed : m_seedManager.seeds())
+	// T24: process seeds unit-by-unit -- a group (shared positive groupId) is fitted once as
+	// the union of its members' regions; an ungrouped seed (groupId <= 0) is fitted alone,
+	// exactly as before T24.
+	std::vector<SeedRegion>& allSeeds = m_seedManager.seeds();
+	std::vector<bool> processed(allSeeds.size(), false);
+
+	for (size_t i = 0; i < allSeeds.size(); ++i)
 	{
-		const double configuredGrowthRadius = m_dialog ? m_dialog->regionGrowingGrowthRadius() : 0.0;
-		const double effectiveGrowthRadius = m_dialog
-			? (configuredGrowthRadius > 0.0 ? configuredGrowthRadius : m_dialog->seedRadius())
-			: 0.0;
-		const double configuredNormalDistance = m_dialog ? m_dialog->regionGrowingMaxNormalDistance() : 0.0;
-		const double configuredMaxArea = m_dialog ? m_dialog->regionGrowingMaxArea() : 0.0;
-		const double configuredMaxAngle = m_dialog ? m_dialog->regionGrowingMaxNormalAngleDeg() : 0.0;
-
-		auto sameDouble = [](double a, double b)
+		if (processed[i])
 		{
-			return std::abs(a - b) <= 1.0e-12 * std::max({ 1.0, std::abs(a), std::abs(b) });
-		};
-		const bool paramsMatch = seed.fitParameters.valid
-			&& seed.fitParameters.regionGrowingEnabled == regionGrowing
-			&& (!regionGrowing
-				|| (sameDouble(seed.fitParameters.growthRadius, effectiveGrowthRadius)
-					&& sameDouble(seed.fitParameters.maxArea, configuredMaxArea)
-					&& sameDouble(seed.fitParameters.maxNormalAngleDeg, configuredMaxAngle)
-					&& ((configuredNormalDistance <= 0.0 && seed.fitParameters.normalDistanceAuto)
-						|| (configuredNormalDistance > 0.0 && !seed.fitParameters.normalDistanceAuto
-							&& sameDouble(seed.fitParameters.effectiveNormalDistance, configuredNormalDistance)))));
-
-		const auto previousPlaneIt = std::find_if(previousPlanes.begin(), previousPlanes.end(),
-			[&seed](const FittedPlane& plane) { return plane.seedId == seed.id && plane.valid; });
-
-		// T20: the close path's implicit fit (onlyResultlessSeeds) must never touch a seed
-		// that already has a result, whether it's still plugin-tracked or was handed off via
-		// Keep Results (which clears m_planeEntitiesBySeed but leaves seed.fitted/fitParameters
-		// untouched -- see projectPlan.md T19 "Duplikat-Raetsel"). Applying new parameters to a
-		// parameter-stale-but-fitted seed is exclusively the explicit buttons' job, so this mode
-		// ignores paramsMatch and the tracked-entity lookup entirely.
-		const bool skipSeed = onlyResultlessSeeds
-			? (seed.fitted && previousPlaneIt != previousPlanes.end())
-			: (!forceRefit && seed.fitted && paramsMatch
-				&& previousPlaneIt != previousPlanes.end()
-				&& m_planeEntitiesBySeed.find(seed.id) != m_planeEntitiesBySeed.end());
-		if (skipSeed)
-		{
-			m_fittedPlanes.push_back(*previousPlaneIt);
-			++keptCount;
 			continue;
 		}
 
-		// T9(d): always restart from the original captured region rather than a previously
-		// grown one, so repeated "Run Fit" calls are idempotent instead of compounding growth.
-		seed.points = seed.originalPoints;
-		seed.pointIndices = seed.originalPointIndices;
-
-		FittedPlane plane = m_planeFitter.fitPlane(seed.id, seed.points);
-		seed.fitted = true;
-		SeedFitParameters usedParameters;
-		usedParameters.valid = false;
-		usedParameters.regionGrowingEnabled = regionGrowing;
-		usedParameters.normalDistanceAuto = regionGrowing && configuredNormalDistance <= 0.0;
-		usedParameters.growthRadius = regionGrowing ? effectiveGrowthRadius : 0.0;
-		usedParameters.maxArea = regionGrowing ? configuredMaxArea : 0.0;
-		usedParameters.maxNormalAngleDeg = regionGrowing ? configuredMaxAngle : 0.0;
-		bool growingParametersApplied = !regionGrowing;
-
-		if (plane.valid && regionGrowing && m_selectedCloud && ensureCloudOctree(m_selectedCloud))
+		if (allSeeds[i].groupId <= 0)
 		{
-			RegionGrowingParams params;
-			params.growthRadius = effectiveGrowthRadius;
-			params.maxNormalDistance = configuredNormalDistance;
-			if (params.maxNormalDistance <= 0.0)
+			processed[i] = true;
+			fitSeedUnit({ &allSeeds[i] }, -1, previousPlanes, regionGrowing, forceRefit, onlyResultlessSeeds,
+				appliedNormalDistance, updatedCount, keptCount);
+			continue;
+		}
+
+		const int groupId = allSeeds[i].groupId;
+		std::vector<SeedRegion*> members;
+		for (size_t j = i; j < allSeeds.size(); ++j)
+		{
+			if (!processed[j] && allSeeds[j].groupId == groupId)
 			{
-				// Auto default: at least twice the initial (unfitted) RMS, with a small
-				// absolute floor so a near-perfect initial fit doesn't collapse the threshold
-				// to (near) zero and immediately halt growth.
-				params.maxNormalDistance = std::max(2.0 * plane.rmsError, 1.0e-6);
-			}
-			params.maxArea = configuredMaxArea;
-			params.maxNormalAngleDeg = configuredMaxAngle;
-			usedParameters.effectiveNormalDistance = params.maxNormalDistance;
-			// params.maxPoints keeps its struct default as an internal safety net only (T9:
-			// no longer user-configurable, maxArea is the growth limit users tune).
-
-			ccOctree::Shared octree = m_selectedCloud->getOctree();
-			RegionGrowingResult grown = m_regionGrower.grow(octree.data(), seed.id, seed.pointIndices, params);
-			growingParametersApplied = true;
-
-			if (grown.finalFit.valid && grown.points.size() > seed.points.size())
-			{
-				ccLog::Print(QString("[SeededPlanePlugin] Seed %1: region growing %2 -> %3 points (max normal distance=%4).")
-					.arg(seed.id)
-					.arg(seed.points.size())
-					.arg(grown.points.size())
-					.arg(params.maxNormalDistance, 0, 'f', 6));
-
-				seed.points = std::move(grown.points);
-				seed.pointIndices = std::move(grown.pointIndices);
-				plane = grown.finalFit;
-
-				m_seedColorFeedback.applySeed(m_selectedCloud, seed.id, seed.pointIndices);
-
-				if (appliedNormalDistance <= 0.0)
-				{
-					appliedNormalDistance = params.maxNormalDistance;
-				}
+				members.push_back(&allSeeds[j]);
+				processed[j] = true;
 			}
 		}
-		else if (regionGrowing)
-		{
-			usedParameters.effectiveNormalDistance = configuredNormalDistance;
-		}
-
-		usedParameters.valid = plane.valid && growingParametersApplied;
-		seed.fitParameters = usedParameters;
-		removePlaneResult(seed.id);
-		++updatedCount;
-
-		m_fittedPlanes.push_back(plane);
-
-		if (plane.valid)
-		{
-			const float d = -plane.normal.dot(plane.centroid);
-			ccLog::Print(QString("[SeededPlanePlugin] Seed %1 fit: %2 x + %3 y + %4 z + %5 = 0 | RMS=%6")
-				.arg(seed.id)
-				.arg(plane.normal.x, 0, 'f', 6)
-				.arg(plane.normal.y, 0, 'f', 6)
-				.arg(plane.normal.z, 0, 'f', 6)
-				.arg(d, 0, 'f', 6)
-				.arg(plane.rmsError, 0, 'f', 6));
-
-			if (m_selectedCloud && m_app)
-			{
-				if (!m_planeResultsRoot)
-				{
-					m_planeResultsRoot = new ccHObject("SeededPlane Results");
-					applyResultsRootMetadata(m_planeResultsRoot);
-					m_selectedCloud->addChild(m_planeResultsRoot);
-					m_app->addToDB(m_planeResultsRoot, false, false, false, false);
-				}
-
-				ccPlane* planeEntity = createPlaneEntity(seed, plane);
-				if (planeEntity)
-				{
-					applyPlaneMetadata(planeEntity, seed, plane);
-					planeEntity->setDisplay(m_selectedCloud->getDisplay());
-					m_planeResultsRoot->addChild(planeEntity);
-					m_app->addToDB(planeEntity, false, false, false, false);
-					m_planeEntitiesBySeed[seed.id] = planeEntity;
-				}
-				else
-				{
-					ccLog::Warning(QString("[SeededPlanePlugin] Seed %1: failed to build plane entity.").arg(seed.id));
-				}
-			}
-		}
-		else
-		{
-			ccLog::Warning(QString("[SeededPlanePlugin] Seed %1 fit failed.").arg(seed.id));
-		}
+		fitSeedUnit(members, groupId, previousPlanes, regionGrowing, forceRefit, onlyResultlessSeeds,
+			appliedNormalDistance, updatedCount, keptCount);
 	}
 
 	if (m_dialog && appliedNormalDistance > 0.0)
@@ -911,6 +832,247 @@ void SeededPlanePlugin::runFitForAllSeedsImpl(bool forceRefit, bool onlyResultle
 		.arg(keptCount));
 
 	refreshDialog();
+}
+
+void SeededPlanePlugin::fitSeedUnit(const std::vector<SeedRegion*>& members,
+                                     int groupId,
+                                     const std::vector<FittedPlane>& previousPlanes,
+                                     bool regionGrowing,
+                                     bool forceRefit,
+                                     bool onlyResultlessSeeds,
+                                     double& appliedNormalDistance,
+                                     int& updatedCount,
+                                     int& keptCount)
+{
+	if (members.empty())
+	{
+		return;
+	}
+
+	SeedRegion& primary = *members.front();
+
+	const double configuredGrowthRadius = m_dialog ? m_dialog->regionGrowingGrowthRadius() : 0.0;
+	const double effectiveGrowthRadius = m_dialog
+		? (configuredGrowthRadius > 0.0 ? configuredGrowthRadius : m_dialog->seedRadius())
+		: 0.0;
+	const double configuredNormalDistance = m_dialog ? m_dialog->regionGrowingMaxNormalDistance() : 0.0;
+	const double configuredMaxArea = m_dialog ? m_dialog->regionGrowingMaxArea() : 0.0;
+	const double configuredMaxAngle = m_dialog ? m_dialog->regionGrowingMaxNormalAngleDeg() : 0.0;
+
+	auto sameDouble = [](double a, double b)
+	{
+		return std::abs(a - b) <= 1.0e-12 * std::max({ 1.0, std::abs(a), std::abs(b) });
+	};
+	// Group members always share identical fitParameters (assigned together below), so
+	// comparing the primary member's stored parameters against the dialog's current
+	// configuration is representative of the whole unit.
+	const bool paramsMatch = primary.fitParameters.valid
+		&& primary.fitParameters.regionGrowingEnabled == regionGrowing
+		&& (!regionGrowing
+			|| (sameDouble(primary.fitParameters.growthRadius, effectiveGrowthRadius)
+				&& sameDouble(primary.fitParameters.maxArea, configuredMaxArea)
+				&& sameDouble(primary.fitParameters.maxNormalAngleDeg, configuredMaxAngle)
+				&& ((configuredNormalDistance <= 0.0 && primary.fitParameters.normalDistanceAuto)
+					|| (configuredNormalDistance > 0.0 && !primary.fitParameters.normalDistanceAuto
+						&& sameDouble(primary.fitParameters.effectiveNormalDistance, configuredNormalDistance)))));
+
+	const auto previousPlaneIt = std::find_if(previousPlanes.begin(), previousPlanes.end(),
+		[&](const FittedPlane& plane)
+		{
+			return plane.valid && (groupId > 0 ? plane.groupId == groupId : (plane.seedId == primary.id && plane.groupId <= 0));
+		});
+
+	const bool hasTrackedEntity = groupId > 0
+		? m_planeEntitiesByGroup.find(groupId) != m_planeEntitiesByGroup.end()
+		: m_planeEntitiesBySeed.find(primary.id) != m_planeEntitiesBySeed.end();
+
+	const bool allMembersFitted = std::all_of(members.begin(), members.end(),
+		[](const SeedRegion* s) { return s->fitted; });
+
+	// T20/T24: onlyResultlessSeeds (the T17 close path) treats the whole unit as one -- a
+	// group is skipped only if every one of its members already carries a result, and is
+	// otherwise fitted once as a group rather than falling back to per-seed fits.
+	const bool skipUnit = onlyResultlessSeeds
+		? (allMembersFitted && previousPlaneIt != previousPlanes.end())
+		: (!forceRefit && allMembersFitted && paramsMatch
+			&& previousPlaneIt != previousPlanes.end()
+			&& hasTrackedEntity);
+
+	if (skipUnit)
+	{
+		m_fittedPlanes.push_back(*previousPlaneIt);
+		keptCount += static_cast<int>(members.size());
+		return;
+	}
+
+	// T9(d)/T24: always restart from each member's original captured region (never a
+	// previously grown one) so repeated "Run Fit" calls are idempotent group-wise, not just
+	// per seed.
+	std::vector<CCVector3> unionPoints;
+	std::vector<unsigned> unionIndices;
+	{
+		std::unordered_set<unsigned> seen;
+		for (SeedRegion* member : members)
+		{
+			member->points = member->originalPoints;
+			member->pointIndices = member->originalPointIndices;
+			for (size_t k = 0; k < member->originalPointIndices.size(); ++k)
+			{
+				const unsigned index = member->originalPointIndices[k];
+				if (seen.insert(index).second)
+				{
+					unionIndices.push_back(index);
+					unionPoints.push_back(member->originalPoints[k]);
+				}
+			}
+		}
+	}
+
+	FittedPlane plane = m_planeFitter.fitPlane(primary.id, unionPoints);
+	plane.groupId = groupId;
+	for (SeedRegion* member : members)
+	{
+		member->fitted = true;
+	}
+
+	SeedFitParameters usedParameters;
+	usedParameters.valid = false;
+	usedParameters.regionGrowingEnabled = regionGrowing;
+	usedParameters.normalDistanceAuto = regionGrowing && configuredNormalDistance <= 0.0;
+	usedParameters.growthRadius = regionGrowing ? effectiveGrowthRadius : 0.0;
+	usedParameters.maxArea = regionGrowing ? configuredMaxArea : 0.0;
+	usedParameters.maxNormalAngleDeg = regionGrowing ? configuredMaxAngle : 0.0;
+	bool growingParametersApplied = !regionGrowing;
+
+	if (plane.valid && regionGrowing && m_selectedCloud && ensureCloudOctree(m_selectedCloud))
+	{
+		RegionGrowingParams params;
+		params.growthRadius = effectiveGrowthRadius;
+		params.maxNormalDistance = configuredNormalDistance;
+		if (params.maxNormalDistance <= 0.0)
+		{
+			// Auto default: at least twice the initial (unfitted) RMS of the union, with a
+			// small absolute floor so a near-perfect initial fit doesn't collapse the
+			// threshold to (near) zero and immediately halt growth.
+			params.maxNormalDistance = std::max(2.0 * plane.rmsError, 1.0e-6);
+		}
+		params.maxArea = configuredMaxArea;
+		params.maxNormalAngleDeg = configuredMaxAngle;
+		usedParameters.effectiveNormalDistance = params.maxNormalDistance;
+
+		// Growth starts from the union of all member seeds' original points as one FIFO
+		// frontier -- RegionGrower already de-duplicates via its 'included' set, so this
+		// naturally implements "grow from every seed of the group, union the regions" (T24).
+		ccOctree::Shared octree = m_selectedCloud->getOctree();
+		RegionGrowingResult grown = m_regionGrower.grow(octree.data(), primary.id, unionIndices, params);
+		growingParametersApplied = true;
+
+		if (grown.finalFit.valid && grown.points.size() > unionPoints.size())
+		{
+			ccLog::Print(QString("[SeededPlanePlugin] %1 %2: region growing %3 -> %4 points (max normal distance=%5).")
+				.arg(groupId > 0 ? tr("Group") : tr("Seed"))
+				.arg(groupId > 0 ? groupId : primary.id)
+				.arg(unionPoints.size())
+				.arg(grown.points.size())
+				.arg(params.maxNormalDistance, 0, 'f', 6));
+
+			unionPoints = std::move(grown.points);
+			unionIndices = std::move(grown.pointIndices);
+			plane = grown.finalFit;
+			plane.groupId = groupId;
+
+			if (appliedNormalDistance <= 0.0)
+			{
+				appliedNormalDistance = params.maxNormalDistance;
+			}
+		}
+	}
+	else if (regionGrowing)
+	{
+		usedParameters.effectiveNormalDistance = configuredNormalDistance;
+	}
+
+	usedParameters.valid = plane.valid && growingParametersApplied;
+
+	// The whole unit shares one region: every member's points/pointIndices/fitParameters
+	// reflect the same grown (or ungrown) union, so the table shows consistent per-row
+	// point counts and the group's replace-semantics (below) stays a single operation.
+	for (SeedRegion* member : members)
+	{
+		member->points = unionPoints;
+		member->pointIndices = unionIndices;
+		member->fitParameters = usedParameters;
+	}
+
+	if (m_selectedCloud)
+	{
+		m_seedColorFeedback.applySeed(m_selectedCloud, primary.id, unionIndices);
+	}
+
+	if (groupId > 0)
+	{
+		removeGroupPlaneResult(groupId);
+	}
+	else
+	{
+		removePlaneResult(primary.id);
+	}
+	updatedCount += static_cast<int>(members.size());
+
+	m_fittedPlanes.push_back(plane);
+
+	if (plane.valid)
+	{
+		const float d = -plane.normal.dot(plane.centroid);
+		ccLog::Print(QString("[SeededPlanePlugin] %1 %2 fit: %3 x + %4 y + %5 z + %6 = 0 | RMS=%7")
+			.arg(groupId > 0 ? tr("Group") : tr("Seed"))
+			.arg(groupId > 0 ? groupId : primary.id)
+			.arg(plane.normal.x, 0, 'f', 6)
+			.arg(plane.normal.y, 0, 'f', 6)
+			.arg(plane.normal.z, 0, 'f', 6)
+			.arg(d, 0, 'f', 6)
+			.arg(plane.rmsError, 0, 'f', 6));
+
+		if (m_selectedCloud && m_app)
+		{
+			if (!m_planeResultsRoot)
+			{
+				m_planeResultsRoot = new ccHObject("SeededPlane Results");
+				applyResultsRootMetadata(m_planeResultsRoot);
+				m_selectedCloud->addChild(m_planeResultsRoot);
+				m_app->addToDB(m_planeResultsRoot, false, false, false, false);
+			}
+
+			ccPlane* planeEntity = createPlaneEntity(primary, plane);
+			if (planeEntity)
+			{
+				applyPlaneMetadata(planeEntity, primary, plane);
+				planeEntity->setDisplay(m_selectedCloud->getDisplay());
+				m_planeResultsRoot->addChild(planeEntity);
+				m_app->addToDB(planeEntity, false, false, false, false);
+				if (groupId > 0)
+				{
+					m_planeEntitiesByGroup[groupId] = planeEntity;
+				}
+				else
+				{
+					m_planeEntitiesBySeed[primary.id] = planeEntity;
+				}
+			}
+			else
+			{
+				ccLog::Warning(QString("[SeededPlanePlugin] %1 %2: failed to build plane entity.")
+					.arg(groupId > 0 ? tr("Group") : tr("Seed"))
+					.arg(groupId > 0 ? groupId : primary.id));
+			}
+		}
+	}
+	else
+	{
+		ccLog::Warning(QString("[SeededPlanePlugin] %1 %2 fit failed.")
+			.arg(groupId > 0 ? tr("Group") : tr("Seed"))
+			.arg(groupId > 0 ? groupId : primary.id));
+	}
 }
 
 void SeededPlanePlugin::clearSeeds()
@@ -960,6 +1122,7 @@ void SeededPlanePlugin::clearPlaneResults()
 
 	m_planeResultsRoot = nullptr;
 	m_planeEntitiesBySeed.clear();
+	m_planeEntitiesByGroup.clear();
 }
 
 void SeededPlanePlugin::removePlaneResult(int seedId)
@@ -982,38 +1145,82 @@ void SeededPlanePlugin::removePlaneResult(int seedId)
 	}
 }
 
+void SeededPlanePlugin::removeGroupPlaneResult(int groupId)
+{
+	auto planeIt = m_planeEntitiesByGroup.find(groupId);
+	if (planeIt == m_planeEntitiesByGroup.end())
+	{
+		return;
+	}
+
+	if (m_app)
+	{
+		m_app->removeFromDB(planeIt->second, true);
+	}
+	m_planeEntitiesByGroup.erase(planeIt);
+
+	if (m_planeResultsRoot && m_planeResultsRoot->getChildrenNumber() == 0)
+	{
+		clearPlaneResults();
+	}
+}
+
 void SeededPlanePlugin::removeSeed(int seedId)
 {
-	if (!m_seedManager.findSeedById(seedId))
+	const SeedRegion* existing = m_seedManager.findSeedById(seedId);
+	if (!existing)
 	{
 		ccLog::Warning(QString("[SeededPlanePlugin] Seed %1 not found (already removed?).").arg(seedId));
 		return;
 	}
+
+	const int removedGroupId = existing->groupId;
 
 	pushUndoSnapshot();
 	m_seedManager.removeSeedById(seedId);
 
 	m_seedVisualizationManager.removeSeedMarker(seedId);
 
-	m_fittedPlanes.erase(
-		std::remove_if(m_fittedPlanes.begin(), m_fittedPlanes.end(),
-			[seedId](const FittedPlane& plane) { return plane.seedId == seedId; }),
-		m_fittedPlanes.end());
-
-	auto planeIt = m_planeEntitiesBySeed.find(seedId);
-	if (planeIt != m_planeEntitiesBySeed.end())
+	if (removedGroupId > 0)
 	{
-		if (m_app)
-		{
-			m_app->removeFromDB(planeIt->second, true);
-		}
-		m_planeEntitiesBySeed.erase(planeIt);
+		// T24: the removed seed was part of a shared-result group. That result no longer
+		// reflects the group's composition, so drop it and require a refit rather than
+		// leaving a stale (and, worse, dangling-pointer-prone) shared entity around.
+		m_fittedPlanes.erase(
+			std::remove_if(m_fittedPlanes.begin(), m_fittedPlanes.end(),
+				[removedGroupId](const FittedPlane& plane) { return plane.groupId == removedGroupId; }),
+			m_fittedPlanes.end());
+		removeGroupPlaneResult(removedGroupId);
 
-		// Drop the now-possibly-empty results group rather than leaving a stray node.
-		if (m_planeResultsRoot && m_planeResultsRoot->getChildrenNumber() == 0)
+		std::vector<SeedRegion*> remainingMembers;
+		for (SeedRegion& seed : m_seedManager.seeds())
 		{
-			clearPlaneResults();
+			if (seed.groupId == removedGroupId)
+			{
+				remainingMembers.push_back(&seed);
+			}
 		}
+
+		if (remainingMembers.size() == 1)
+		{
+			// A group of one is just a single seed again.
+			remainingMembers.front()->groupId = -1;
+			m_seedVisualizationManager.setSeedMarkerGroup(remainingMembers.front()->id, -1);
+		}
+		for (SeedRegion* member : remainingMembers)
+		{
+			member->fitted = false;
+			member->fitParameters = SeedFitParameters();
+		}
+	}
+	else
+	{
+		m_fittedPlanes.erase(
+			std::remove_if(m_fittedPlanes.begin(), m_fittedPlanes.end(),
+				[seedId](const FittedPlane& plane) { return plane.seedId == seedId && plane.groupId <= 0; }),
+			m_fittedPlanes.end());
+
+		removePlaneResult(seedId);
 	}
 
 	rebuildSeedColorFeedback();
@@ -1040,6 +1247,7 @@ void SeededPlanePlugin::keepResults()
 	// Release ownership: Clear/re-Fit must not touch this node or its planes anymore.
 	m_planeResultsRoot = nullptr;
 	m_planeEntitiesBySeed.clear();
+	m_planeEntitiesByGroup.clear();
 
 	refreshDialog();
 }
@@ -1083,7 +1291,9 @@ void SeededPlanePlugin::restoreVisualsFromSeedState()
 		m_seedColorFeedback.clear(m_selectedCloud);
 	}
 
-	for (SeedRegion& seed : m_seedManager.seeds())
+	std::vector<SeedRegion>& allSeeds = m_seedManager.seeds();
+
+	for (SeedRegion& seed : allSeeds)
 	{
 		if (m_selectedCloud && !seed.originalPointIndices.empty())
 		{
@@ -1102,34 +1312,89 @@ void SeededPlanePlugin::restoreVisualsFromSeedState()
 					markerIndex = index;
 				}
 			}
-			m_seedVisualizationManager.addSeedMarker(m_selectedCloud, seed.id, markerIndex);
+			m_seedVisualizationManager.addSeedMarker(m_selectedCloud, seed.id, markerIndex, seed.groupId);
 		}
+	}
 
-		if (!seed.fitted || !seed.fitParameters.valid)
+	// T24: rebuild fit results unit-by-unit (mirrors runFitForAllSeedsImpl's grouping), so a
+	// group's shared result is reconstructed exactly once, not once per member.
+	std::vector<bool> processed(allSeeds.size(), false);
+	for (size_t i = 0; i < allSeeds.size(); ++i)
+	{
+		if (processed[i])
 		{
 			continue;
 		}
 
-		seed.points = seed.originalPoints;
-		seed.pointIndices = seed.originalPointIndices;
-		FittedPlane plane = m_planeFitter.fitPlane(seed.id, seed.points);
+		std::vector<SeedRegion*> members;
+		if (allSeeds[i].groupId <= 0)
+		{
+			processed[i] = true;
+			members.push_back(&allSeeds[i]);
+		}
+		else
+		{
+			const int groupId = allSeeds[i].groupId;
+			for (size_t j = i; j < allSeeds.size(); ++j)
+			{
+				if (!processed[j] && allSeeds[j].groupId == groupId)
+				{
+					members.push_back(&allSeeds[j]);
+					processed[j] = true;
+				}
+			}
+		}
 
-		if (plane.valid && seed.fitParameters.regionGrowingEnabled && m_selectedCloud
+		SeedRegion& primary = *members.front();
+		if (!primary.fitted || !primary.fitParameters.valid)
+		{
+			continue;
+		}
+
+		std::vector<CCVector3> unionPoints;
+		std::vector<unsigned> unionIndices;
+		{
+			std::unordered_set<unsigned> seen;
+			for (SeedRegion* member : members)
+			{
+				for (size_t k = 0; k < member->originalPointIndices.size(); ++k)
+				{
+					const unsigned index = member->originalPointIndices[k];
+					if (seen.insert(index).second)
+					{
+						unionIndices.push_back(index);
+						unionPoints.push_back(member->originalPoints[k]);
+					}
+				}
+			}
+		}
+
+		FittedPlane plane = m_planeFitter.fitPlane(primary.id, unionPoints);
+		plane.groupId = primary.groupId;
+
+		if (plane.valid && primary.fitParameters.regionGrowingEnabled && m_selectedCloud
 			&& ensureCloudOctree(m_selectedCloud))
 		{
 			RegionGrowingParams params;
-			params.growthRadius = seed.fitParameters.growthRadius;
-			params.maxNormalDistance = seed.fitParameters.effectiveNormalDistance;
-			params.maxArea = seed.fitParameters.maxArea;
-			params.maxNormalAngleDeg = seed.fitParameters.maxNormalAngleDeg;
+			params.growthRadius = primary.fitParameters.growthRadius;
+			params.maxNormalDistance = primary.fitParameters.effectiveNormalDistance;
+			params.maxArea = primary.fitParameters.maxArea;
+			params.maxNormalAngleDeg = primary.fitParameters.maxNormalAngleDeg;
 			ccOctree::Shared octree = m_selectedCloud->getOctree();
-			RegionGrowingResult grown = m_regionGrower.grow(octree.data(), seed.id, seed.pointIndices, params);
-			if (grown.finalFit.valid && grown.points.size() > seed.points.size())
+			RegionGrowingResult grown = m_regionGrower.grow(octree.data(), primary.id, unionIndices, params);
+			if (grown.finalFit.valid && grown.points.size() > unionPoints.size())
 			{
-				seed.points = std::move(grown.points);
-				seed.pointIndices = std::move(grown.pointIndices);
+				unionPoints = std::move(grown.points);
+				unionIndices = std::move(grown.pointIndices);
 				plane = grown.finalFit;
+				plane.groupId = primary.groupId;
 			}
+		}
+
+		for (SeedRegion* member : members)
+		{
+			member->points = unionPoints;
+			member->pointIndices = unionIndices;
 		}
 
 		m_fittedPlanes.push_back(plane);
@@ -1142,14 +1407,21 @@ void SeededPlanePlugin::restoreVisualsFromSeedState()
 				m_selectedCloud->addChild(m_planeResultsRoot);
 				m_app->addToDB(m_planeResultsRoot, false, false, false, false);
 			}
-			ccPlane* planeEntity = createPlaneEntity(seed, plane);
+			ccPlane* planeEntity = createPlaneEntity(primary, plane);
 			if (planeEntity)
 			{
-				applyPlaneMetadata(planeEntity, seed, plane);
+				applyPlaneMetadata(planeEntity, primary, plane);
 				planeEntity->setDisplay(m_selectedCloud->getDisplay());
 				m_planeResultsRoot->addChild(planeEntity);
 				m_app->addToDB(planeEntity, false, false, false, false);
-				m_planeEntitiesBySeed[seed.id] = planeEntity;
+				if (primary.groupId > 0)
+				{
+					m_planeEntitiesByGroup[primary.groupId] = planeEntity;
+				}
+				else
+				{
+					m_planeEntitiesBySeed[primary.id] = planeEntity;
+				}
 			}
 		}
 	}
@@ -1209,6 +1481,7 @@ void SeededPlanePlugin::applyPlaneMetadata(ccPlane* planeEntity, const SeedRegio
 	metadata.insert(kMetaSourcePlugin, QStringLiteral("SeededPlanePlugin"));
 	metadata.insert(kMetaSourceKind, QStringLiteral("ManualSeed"));
 	metadata.insert(kMetaSeedId, seed.id);
+	metadata.insert(kMetaGroupId, seed.groupId);
 	metadata.insert(kMetaPointCount, static_cast<qulonglong>(seed.points.size()));
 	metadata.insert(kMetaRmsError, static_cast<double>(plane.rmsError));
 	metadata.insert(kMetaNormalX, static_cast<double>(plane.normal.x));
@@ -1273,5 +1546,10 @@ ccPlane* SeededPlanePlugin::createPlaneEntity(const SeedRegion& seed, const Fitt
 
 	orientation.setTranslation(center);
 
-	return new ccPlane(width, height, &orientation, QString("Seed %1 Plane").arg(seed.id));
+	// T24: a group's shared plane is named after the group, not its (arbitrary) representative
+	// member seed id.
+	const QString name = seed.groupId > 0
+		? QString("Seed Group %1 Plane").arg(seed.groupId)
+		: QString("Seed %1 Plane").arg(seed.id);
+	return new ccPlane(width, height, &orientation, name);
 }

@@ -80,7 +80,9 @@ protected:
 	void keyPressEvent(QKeyEvent* event) override;
 
 private:
-	const FittedPlane* findPlaneForSeed(int seedId, const std::vector<FittedPlane>& fittedPlanes) const;
+	//! T24: matches by seedId for ungrouped seeds (groupId <= 0); for a grouped seed, matches
+	//! the one FittedPlane entry that shares its groupId (the group's shared result).
+	const FittedPlane* findPlaneForSeed(int seedId, int groupId, const std::vector<FittedPlane>& fittedPlanes) const;
 	void onRemoveSeedClicked();
 	void updateRemoveButtonState();
 	void setDetailsExpanded(bool expanded);

@@ -30,4 +30,8 @@ struct SeedRegion
 	std::vector<unsigned> originalPointIndices;
 	bool fitted = false;
 	SeedFitParameters fitParameters;
+	//! T24: -1 = ungrouped (single-seed fit, unchanged behavior). Seeds sharing the same
+	//! positive groupId are fitted as one unit (union of their regions, one plane, one
+	//! result object) -- see SeededPlanePlugin::runFitForAllSeedsImpl.
+	int groupId = -1;
 };

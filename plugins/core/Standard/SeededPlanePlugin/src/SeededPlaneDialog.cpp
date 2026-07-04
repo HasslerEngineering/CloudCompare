@@ -56,9 +56,9 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 	setAttribute(Qt::WA_DeleteOnClose, false);
 	resize(760, 260);
 
-	m_seedTable->setColumnCount(5);
+	m_seedTable->setColumnCount(6);
 	m_seedTable->setHorizontalHeaderLabels(
-		{ tr("Seed ID"), tr("Number of Points"), tr("Fit Status"), tr("RMS Error"), tr("Normal") });
+		{ tr("Seed ID"), tr("Group"), tr("Number of Points"), tr("Fit Status"), tr("RMS Error"), tr("Normal") });
 	m_seedTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
 	m_seedTable->setSelectionBehavior(QAbstractItemView::SelectRows);
 	m_seedTable->setSelectionMode(QAbstractItemView::SingleSelection);
@@ -223,15 +223,16 @@ void SeededPlaneDialog::updateSeeds(const std::vector<SeedRegion>& seeds, const 
 	for (int row = 0; row < static_cast<int>(seeds.size()); ++row)
 	{
 		const SeedRegion& seed = seeds[static_cast<size_t>(row)];
-		const FittedPlane* plane = findPlaneForSeed(seed.id, fittedPlanes);
+		const FittedPlane* plane = findPlaneForSeed(seed.id, seed.groupId, fittedPlanes);
 
 		m_seedTable->setItem(row, 0, new QTableWidgetItem(QString::number(seed.id)));
-		m_seedTable->setItem(row, 1, new QTableWidgetItem(QString::number(seed.points.size())));
-		m_seedTable->setItem(row, 2, new QTableWidgetItem(
-			plane && plane->valid ? tr("Fitted") : (seed.fitted ? tr("Failed") : tr("Pending"))));
+		m_seedTable->setItem(row, 1, new QTableWidgetItem(seed.groupId > 0 ? QString::number(seed.groupId) : tr("-")));
+		m_seedTable->setItem(row, 2, new QTableWidgetItem(QString::number(seed.points.size())));
 		m_seedTable->setItem(row, 3, new QTableWidgetItem(
-			plane && plane->valid ? QString::number(plane->rmsError, 'f', 6) : tr("-")));
+			plane && plane->valid ? tr("Fitted") : (seed.fitted ? tr("Failed") : tr("Pending"))));
 		m_seedTable->setItem(row, 4, new QTableWidgetItem(
+			plane && plane->valid ? QString::number(plane->rmsError, 'f', 6) : tr("-")));
+		m_seedTable->setItem(row, 5, new QTableWidgetItem(
 			plane && plane->valid
 				? QString("(%1, %2, %3)")
 					.arg(plane->normal.x, 0, 'f', 4)
@@ -397,11 +398,11 @@ void SeededPlaneDialog::keyPressEvent(QKeyEvent* event)
 	QDialog::keyPressEvent(event);
 }
 
-const FittedPlane* SeededPlaneDialog::findPlaneForSeed(int seedId, const std::vector<FittedPlane>& fittedPlanes) const
+const FittedPlane* SeededPlaneDialog::findPlaneForSeed(int seedId, int groupId, const std::vector<FittedPlane>& fittedPlanes) const
 {
 	for (const FittedPlane& plane : fittedPlanes)
 	{
-		if (plane.seedId == seedId)
+		if (groupId > 0 ? (plane.groupId == groupId) : (plane.seedId == seedId && plane.groupId <= 0))
 		{
 			return &plane;
 		}

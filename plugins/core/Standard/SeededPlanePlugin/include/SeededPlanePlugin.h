@@ -71,6 +71,21 @@ private:
 	//! onlyResultlessSeeds are mutually exclusive modes; the "Update Fits"/"Refit All"
 	//! buttons never pass onlyResultlessSeeds=true.
 	void runFitForAllSeedsImpl(bool forceRefit, bool onlyResultlessSeeds = false);
+	//! T24: fits one seed (groupId <= 0) or one seed-group (groupId > 0, 'members' holds all
+	//! its seeds) as a single unit -- union of regions, one plane, one result entity. Called
+	//! once per unit from runFitForAllSeedsImpl(); accumulates into updatedCount/keptCount
+	//! (counted per member seed, so totals still add up to the seed count) and
+	//! appliedNormalDistance (first auto-computed threshold in this run, unchanged T9(e)
+	//! display semantics).
+	void fitSeedUnit(const std::vector<SeedRegion*>& members,
+	                  int groupId,
+	                  const std::vector<FittedPlane>& previousPlanes,
+	                  bool regionGrowing,
+	                  bool forceRefit,
+	                  bool onlyResultlessSeeds,
+	                  double& appliedNormalDistance,
+	                  int& updatedCount,
+	                  int& keptCount);
 	void clearSeeds();
 	void removeSeed(int seedId);
 	void keepResults();
@@ -81,6 +96,10 @@ private:
 	void setMarkersVisible(bool visible);
 	void clearPlaneResults();
 	void removePlaneResult(int seedId);
+	//! T24: removes the shared result entity for a seed group (all group members reference
+	//! the same tracked ccPlane*, so this must be a single, group-keyed removal rather than
+	//! per-seed removePlaneResult() calls that would double-free/erase the same pointer).
+	void removeGroupPlaneResult(int groupId);
 	void applyResultsRootMetadata(ccHObject* root, bool kept = false, int keptIndex = 0) const;
 	void applyPlaneMetadata(ccPlane* planeEntity, const SeedRegion& seed, const FittedPlane& plane) const;
 	ccPlane* createPlaneEntity(const SeedRegion& seed, const FittedPlane& plane) const;
@@ -99,6 +118,9 @@ private:
 	std::vector<FittedPlane> m_fittedPlanes;
 	ccHObject* m_planeResultsRoot;
 	std::map<int, ccPlane*> m_planeEntitiesBySeed;
+	//! T24: one shared result entity per seed group (key = SeedRegion::groupId), tracked
+	//! separately from m_planeEntitiesBySeed which only ever holds ungrouped seeds.
+	std::map<int, ccPlane*> m_planeEntitiesByGroup;
 	std::deque<SeedManager> m_undoStack;
 	int m_keptResultsCount;
 	ccSphere* m_seedRadiusPreview;
@@ -108,5 +130,9 @@ private:
 	CCVector3 m_lastHoverPoint;
 	QPoint m_pendingClickPosition;
 	bool m_pendingClick;
+	//! T24: Ctrl state sampled at press time (beginViewportClick), applied when the seed is
+	//! actually captured at release (captureSeedAt) -- chains the new seed onto the group of
+	//! the most-recently-captured seed.
+	bool m_pendingClickCtrl;
 	bool m_isCapturingSeed;
 };

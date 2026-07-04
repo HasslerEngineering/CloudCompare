@@ -35,20 +35,32 @@ void SeedVisualizationManager::clear()
 	m_markersBySeed.clear();
 }
 
-bool SeedVisualizationManager::addSeedMarker(ccPointCloud* cloud, int seedId, unsigned pointIndex)
+namespace
+{
+	QString seedMarkerName(int seedId, int groupId)
+	{
+		return groupId > 0 ? QString("Seed %1 (Group %2)").arg(seedId).arg(groupId) : QString("Seed %1").arg(seedId);
+	}
+}
+
+bool SeedVisualizationManager::addSeedMarker(ccPointCloud* cloud, int seedId, unsigned pointIndex, int groupId)
 {
 	if (!cloud || !ensureRoot())
 	{
 		return false;
 	}
 
-	cc2DLabel* label = new cc2DLabel(QString("%1").arg(seedId));
+	cc2DLabel* label = new cc2DLabel(seedMarkerName(seedId, groupId));
 	if (!label->addPickedPoint(cloud, pointIndex))
 	{
 		delete label;
 		return false;
 	}
 
+	// cc2DLabel::addPickedPoint() calls updateName() internally, which overwrites the
+	// constructor-provided name with its own picked-point-based scheme -- re-apply our name
+	// afterwards so the seed/group identity stays visible on the marker (T24).
+	label->setName(seedMarkerName(seedId, groupId));
 	label->setDisplayedIn2D(false);
 	label->displayPointLegend(false);
 	label->setRelativeMarkerScale(kSeedMarkerRelativeScale);
@@ -63,6 +75,17 @@ bool SeedVisualizationManager::addSeedMarker(ccPointCloud* cloud, int seedId, un
 	}
 
 	return true;
+}
+
+void SeedVisualizationManager::setSeedMarkerGroup(int seedId, int groupId)
+{
+	auto it = m_markersBySeed.find(seedId);
+	if (it == m_markersBySeed.end())
+	{
+		return;
+	}
+
+	it->second->setName(seedMarkerName(seedId, groupId));
 }
 
 void SeedVisualizationManager::removeSeedMarker(int seedId)
