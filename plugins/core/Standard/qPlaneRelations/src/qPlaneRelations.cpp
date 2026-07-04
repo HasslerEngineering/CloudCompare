@@ -6,9 +6,11 @@
 #include <ccHObject.h>
 #include <ccLog.h>
 #include <ccMainAppInterface.h>
+#include <ccPickingHub.h>
 #include <ccPointCloud.h>
 #include <ccPolyline.h>
 
+#include <QKeyEvent>
 #include <QMainWindow>
 #include <QVariantMap>
 
@@ -32,6 +34,8 @@ namespace
 	// R6: edge extension metadata.
 	const char* kMetaExtended = "PlaneRelations.Extended";
 	const char* kMetaClippedLength = "PlaneRelations.ClippedLength";
+	// R9: interactive (forced) edge metadata.
+	const char* kMetaForced = "PlaneRelations.Forced";
 
 	// Corner-point metadata (R6).
 	const char* kMetaSourceC = "PlaneRelations.SourceC";
@@ -59,6 +63,16 @@ namespace
 qPlaneRelations::qPlaneRelations(QObject* parent)
 	: QObject(parent)
 	, ccStdPluginInterface(":/CC/plugin/qPlaneRelations/info.json")
+	, m_interactiveModeActive(false)
+	, m_interactiveWindow(nullptr)
+	, m_previousInteractionMode(ccGLWindowInterface::MODE_TRANSFORM_CAMERA)
+	, m_hasAnchor(false)
+	, m_anchorEntity(nullptr)
+	, m_anchorPoint3D(0, 0, 0)
+	, m_rubberBandVertices(nullptr)
+	, m_rubberBand(nullptr)
+	, m_anchorMarkerVertices(nullptr)
+	, m_anchorMarker(nullptr)
 	, m_action(nullptr)
 	, m_dialog(nullptr)
 	, m_resultsRoot(nullptr)
@@ -108,6 +122,8 @@ void qPlaneRelations::doAction()
 	{
 		m_dialog = new PlaneRelationsDialog(m_app->getMainWindow());
 		connect(m_dialog, &PlaneRelationsDialog::computeRequested, this, &qPlaneRelations::onComputeRequested);
+		connect(m_dialog, &PlaneRelationsDialog::pickPairButtonClicked, this, &qPlaneRelations::onPickPairButtonClicked);
+		connect(m_dialog, &PlaneRelationsDialog::aboutToCloseWhileActive, this, &qPlaneRelations::onDialogClosingWhileActive);
 	}
 
 	// Initial run with the dialog's current (default) parameters; "Compute Relations"
@@ -128,8 +144,8 @@ void qPlaneRelations::onComputeRequested()
 	computeAndBuildResults(m_dialog->relationParams());
 }
 
-ccPolyline* qPlaneRelations::createEdgeEntity(const PlaneRelation& relation,
-                                              const QString& nameA, const QString& nameB) const
+ccPolyline* qPlaneRelations::createEdgeEntity(const PlaneRelation& relation, const QString& nameA,
+                                              const QString& nameB, bool interactive /*=false*/) const
 {
 	ccPointCloud* vertices = new ccPointCloud();
 	if (!vertices->reserve(2))
@@ -155,7 +171,7 @@ ccPolyline* qPlaneRelations::createEdgeEntity(const PlaneRelation& relation,
 
 	QVariantMap metadata;
 	metadata[kMetaSchemaVersion] = kPlaneRelationsMetadataSchemaVersion;
-	metadata[kMetaType] = QStringLiteral("IntersectionEdge");
+	metadata[kMetaType] = interactive ? QStringLiteral("InteractiveEdge") : QStringLiteral("IntersectionEdge");
 	metadata[kMetaAngleDeg] = relation.angleDeg;
 	metadata[kMetaOrthogonal] = relation.orthogonal;
 	metadata[kMetaLength] = relation.edgeLength;
@@ -166,6 +182,10 @@ ccPolyline* qPlaneRelations::createEdgeEntity(const PlaneRelation& relation,
 	metadata[kMetaDirZ] = relation.edgeDirection.z;
 	metadata[kMetaExtended] = (relation.extendedStart || relation.extendedEnd);
 	metadata[kMetaClippedLength] = relation.clippedLength;
+	if (interactive)
+	{
+		metadata[kMetaForced] = relation.forced;
+	}
 	edge->setMetaData(metadata, true);
 
 	return edge;
@@ -410,4 +430,436 @@ void qPlaneRelations::computeAndBuildResults(const RelationParams& params)
 		                               .arg(edgeCount)
 		                               .arg(cornerCount));
 	}
+}
+
+// --- R9: interactive click-move-click mode ------------------------------------------------
+//
+// Deliberately does NOT go through ccPickingHub (that would toggle the window's persistent
+// m_pickingMode, colliding with any other picking listener); instead it calls
+// ccGLWindowInterface::startPicking(POINT_OR_TRIANGLE_PICKING) on demand, at confirmed click
+// positions only (see projectPlan.md Abschnitt 3, F6-F10 facts). The camera interaction mode
+// itself is left untouched -- only the signal flags needed to observe clicks/moves/releases
+// are added on top (T4b/T16 pattern, AGENTS.md).
+
+void qPlaneRelations::startInteractiveMode()
+{
+	if (m_interactiveModeActive || !m_app)
+	{
+		return;
+	}
+
+	ccGLWindowInterface* window = m_app->getActiveGLWindow();
+	if (!window)
+	{
+		ccLog::Warning("[qPlaneRelations] No active 3D view -- cannot start Pick Pair mode.");
+		return;
+	}
+
+	if (!m_app->pickingHub())
+	{
+		ccLog::Warning("[qPlaneRelations] No picking hub available -- cannot start Pick Pair mode.");
+		return;
+	}
+
+	m_interactiveWindow = window;
+	m_previousInteractionMode = window->getInteractionMode();
+
+	connect(window->signalEmitter(), &ccGLWindowSignalEmitter::mouseMoved, this, &qPlaneRelations::onInteractiveMouseMoved, Qt::UniqueConnection);
+	connect(window->signalEmitter(), &ccGLWindowSignalEmitter::aboutToClose, this, &qPlaneRelations::onInteractiveWindowAboutToClose, Qt::UniqueConnection);
+
+	// Rotation/pan/zoom stay exactly as they were -- only additively enable the mouse-move
+	// signal this mode needs for the rubber-band overlay (never INTERACT_SEND_ALL_SIGNALS,
+	// see AGENTS.md). Picking itself goes through ccPickingHub below, which manages the
+	// window's picking mode on its own.
+	window->setInteractionMode(m_previousInteractionMode | ccGLWindowInterface::INTERACT_SIG_MOUSE_MOVED);
+
+	// exclusive=true: this mode owns picking for as long as it's active (matches
+	// ccTracePolylineTool/ccPointPairRegistrationDlg precedent). POINT_OR_TRIANGLE_PICKING,
+	// never ENTITY_PICKING (see F6 fact) -- ccPlane/ccFacet are triangle-pickable.
+	if (!m_app->pickingHub()->addListener(this, true, true, ccGLWindowInterface::POINT_OR_TRIANGLE_PICKING))
+	{
+		ccLog::Warning("[qPlaneRelations] Another tool is already using point/triangle picking -- stop it first.");
+		window->setInteractionMode(m_previousInteractionMode);
+		window->signalEmitter()->disconnect(this);
+		m_interactiveWindow = nullptr;
+		return;
+	}
+
+	if (m_escapeFilterWidget)
+	{
+		m_escapeFilterWidget->removeEventFilter(this);
+	}
+	m_escapeFilterWidget = window->asWidget();
+	m_escapeFilterWidget->installEventFilter(this);
+
+	m_hasAnchor = false;
+	m_anchorEntity = nullptr;
+	m_interactiveModeActive = true;
+
+	if (m_dialog)
+	{
+		m_dialog->setPickPairActive(true);
+		m_dialog->setStatusMessage(tr("Pick Pair: click a plane to set the anchor."));
+	}
+}
+
+void qPlaneRelations::stopInteractiveMode()
+{
+	if (!m_interactiveModeActive)
+	{
+		return;
+	}
+
+	cancelCurrentGesture();
+
+	if (m_app && m_app->pickingHub())
+	{
+		m_app->pickingHub()->removeListener(this);
+	}
+	if (m_interactiveWindow)
+	{
+		m_interactiveWindow->signalEmitter()->disconnect(this);
+		m_interactiveWindow->setInteractionMode(m_previousInteractionMode);
+	}
+	if (m_escapeFilterWidget)
+	{
+		m_escapeFilterWidget->removeEventFilter(this);
+	}
+	m_escapeFilterWidget = nullptr;
+	m_interactiveWindow = nullptr;
+	m_interactiveModeActive = false;
+
+	if (m_dialog)
+	{
+		m_dialog->setPickPairActive(false);
+		m_dialog->setStatusMessage(tr("Pick Pair mode ended."));
+	}
+}
+
+void qPlaneRelations::cancelCurrentGesture()
+{
+	if (m_anchorEntity)
+	{
+		m_anchorEntity->enableTempColor(false);
+	}
+	m_anchorEntity = nullptr;
+	m_hasAnchor = false;
+	showOverlay(false);
+	if (m_interactiveWindow)
+	{
+		m_interactiveWindow->redraw(true, false);
+	}
+}
+
+void qPlaneRelations::setAnchor(ccHObject* entity, const CCVector3& point3D)
+{
+	m_anchorEntity = entity;
+	m_anchorPoint3D = point3D;
+	m_hasAnchor = true;
+	entity->setTempColor(ccColor::Rgb(255, 200, 0)); // Farbe A
+	entity->enableTempColor(true);
+}
+
+void qPlaneRelations::showOverlay(bool visible)
+{
+	if (visible)
+	{
+		if (!m_interactiveWindow || m_rubberBand)
+		{
+			return;
+		}
+
+		m_rubberBandVertices = new ccPointCloud();
+		m_rubberBandVertices->reserve(2);
+		m_rubberBandVertices->addPoint(CCVector3(0, 0, 0));
+		m_rubberBandVertices->addPoint(CCVector3(0, 0, 0));
+		m_rubberBandVertices->setEnabled(false);
+
+		m_rubberBand = new ccPolyline(m_rubberBandVertices);
+		m_rubberBand->addChild(m_rubberBandVertices);
+		m_rubberBand->reserve(2);
+		m_rubberBand->addPointIndex(0, 2);
+		m_rubberBand->setClosed(false);
+		m_rubberBand->set2DMode(true);
+		m_rubberBand->setForeground(true);
+		m_rubberBand->setWidth(2);
+		m_rubberBand->setTempColor(ccColor::Rgb(255, 200, 0));
+		m_interactiveWindow->addToOwnDB(m_rubberBand);
+
+		m_anchorMarkerVertices = new ccPointCloud();
+		m_anchorMarkerVertices->reserve(4);
+		for (int i = 0; i < 4; ++i)
+		{
+			m_anchorMarkerVertices->addPoint(CCVector3(0, 0, 0));
+		}
+		m_anchorMarkerVertices->setEnabled(false);
+
+		m_anchorMarker = new ccPolyline(m_anchorMarkerVertices);
+		m_anchorMarker->addChild(m_anchorMarkerVertices);
+		m_anchorMarker->reserve(4);
+		m_anchorMarker->addPointIndex(0, 4);
+		m_anchorMarker->setClosed(true);
+		m_anchorMarker->set2DMode(true);
+		m_anchorMarker->setForeground(true);
+		m_anchorMarker->setWidth(2);
+		m_anchorMarker->setTempColor(ccColor::Rgb(255, 200, 0));
+		m_interactiveWindow->addToOwnDB(m_anchorMarker);
+	}
+	else
+	{
+		if (m_interactiveWindow)
+		{
+			if (m_rubberBand)
+			{
+				m_interactiveWindow->removeFromOwnDB(m_rubberBand);
+				delete m_rubberBand; // also deletes the child vertices cloud (default addChild flags)
+			}
+			if (m_anchorMarker)
+			{
+				m_interactiveWindow->removeFromOwnDB(m_anchorMarker);
+				delete m_anchorMarker;
+			}
+		}
+		m_rubberBand = nullptr;
+		m_rubberBandVertices = nullptr;
+		m_anchorMarker = nullptr;
+		m_anchorMarkerVertices = nullptr;
+	}
+}
+
+void qPlaneRelations::updateOverlay(int cursorX, int cursorY)
+{
+	if (!m_interactiveWindow || !m_rubberBand || !m_anchorMarker || !m_hasAnchor)
+	{
+		return;
+	}
+
+	// Fixed end: the anchor's 3D point, reprojected every call -- stays correct even if the
+	// camera was rotated/panned/zoomed between the two clicks (ccTracePolylineTool pattern,
+	// projectPlan.md Abschnitt 3 F6-F10 facts).
+	ccGLCameraParameters camera;
+	m_interactiveWindow->getGLCameraParameters(camera);
+	CCVector3d anchor2D;
+	camera.project(m_anchorPoint3D, anchor2D);
+	const CCVector3 anchorCentered(static_cast<PointCoordinateType>(anchor2D.x - camera.viewport[2] / 2),
+	                               static_cast<PointCoordinateType>(anchor2D.y - camera.viewport[3] / 2),
+	                               0);
+
+	// Moving end: the current cursor position, in the same centered screen coordinates.
+	const QPointF cursorCentered = m_interactiveWindow->toCenteredGLCoordinates(cursorX, cursorY);
+	const CCVector3 cursorPoint(static_cast<PointCoordinateType>(cursorCentered.x()),
+	                           static_cast<PointCoordinateType>(cursorCentered.y()),
+	                           0);
+
+	*const_cast<CCVector3*>(m_rubberBandVertices->getPointPersistentPtr(0)) = anchorCentered;
+	*const_cast<CCVector3*>(m_rubberBandVertices->getPointPersistentPtr(1)) = cursorPoint;
+
+	constexpr PointCoordinateType kHalf = 4;
+	*const_cast<CCVector3*>(m_anchorMarkerVertices->getPointPersistentPtr(0)) = anchorCentered + CCVector3(-kHalf, -kHalf, 0);
+	*const_cast<CCVector3*>(m_anchorMarkerVertices->getPointPersistentPtr(1)) = anchorCentered + CCVector3(kHalf, -kHalf, 0);
+	*const_cast<CCVector3*>(m_anchorMarkerVertices->getPointPersistentPtr(2)) = anchorCentered + CCVector3(kHalf, kHalf, 0);
+	*const_cast<CCVector3*>(m_anchorMarkerVertices->getPointPersistentPtr(3)) = anchorCentered + CCVector3(-kHalf, kHalf, 0);
+
+	m_interactiveWindow->redraw(true, false);
+}
+
+bool qPlaneRelations::eventFilter(QObject* watched, QEvent* event)
+{
+	if (m_escapeFilterWidget && watched == m_escapeFilterWidget
+	    && event->type() == QEvent::KeyPress
+	    && static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape)
+	{
+		if (m_hasAnchor)
+		{
+			// Stage 1: only abort the current gesture, the mode itself stays active.
+			cancelCurrentGesture();
+			if (m_dialog)
+			{
+				m_dialog->setStatusMessage(tr("Pick Pair: gesture cancelled -- click a plane to set the anchor."));
+			}
+		}
+		else
+		{
+			// Stage 2: no gesture in progress -- exit the mode entirely.
+			stopInteractiveMode();
+		}
+		return true;
+	}
+
+	return QObject::eventFilter(watched, event);
+}
+
+void qPlaneRelations::onPickPairButtonClicked()
+{
+	if (!m_interactiveModeActive)
+	{
+		startInteractiveMode();
+	}
+	else if (m_hasAnchor)
+	{
+		cancelCurrentGesture();
+		if (m_dialog)
+		{
+			m_dialog->setStatusMessage(tr("Pick Pair: gesture cancelled -- click a plane to set the anchor."));
+		}
+	}
+	else
+	{
+		stopInteractiveMode();
+	}
+}
+
+void qPlaneRelations::onDialogClosingWhileActive()
+{
+	if (m_interactiveModeActive)
+	{
+		stopInteractiveMode();
+	}
+}
+
+void qPlaneRelations::onInteractiveMouseMoved(int x, int y, Qt::MouseButtons buttons)
+{
+	if (!m_interactiveModeActive)
+	{
+		return;
+	}
+
+	if (buttons != Qt::NoButton)
+	{
+		// Dragging (camera rotation/pan/zoom) -- no rubber-band update; the window's own
+		// click-vs-drag discrimination independently ensures a drag never reaches
+		// onItemPicked() either (see the class-level R9 doc comment in the header).
+		return;
+	}
+
+	if (m_hasAnchor)
+	{
+		updateOverlay(x, y);
+	}
+}
+
+void qPlaneRelations::onInteractiveWindowAboutToClose(ccGLWindowInterface* window)
+{
+	if (m_interactiveModeActive && window == m_interactiveWindow)
+	{
+		// The window is going away -- its own-DB overlay children go with it; just drop our
+		// references instead of touching a (soon to be) dead window.
+		m_interactiveWindow = nullptr;
+		stopInteractiveMode();
+	}
+}
+
+void qPlaneRelations::onItemPicked(const ccPickingListener::PickedItem& pickedItem)
+{
+	if (!m_interactiveModeActive)
+	{
+		return;
+	}
+
+	ccHObject* entity = pickedItem.entity;
+	const CCVector3& p3D = pickedItem.P3D;
+	const bool validPlanar = entity && (entity->isKindOf(CC_TYPES::PLANE) || entity->isA(CC_TYPES::FACET));
+
+	if (!m_hasAnchor)
+	{
+		if (!validPlanar)
+		{
+			if (m_dialog)
+			{
+				m_dialog->setStatusMessage(tr("Pick Pair: click missed a plane -- try again."));
+			}
+			return;
+		}
+
+		setAnchor(entity, p3D);
+		showOverlay(true);
+		updateOverlay(pickedItem.clickPoint.x(), pickedItem.clickPoint.y());
+		if (m_dialog)
+		{
+			m_dialog->setStatusMessage(tr("Pick Pair: anchor set on '%1' -- click the second plane.").arg(entity->getName()));
+		}
+		return;
+	}
+
+	// An anchor is already set -- this is (an attempt at) click 2.
+	if (!validPlanar)
+	{
+		if (m_dialog)
+		{
+			m_dialog->setStatusMessage(tr("Pick Pair: click missed -- anchor on '%1' kept, pick the second plane.").arg(m_anchorEntity->getName()));
+		}
+		return;
+	}
+	if (entity == m_anchorEntity)
+	{
+		if (m_dialog)
+		{
+			m_dialog->setStatusMessage(tr("Pick Pair: same plane clicked again -- anchor kept, pick a different plane."));
+		}
+		return;
+	}
+
+	// A real, different plane: brief highlight, then resolve the gesture (edge or not) and
+	// always tear it down afterwards -- the mode stays active for the next pair.
+	entity->setTempColor(ccColor::Rgb(0, 200, 255)); // Farbe B
+	entity->enableTempColor(true);
+
+	const QString nameA = m_anchorEntity->getName();
+	const QString nameB = entity->getName();
+
+	PlanarSurface surfaceA;
+	PlanarSurface surfaceB;
+	if (!PlanarEntityAdapter::fromEntity(m_anchorEntity, surfaceA) || !PlanarEntityAdapter::fromEntity(entity, surfaceB))
+	{
+		if (m_dialog)
+		{
+			m_dialog->setStatusMessage(tr("Pick Pair: failed to read the geometry of '%1'/'%2'.").arg(nameA).arg(nameB));
+		}
+		entity->enableTempColor(false);
+		cancelCurrentGesture();
+		return;
+	}
+
+	const RelationParams params = m_dialog ? m_dialog->relationParams() : RelationParams();
+	const ForcedEdgeResult result = RelationEngine::computeForcedEdge(surfaceA, surfaceB, params);
+
+	if (result.reason == ForcedEdgeReason::Success)
+	{
+		ccHObject* commonParent = findCommonAncestor({ m_anchorEntity, entity });
+		ccHObject* root = findExistingResultsRoot(commonParent);
+		if (!root)
+		{
+			// R9 additive semantics: only a macro "Compute Relations" run replaces a results
+			// root (see R8); the interactive mode creates one lazily if none exists yet.
+			root = new ccHObject("Plane Relations");
+			QVariantMap rootMetadata;
+			rootMetadata[kMetaSchemaVersion] = kPlaneRelationsMetadataSchemaVersion;
+			rootMetadata[kMetaCollectionType] = QStringLiteral("RelationResults");
+			rootMetadata[kMetaSourcePlugin] = QStringLiteral("qPlaneRelations");
+			root->setMetaData(rootMetadata, true);
+			attachResultsRoot(root, commonParent);
+			m_resultsRoot = root;
+		}
+
+		ccPolyline* edge = createEdgeEntity(result.relation, nameA, nameB, true);
+		if (edge)
+		{
+			root->addChild(edge);
+		}
+
+		if (m_dialog)
+		{
+			m_dialog->setStatusMessage(tr("Pick Pair: edge '%1' created.").arg(edge ? edge->getName() : QString()));
+		}
+	}
+	else
+	{
+		if (m_dialog)
+		{
+			m_dialog->setStatusMessage(tr("Pick Pair: '%1' and '%2' are parallel/coplanar -- no edge forced.").arg(nameA).arg(nameB));
+		}
+	}
+
+	entity->enableTempColor(false);
+	cancelCurrentGesture();
 }

@@ -8,6 +8,7 @@
 #include <vector>
 
 class QCheckBox;
+class QCloseEvent;
 class QDoubleSpinBox;
 class QLabel;
 class QPushButton;
@@ -43,8 +44,24 @@ public:
 	RelationParams relationParams() const;
 	void setRelationRows(const std::vector<RelationTableRow>& rows);
 
+	//! R9: reflects the interactive mode's actual state in the button's text/style. Driven
+	//! externally by qPlaneRelations (not a checkable button -- see the two-stage ESC-like
+	//! click semantics in qPlaneRelations::onPickPairButtonClicked()).
+	void setPickPairActive(bool active);
+
 signals:
 	void computeRequested();
+	//! R9: emitted on every click of the "Pick Pair" button, regardless of current state --
+	//! qPlaneRelations decides whether this starts the mode, cancels the current gesture, or
+	//! exits the mode entirely (two-stage semantics, see AGENTS.md T17).
+	void pickPairButtonClicked();
+	//! R9: fired from closeEvent(), before the dialog actually closes.
+	void aboutToCloseWhileActive();
+
+protected:
+	//! R9: the dialog may be closed while the interactive mode is active -- make sure the
+	//! mode gets torn down (no dangling GL-window signal connections / overlay entities).
+	void closeEvent(QCloseEvent* event) override;
 
 private:
 	QDoubleSpinBox* m_proximityGateSpin;
@@ -54,6 +71,7 @@ private:
 	QDoubleSpinBox* m_maxCornerDistanceSpin;
 	QCheckBox* m_extendEdgesCheck;
 	QPushButton* m_computeButton;
+	QPushButton* m_pickPairButton;
 	QTableWidget* m_table;
 	QLabel* m_statusLabel;
 };

@@ -81,6 +81,23 @@ namespace PlanarEntityAdapter
 		return true;
 	}
 
+	bool fromEntity(ccHObject* entity, PlanarSurface& surface)
+	{
+		if (!entity)
+		{
+			return false;
+		}
+		if (entity->isKindOf(CC_TYPES::PLANE))
+		{
+			return fromPlane(static_cast<ccPlane*>(entity), surface);
+		}
+		if (entity->isA(CC_TYPES::FACET))
+		{
+			return fromFacet(static_cast<ccFacet*>(entity), surface);
+		}
+		return false;
+	}
+
 	namespace
 	{
 		void collectRecursive(ccHObject* entity,

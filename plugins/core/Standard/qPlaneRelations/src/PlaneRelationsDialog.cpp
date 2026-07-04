@@ -1,6 +1,7 @@
 #include "../include/PlaneRelationsDialog.h"
 
 #include <QCheckBox>
+#include <QCloseEvent>
 #include <QDoubleSpinBox>
 #include <QFormLayout>
 #include <QHBoxLayout>
@@ -62,6 +63,7 @@ PlaneRelationsDialog::PlaneRelationsDialog(QWidget* parent)
 	, m_maxCornerDistanceSpin(makeToleranceSpinBox(this, 1.0, 1000.0))
 	, m_extendEdgesCheck(new QCheckBox(tr("Extend edges to corners"), this))
 	, m_computeButton(new QPushButton(tr("Compute Relations"), this))
+	, m_pickPairButton(new QPushButton(tr("Pick Pair (Esc)"), this))
 	, m_table(new QTableWidget(this))
 	, m_statusLabel(new QLabel(this))
 {
@@ -77,6 +79,7 @@ PlaneRelationsDialog::PlaneRelationsDialog(QWidget* parent)
 	paramLayout->addRow(QString(), m_extendEdgesCheck);
 
 	QHBoxLayout* buttonLayout = new QHBoxLayout();
+	buttonLayout->addWidget(m_pickPairButton);
 	buttonLayout->addStretch();
 	buttonLayout->addWidget(m_computeButton);
 
@@ -96,11 +99,24 @@ PlaneRelationsDialog::PlaneRelationsDialog(QWidget* parent)
 	resize(640, 420);
 
 	connect(m_computeButton, &QPushButton::clicked, this, &PlaneRelationsDialog::computeRequested);
+	connect(m_pickPairButton, &QPushButton::clicked, this, &PlaneRelationsDialog::pickPairButtonClicked);
 }
 
 void PlaneRelationsDialog::setStatusMessage(const QString& message)
 {
 	m_statusLabel->setText(message);
+}
+
+void PlaneRelationsDialog::setPickPairActive(bool active)
+{
+	m_pickPairButton->setText(active ? tr("Exit Pick Pair (Esc)") : tr("Pick Pair (Esc)"));
+	m_pickPairButton->setStyleSheet(active ? QStringLiteral("background-color: #ffd479;") : QString());
+}
+
+void PlaneRelationsDialog::closeEvent(QCloseEvent* event)
+{
+	emit aboutToCloseWhileActive();
+	QDialog::closeEvent(event);
 }
 
 RelationParams PlaneRelationsDialog::relationParams() const

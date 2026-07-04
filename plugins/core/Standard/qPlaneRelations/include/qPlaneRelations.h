@@ -2,9 +2,12 @@
 
 #include "RelationEngine.h"
 
+#include <ccGLWindowInterface.h>
+#include <ccPickingListener.h>
 #include <ccStdPluginInterface.h>
 
 #include <QAction>
+#include <QPointer>
 
 class ccHObject;
 class ccPointCloud;
@@ -14,7 +17,7 @@ class PlaneRelationsDialog;
 //! Computes pairwise relations (intersection edges, angles, parallel distances) between
 //! planar entities, independently of the plugin that produced them (source-agnostic:
 //! geometry is the contract, metadata is enrichment only).
-class qPlaneRelations : public QObject, public ccStdPluginInterface
+class qPlaneRelations : public QObject, public ccStdPluginInterface, public ccPickingListener
 {
 	Q_OBJECT
 	Q_INTERFACES( ccPluginInterface ccStdPluginInterface )
@@ -27,16 +30,37 @@ public:
 	void onNewSelection(const ccHObject::Container& selectedEntities) override;
 	QList<QAction*> getActions() override;
 
+	//! R9: catches Escape on the interactive mode's GL widget (installed/removed alongside
+	//! the mode itself -- see AGENTS.md T17 ESC-ladder fact).
+	bool eventFilter(QObject* watched, QEvent* event) override;
+
+	//! R9 (ccPickingListener): fired by ccPickingHub on every genuine click while the mode's
+	//! picking is enabled -- the window's own click-vs-drag discrimination (F6-F10 facts,
+	//! projectPlan.md Abschnitt 3) means this is never called for a rotation drag.
+	void onItemPicked(const ccPickingListener::PickedItem& pickedItem) override;
+
 protected slots:
 	void onComputeRequested();
+
+	//! R9: two-stage semantics (see PlaneRelationsDialog::pickPairButtonClicked doc comment
+	//! and AGENTS.md T17): no mode active -> start it; mode active with an anchor set ->
+	//! cancel just the current gesture; mode active without an anchor -> exit the mode.
+	void onPickPairButtonClicked();
+	//! R9: the dialog was closed while the interactive mode was active -- full teardown.
+	void onDialogClosingWhileActive();
+
+	//! R9: rubber-band tracking between the two clicks (connected only while the interactive
+	//! mode is active).
+	void onInteractiveMouseMoved(int x, int y, Qt::MouseButtons buttons);
+	void onInteractiveWindowAboutToClose(ccGLWindowInterface* window);
 
 private:
 	void doAction();
 	//! Collects the current selection, runs the RelationEngine and (re-)builds the
 	//! "Plane Relations" results (Replace-Semantik: the previous run is removed first).
 	void computeAndBuildResults(const RelationParams& params);
-	ccPolyline* createEdgeEntity(const PlaneRelation& relation,
-	                             const QString& nameA, const QString& nameB) const;
+	ccPolyline* createEdgeEntity(const PlaneRelation& relation, const QString& nameA,
+	                             const QString& nameB, bool interactive = false) const;
 	ccPointCloud* createCornerEntity(const CornerPoint& corner, const QString& nameA,
 	                                 const QString& nameB, const QString& nameC) const;
 
@@ -52,6 +76,43 @@ private:
 	//! root, else a plain top-level entity -- unchanged behaviour for the "everything under
 	//! DB root" case), see the ccDBRoot::addElement() finding in projectPlan.md Abschnitt 3.
 	void attachResultsRoot(ccHObject* root, ccHObject* parent);
+
+	// --- R9: interactive click-move-click mode ------------------------------------------
+	//
+	// Uses ccPickingHub (POINT_OR_TRIANGLE_PICKING, exclusive) rather than a manual
+	// press/drag/release discrimination: ccGLWindowInterface's own click handling only fires
+	// a pick on a genuine click (its internal "did the mouse move" check gates picking),
+	// so a rotation drag never reaches onItemPicked() -- see projectPlan.md Abschnitt 3
+	// (F6-F10 facts) for the verified mechanism. Only INTERACT_SIG_MOUSE_MOVED is added on
+	// top of the current interaction mode, for the rubber-band overlay between clicks.
+
+	void startInteractiveMode();
+	//! Full teardown: restores the interaction mode, removes the picking-hub listener and
+	//! the event filter. Also clears any pending gesture first (see cancelCurrentGesture()).
+	void stopInteractiveMode();
+	//! Clears an in-progress anchor (highlight/3D point/overlay), if any. The mode itself
+	//! stays active -- used for ESC/button-click "stage 1" (see AGENTS.md T17) and as the
+	//! first step of stopInteractiveMode().
+	void cancelCurrentGesture();
+	void setAnchor(ccHObject* entity, const CCVector3& point3D);
+	void updateOverlay(int cursorX, int cursorY);
+	void showOverlay(bool visible);
+
+	bool m_interactiveModeActive;
+	ccGLWindowInterface* m_interactiveWindow;
+	ccGLWindowInterface::INTERACTION_FLAGS m_previousInteractionMode;
+	QPointer<QWidget> m_escapeFilterWidget;
+
+	bool m_hasAnchor;
+	ccHObject* m_anchorEntity;
+	CCVector3 m_anchorPoint3D;
+
+	//! 2D-mode overlay entities (window-local, addToOwnDB/removeFromOwnDB -- see
+	//! ccTracePolylineTool pattern in projectPlan.md Abschnitt 3 F6-F10 facts).
+	ccPointCloud* m_rubberBandVertices;
+	ccPolyline* m_rubberBand;
+	ccPointCloud* m_anchorMarkerVertices;
+	ccPolyline* m_anchorMarker;
 
 	QAction* m_action;
 	PlaneRelationsDialog* m_dialog;

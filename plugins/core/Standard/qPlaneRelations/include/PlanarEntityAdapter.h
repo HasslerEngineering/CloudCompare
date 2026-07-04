@@ -29,6 +29,11 @@ namespace PlanarEntityAdapter
 	//! Converts a ccFacet into a PlanarSurface (contour polyline taken as boundary).
 	bool fromFacet(const ccFacet* facet, PlanarSurface& surface);
 
+	//! R9: converts a single, already-identified entity (as returned by e.g. a pick), by
+	//! dispatching to fromPlane()/fromFacet() based on its runtime type. Returns false if
+	//! `entity` is neither a ccPlane nor a ccFacet (or conversion itself fails).
+	bool fromEntity(ccHObject* entity, PlanarSurface& surface);
+
 	//! Recursively collects all planar entities (ccPlane, ccFacet) from the selection,
 	//! including the selected entities themselves. Duplicates from overlapping selections
 	//! are removed by object pointer.
