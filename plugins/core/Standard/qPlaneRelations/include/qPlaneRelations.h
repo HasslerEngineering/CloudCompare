@@ -9,6 +9,9 @@
 #include <QAction>
 #include <QPointer>
 
+#include <utility>
+#include <vector>
+
 class ccHObject;
 class ccPointCloud;
 class ccPolyline;
@@ -53,6 +56,11 @@ protected slots:
 	//! mode is active).
 	void onInteractiveMouseMoved(int x, int y, Qt::MouseButtons buttons);
 	void onInteractiveWindowAboutToClose(ccGLWindowInterface* window);
+
+	//! R9e: "Hide point clouds" checkbox toggled -- hides/restores the clouds that contain
+	//! the currently selected planar candidates, so occluding cloud points stop blocking
+	//! plane picks (B1 finding). See collectObstructingClouds()/V5 in session-handoff.md.
+	void onHidePointCloudsToggled(bool checked);
 
 private:
 	void doAction();
@@ -103,6 +111,17 @@ private:
 	void updateOverlay(int cursorX, int cursorY);
 	void showOverlay(bool visible);
 
+	//! R9e: point clouds that (recursively) contain a currently selected planar candidate --
+	//! these are the clouds that can occlude that candidate during picking.
+	std::vector<ccHObject*> collectObstructingClouds() const;
+	//! R9e: hides collectObstructingClouds(), remembering each cloud's prior visibility.
+	//! No-op if clouds are already hidden (avoids clobbering the remembered state on a
+	//! spurious repeat toggle).
+	void hideObstructingClouds();
+	//! R9e: restores exactly the visibility state hideObstructingClouds() captured, then
+	//! clears it. No-op if nothing is currently hidden.
+	void restoreObstructingClouds();
+
 	bool m_interactiveModeActive;
 	ccGLWindowInterface* m_interactiveWindow;
 	ccGLWindowInterface::INTERACTION_FLAGS m_previousInteractionMode;
@@ -118,6 +137,11 @@ private:
 	ccPolyline* m_rubberBand;
 	ccPointCloud* m_anchorMarkerVertices;
 	ccPolyline* m_anchorMarker;
+
+	//! R9e: clouds currently hidden via the "Hide point clouds" checkbox, with their
+	//! visibility state as it was right before hiding (restored verbatim on uncheck/
+	//! mode end -- see restoreObstructingClouds()).
+	std::vector<std::pair<ccHObject*, bool>> m_hiddenCloudsPreviousVisibility;
 
 	QAction* m_action;
 	PlaneRelationsDialog* m_dialog;

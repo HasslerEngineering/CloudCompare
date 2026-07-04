@@ -144,6 +144,7 @@ void qPlaneRelations::doAction()
 		connect(m_dialog, &PlaneRelationsDialog::computeRequested, this, &qPlaneRelations::onComputeRequested);
 		connect(m_dialog, &PlaneRelationsDialog::pickPairButtonClicked, this, &qPlaneRelations::onPickPairButtonClicked);
 		connect(m_dialog, &PlaneRelationsDialog::aboutToCloseWhileActive, this, &qPlaneRelations::onDialogClosingWhileActive);
+		connect(m_dialog, &PlaneRelationsDialog::hidePointCloudsToggled, this, &qPlaneRelations::onHidePointCloudsToggled);
 	}
 
 	// R9c: opening the dialog is passive -- no computation, no deletion of existing
@@ -604,10 +605,101 @@ void qPlaneRelations::stopInteractiveMode()
 	m_interactiveWindow = nullptr;
 	m_interactiveModeActive = false;
 
+	// R9e: "Hide point clouds" is scoped to the interactive mode -- restore whatever it
+	// hid on any mode exit (Keep/ESC-stage-2/dialog close), not just an explicit uncheck.
+	restoreObstructingClouds();
+
 	if (m_dialog)
 	{
 		m_dialog->setPickPairActive(false);
+		m_dialog->setHidePointCloudsChecked(false);
 		m_dialog->setStatusMessage(tr("Pick Pair mode ended."));
+	}
+}
+
+std::vector<ccHObject*> qPlaneRelations::collectObstructingClouds() const
+{
+	std::vector<ccHObject*> clouds;
+	if (!m_app)
+	{
+		return clouds;
+	}
+
+	// R9e: "clouds that contain a planar candidate" -- walk each currently collectible
+	// planar entity's getParent() chain and pick up every point-cloud-kind ancestor found
+	// along the way (matches e.g. qRANSAC_SD's "Plane_0001" cloud-then-primitive structure,
+	// F1 fact in projectPlan.md). Reuses the exact same collection semantics as
+	// "Compute Relations" (PlanarEntityAdapter::collect()), applied to the live selection.
+	const std::vector<PlanarEntityAdapter::CollectedEntity> collected =
+	    PlanarEntityAdapter::collect(m_app->getSelectedEntities());
+
+	std::vector<ccHObject*> seen;
+	for (const PlanarEntityAdapter::CollectedEntity& item : collected)
+	{
+		for (ccHObject* node = item.entity ? item.entity->getParent() : nullptr; node != nullptr; node = node->getParent())
+		{
+			if (node->isKindOf(CC_TYPES::POINT_CLOUD) && std::find(seen.begin(), seen.end(), node) == seen.end())
+			{
+				seen.push_back(node);
+				clouds.push_back(node);
+			}
+		}
+	}
+
+	return clouds;
+}
+
+void qPlaneRelations::hideObstructingClouds()
+{
+	if (!m_hiddenCloudsPreviousVisibility.empty())
+	{
+		// Already hidden -- don't clobber the remembered pre-hide state.
+		return;
+	}
+
+	for (ccHObject* cloud : collectObstructingClouds())
+	{
+		m_hiddenCloudsPreviousVisibility.emplace_back(cloud, cloud->isVisible());
+		cloud->setVisible(false);
+	}
+
+	if (m_app && !m_hiddenCloudsPreviousVisibility.empty())
+	{
+		m_app->redrawAll(false);
+	}
+}
+
+void qPlaneRelations::restoreObstructingClouds()
+{
+	if (m_hiddenCloudsPreviousVisibility.empty())
+	{
+		return;
+	}
+
+	for (const std::pair<ccHObject*, bool>& entry : m_hiddenCloudsPreviousVisibility)
+	{
+		if (entry.first)
+		{
+			entry.first->setVisible(entry.second);
+		}
+	}
+	m_hiddenCloudsPreviousVisibility.clear();
+
+	if (m_app)
+	{
+		m_app->redrawAll(false);
+	}
+}
+
+void qPlaneRelations::onHidePointCloudsToggled(bool checked)
+{
+	if (checked)
+	{
+		hideObstructingClouds();
+	}
+	else
+	{
+		restoreObstructingClouds();
 	}
 }
 
@@ -790,6 +882,14 @@ void qPlaneRelations::onDialogClosingWhileActive()
 	{
 		stopInteractiveMode();
 	}
+	// R9e: restore cloud visibility even if the checkbox was left checked with the
+	// interactive mode not (or no longer) active -- closing the dialog is also a
+	// "mode end" per the R9e acceptance criteria.
+	restoreObstructingClouds();
+	if (m_dialog)
+	{
+		m_dialog->setHidePointCloudsChecked(false);
+	}
 }
 
 void qPlaneRelations::onInteractiveMouseMoved(int x, int y, Qt::MouseButtons buttons)
@@ -834,6 +934,10 @@ void qPlaneRelations::onItemPicked(const ccPickingListener::PickedItem& pickedIt
 	ccHObject* entity = pickedItem.entity;
 	const CCVector3& p3D = pickedItem.P3D;
 	const bool validPlanar = entity && (entity->isKindOf(CC_TYPES::PLANE) || entity->isA(CC_TYPES::FACET));
+	// R9e/V4: a point-cloud hit reaches onItemPicked() like any other pick (never silently
+	// dropped) -- give it a specific hint (B1 finding) instead of the generic "missed"
+	// wording used for an empty-space click.
+	const bool hitPointCloud = entity && entity->isKindOf(CC_TYPES::POINT_CLOUD);
 
 	if (!m_hasAnchor)
 	{
@@ -841,7 +945,9 @@ void qPlaneRelations::onItemPicked(const ccPickingListener::PickedItem& pickedIt
 		{
 			if (m_dialog)
 			{
-				m_dialog->setStatusMessage(tr("Pick Pair: click missed a plane -- try again."));
+				m_dialog->setStatusMessage(hitPointCloud
+				    ? tr("Pick Pair: hit a point cloud -- pick a planar surface, or hide point clouds.")
+				    : tr("Pick Pair: click missed a plane -- try again."));
 			}
 			return;
 		}
@@ -861,7 +967,9 @@ void qPlaneRelations::onItemPicked(const ccPickingListener::PickedItem& pickedIt
 	{
 		if (m_dialog)
 		{
-			m_dialog->setStatusMessage(tr("Pick Pair: click missed -- anchor on '%1' kept, pick the second plane.").arg(m_anchorEntity->getName()));
+			m_dialog->setStatusMessage(hitPointCloud
+			    ? tr("Pick Pair: hit a point cloud -- anchor on '%1' kept, pick a planar surface or hide point clouds.").arg(m_anchorEntity->getName())
+			    : tr("Pick Pair: click missed -- anchor on '%1' kept, pick the second plane.").arg(m_anchorEntity->getName()));
 		}
 		return;
 	}

@@ -8,6 +8,7 @@
 #include <QHeaderView>
 #include <QLabel>
 #include <QPushButton>
+#include <QSignalBlocker>
 #include <QTableWidget>
 #include <QTableWidgetItem>
 #include <QVBoxLayout>
@@ -62,6 +63,7 @@ PlaneRelationsDialog::PlaneRelationsDialog(QWidget* parent)
 	, m_minEdgeLengthSpin(makeToleranceSpinBox(this, 0.01, 100.0))
 	, m_maxCornerDistanceSpin(makeToleranceSpinBox(this, 1.0, 1000.0))
 	, m_extendEdgesCheck(new QCheckBox(tr("Extend edges to corners"), this))
+	, m_hidePointCloudsCheck(new QCheckBox(tr("Hide point clouds"), this))
 	, m_computeButton(new QPushButton(tr("Compute Relations"), this))
 	, m_pickPairButton(new QPushButton(tr("Pick Pair (Esc)"), this))
 	, m_table(new QTableWidget(this))
@@ -80,6 +82,7 @@ PlaneRelationsDialog::PlaneRelationsDialog(QWidget* parent)
 
 	QHBoxLayout* buttonLayout = new QHBoxLayout();
 	buttonLayout->addWidget(m_pickPairButton);
+	buttonLayout->addWidget(m_hidePointCloudsCheck);
 	buttonLayout->addStretch();
 	buttonLayout->addWidget(m_computeButton);
 
@@ -100,6 +103,7 @@ PlaneRelationsDialog::PlaneRelationsDialog(QWidget* parent)
 
 	connect(m_computeButton, &QPushButton::clicked, this, &PlaneRelationsDialog::computeRequested);
 	connect(m_pickPairButton, &QPushButton::clicked, this, &PlaneRelationsDialog::pickPairButtonClicked);
+	connect(m_hidePointCloudsCheck, &QCheckBox::toggled, this, &PlaneRelationsDialog::hidePointCloudsToggled);
 
 	// R9c: the dialog opens passively (no auto-compute) -- make that explicit instead of
 	// showing a blank status line.
@@ -115,6 +119,12 @@ void PlaneRelationsDialog::setPickPairActive(bool active)
 {
 	m_pickPairButton->setText(active ? tr("Exit Pick Pair (Esc)") : tr("Pick Pair (Esc)"));
 	m_pickPairButton->setStyleSheet(active ? QStringLiteral("background-color: #ffd479;") : QString());
+}
+
+void PlaneRelationsDialog::setHidePointCloudsChecked(bool checked)
+{
+	const QSignalBlocker blocker(m_hidePointCloudsCheck);
+	m_hidePointCloudsCheck->setChecked(checked);
 }
 
 void PlaneRelationsDialog::closeEvent(QCloseEvent* event)

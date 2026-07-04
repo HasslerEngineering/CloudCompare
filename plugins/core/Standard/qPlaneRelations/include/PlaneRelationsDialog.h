@@ -49,6 +49,10 @@ public:
 	//! click semantics in qPlaneRelations::onPickPairButtonClicked()).
 	void setPickPairActive(bool active);
 
+	//! R9e: forces the checkbox back to unchecked without emitting hidePointCloudsToggled
+	//! (used when qPlaneRelations restores cloud visibility on its own, e.g. mode teardown).
+	void setHidePointCloudsChecked(bool checked);
+
 signals:
 	void computeRequested();
 	//! R9: emitted on every click of the "Pick Pair" button, regardless of current state --
@@ -57,6 +61,8 @@ signals:
 	void pickPairButtonClicked();
 	//! R9: fired from closeEvent(), before the dialog actually closes.
 	void aboutToCloseWhileActive();
+	//! R9e: "Hide point clouds" checkbox toggled by the user.
+	void hidePointCloudsToggled(bool checked);
 
 protected:
 	//! R9: the dialog may be closed while the interactive mode is active -- make sure the
@@ -70,6 +76,7 @@ private:
 	QDoubleSpinBox* m_minEdgeLengthSpin;
 	QDoubleSpinBox* m_maxCornerDistanceSpin;
 	QCheckBox* m_extendEdgesCheck;
+	QCheckBox* m_hidePointCloudsCheck;
 	QPushButton* m_computeButton;
 	QPushButton* m_pickPairButton;
 	QTableWidget* m_table;
