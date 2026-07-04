@@ -76,6 +76,27 @@ struct PlaneRelation
 	//! Whether computeCornerPoints() moved edgeStart/edgeEnd outward to reach a corner.
 	bool extendedStart = false;
 	bool extendedEnd = false;
+	//! R9: set by computeForcedEdge() (never by computePairRelation()) -- an interactively
+	//! forced edge whose interval is the union of both boundaries' projections, not their
+	//! M1-clipped intersection.
+	bool forced = false;
+};
+
+//! R9: why computeForcedEdge() did not produce an edge.
+enum class ForcedEdgeReason
+{
+	Success,
+	//! The pair is parallel/coplanar (angle <= params.parallelAngleToleranceDeg, or a
+	//! numerically-parallel line/plane-system solve) -- no intersection line exists.
+	Parallel
+};
+
+//! R9: result of computeForcedEdge(). `relation` is only meaningful when
+//! `reason == ForcedEdgeReason::Success`.
+struct ForcedEdgeResult
+{
+	ForcedEdgeReason reason = ForcedEdgeReason::Parallel;
+	PlaneRelation relation;
 };
 
 //! A validated three-plane intersection point (see RelationEngine::computeCornerPoints).
@@ -116,4 +137,13 @@ namespace RelationEngine
 	std::vector<CornerPoint> computeCornerPoints(const std::vector<PlanarSurface>& surfaces,
 	                                             std::vector<PlaneRelation>& relations,
 	                                             const RelationParams& params);
+
+	//! R9 (interactive click-move-click mode): forces an edge between exactly `a` and `b`,
+	//! independent of any proximity gate or the other surface's own clipped interval. The
+	//! interval is the union of both boundaries' vertex projections onto the intersection
+	//! line, so the edge spans both surfaces including any gap between them. Fails only for
+	//! parallel/coplanar pairs (see ForcedEdgeReason). `indexA`/`indexB` are left at -1 (as
+	//! in computePairRelation()) -- the caller sets them.
+	ForcedEdgeResult computeForcedEdge(const PlanarSurface& a, const PlanarSurface& b,
+	                                   const RelationParams& params);
 }

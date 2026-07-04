@@ -689,3 +689,91 @@ TEST_CASE(RelationEngine_R5NegativeProof_TightMaxCornerDistanceRejects)
 
 	CHECK(corners.empty(), "maxCornerDistance=0.1 must reject the 0.2 gap (negative proof)");
 }
+
+// --- R9a: computeForcedEdge() (interactive click-move-click mode) -----------------------
+
+// FE1: M1 test-case-1 geometry (wall/floor with real contact). The forced interval (union of
+// both boundaries' projections) must be a superset of the M1-clipped interval of the same pair.
+TEST_CASE(RelationEngine_ForcedEdge_ContainsClippedM1Interval)
+{
+	const PlanarSurface floor = makeFloor();
+	const PlanarSurface wall =
+	    makeRect(CCVector3d(0, 0, 1), CCVector3d(0, 1, 0), CCVector3d(1, 0, 0), 1.0, 1.0, "wall");
+
+	const PlaneRelation clipped = RelationEngine::computePairRelation(floor, wall, defaultParams());
+	CHECK(clipped.hasEdge, "sanity: M1 clipping must still find the real contact");
+
+	const ForcedEdgeResult forced = RelationEngine::computeForcedEdge(floor, wall, defaultParams());
+	CHECK(forced.reason == ForcedEdgeReason::Success, "orthogonal pair must succeed");
+	CHECK(forced.relation.hasEdge, "forced result must carry an edge");
+	CHECK(forced.relation.forced, "forced flag must be set");
+	CHECK(forced.relation.edgeLength >= clipped.edgeLength - kTolerance,
+	      "forced interval must be >= the M1-clipped interval, got " << forced.relation.edgeLength
+	                                                                  << " vs " << clipped.edgeLength);
+	// Endpoints of the clipped interval must lie within [forced.edgeStart, forced.edgeEnd]
+	// (superset check via distance-to-segment == 0).
+	const double tClippedStart = (clipped.edgeStart - forced.relation.edgeStart).dot(forced.relation.edgeDirection);
+	const double tClippedEnd = (clipped.edgeEnd - forced.relation.edgeStart).dot(forced.relation.edgeDirection);
+	CHECK(tClippedStart >= -kTolerance && tClippedStart <= forced.relation.edgeLength + kTolerance,
+	      "clipped start must fall inside the forced interval");
+	CHECK(tClippedEnd >= -kTolerance && tClippedEnd <= forced.relation.edgeLength + kTolerance,
+	      "clipped end must fall inside the forced interval");
+}
+
+// FE2: two intersecting planes whose polygons are far apart (M1: no edge, disjoint intervals).
+// The forced edge must exist and span both projection ranges, including the gap.
+TEST_CASE(RelationEngine_ForcedEdge_SpansGapBetweenDisjointPolygons)
+{
+	const PlanarSurface floor = makeFloor(); // x in [-2,2]
+	// Wall shifted to x in [3,5] (same fixture as RelationEngine_DisjointIntervals_NoEdge).
+	const PlanarSurface wall =
+	    makeRect(CCVector3d(4, 0, 1), CCVector3d(0, 1, 0), CCVector3d(1, 0, 0), 1.0, 1.0, "wall");
+
+	const PlaneRelation clipped = RelationEngine::computePairRelation(floor, wall, defaultParams());
+	CHECK(!clipped.hasEdge, "sanity: M1 must find no edge for disjoint intervals");
+
+	const ForcedEdgeResult forced = RelationEngine::computeForcedEdge(floor, wall, defaultParams());
+	CHECK(forced.reason == ForcedEdgeReason::Success, "non-parallel pair must still succeed despite the gap");
+	CHECK(forced.relation.hasEdge, "forced result must carry an edge spanning the gap");
+	CHECK(approx(forced.relation.edgeLength, 7.0),
+	      "must span floor's x in [-2,2] through wall's x in [3,5], got " << forced.relation.edgeLength);
+}
+
+// FE3: parallel pair -- no result, distinguishable reason "Parallel".
+TEST_CASE(RelationEngine_ForcedEdge_ParallelPair_ReasonParallel)
+{
+	const PlanarSurface floor = makeFloor();
+	const PlanarSurface ceiling =
+	    makeRect(CCVector3d(0, 0, 0.5), CCVector3d(0, 0, 1), CCVector3d(1, 0, 0), 2.0, 2.0);
+
+	const ForcedEdgeResult forced = RelationEngine::computeForcedEdge(floor, ceiling, defaultParams());
+	CHECK(forced.reason == ForcedEdgeReason::Parallel, "parallel pair must report reason Parallel");
+	CHECK(!forced.relation.hasEdge, "no edge for a parallel pair");
+}
+
+// FE4: negative-proof companion. Tightening the parallel-angle tolerance below the actual
+// (~1 deg) angle of a near-parallel pair must flip the outcome from Success to Parallel --
+// proves the test exercises the real angle gate rather than always succeeding.
+TEST_CASE(RelationEngine_ForcedEdge_NegativeProof_TightAngleToleranceRejects)
+{
+	const PlanarSurface floor = makeFloor();
+	const double sin1 = std::sin(1.0 * 3.14159265358979323846 / 180.0);
+	const double cos1 = std::cos(1.0 * 3.14159265358979323846 / 180.0);
+	const PlanarSurface tilted = makeRect(CCVector3d(0, 0, 1), CCVector3d(sin1, 0, cos1),
+	                                      CCVector3d(0, 1, 0), 2.0, 2.0);
+
+	// Default tolerance (2 deg) accepts the 1 deg angle as parallel already -- this IS the
+	// baseline behaviour we want to prove is tolerance-driven, not a fixed rejection.
+	{
+		const ForcedEdgeResult forced = RelationEngine::computeForcedEdge(floor, tilted, defaultParams());
+		CHECK(forced.reason == ForcedEdgeReason::Parallel, "1 deg falls under the default 2 deg tolerance");
+	}
+	// Tightening the tolerance to 0.5 deg must flip the outcome to Success.
+	{
+		RelationParams params = defaultParams();
+		params.parallelAngleToleranceDeg = 0.5;
+		const ForcedEdgeResult forced = RelationEngine::computeForcedEdge(floor, tilted, params);
+		CHECK(forced.reason == ForcedEdgeReason::Success,
+		      "tightened tolerance (0.5 deg) must no longer classify the 1 deg pair as parallel");
+	}
+}

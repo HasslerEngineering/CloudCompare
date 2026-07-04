@@ -605,4 +605,73 @@ namespace RelationEngine
 
 		return corners;
 	}
+
+	ForcedEdgeResult computeForcedEdge(const PlanarSurface& a, const PlanarSurface& b,
+	                                   const RelationParams& params)
+	{
+		ForcedEdgeResult result;
+
+		CCVector3d n1 = a.normal;
+		CCVector3d n2 = b.normal;
+		n1.normalize();
+		n2.normalize();
+
+		const double cosTheta = std::min(1.0, std::fabs(n1.dot(n2)));
+		const double angleDeg = std::acos(cosTheta) * 180.0 / kPi;
+		if (angleDeg <= params.parallelAngleToleranceDeg)
+		{
+			// Parallel/coplanar -- no intersection line, nothing to force.
+			return result;
+		}
+
+		CCVector3d dir = n1.cross(n2);
+		if (dir.norm() < kDegenerateEpsilon)
+		{
+			return result; // numerically parallel after all
+		}
+		dir.normalize();
+
+		const double n12 = n1.dot(n2);
+		const double det = 1.0 - n12 * n12;
+		if (std::fabs(det) < kDegenerateEpsilon)
+		{
+			return result;
+		}
+		const double d1 = a.d / a.normal.norm();
+		const double d2 = b.d / b.normal.norm();
+		const double alpha = (d1 - d2 * n12) / det;
+		const double beta = (d2 - d1 * n12) / det;
+		const CCVector3d linePoint = n1 * alpha + n2 * beta;
+
+		// Interval = union of both boundaries' vertex projections onto the line (not their
+		// M1-clipped intersection, and no proximity gate) -- the edge spans both surfaces,
+		// including any gap between them.
+		double tMin = std::numeric_limits<double>::max();
+		double tMax = std::numeric_limits<double>::lowest();
+		for (const std::vector<CCVector3d>* boundary : { &a.boundary, &b.boundary })
+		{
+			for (const CCVector3d& p : *boundary)
+			{
+				const double t = (p - linePoint).dot(dir);
+				tMin = std::min(tMin, t);
+				tMax = std::max(tMax, t);
+			}
+		}
+
+		PlaneRelation relation;
+		relation.type = RelationType::Intersecting;
+		relation.angleDeg = angleDeg;
+		relation.orthogonal = std::fabs(90.0 - angleDeg) <= params.parallelAngleToleranceDeg;
+		relation.hasEdge = true;
+		relation.edgeStart = linePoint + dir * tMin;
+		relation.edgeEnd = linePoint + dir * tMax;
+		relation.edgeDirection = dir;
+		relation.edgeLength = tMax - tMin;
+		relation.clippedLength = relation.edgeLength; // no separate clipping stage here
+		relation.forced = true;
+
+		result.reason = ForcedEdgeReason::Success;
+		result.relation = relation;
+		return result;
+	}
 }
