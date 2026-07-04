@@ -451,6 +451,79 @@ Teardown, auch bei Dialog-Schließen).
 Kante überspannt Lücke, additive Kanten, R8-Scoping über zwei Wolken, ESC-Leiter
 zweistufig, kein Zustandsleck nach Modusende.
 
+**R8/R9-Abnahme (2026-07-04) durch Johannes: manuell in qCC bestanden.** Vier
+Abnahmebefunde protokolliert, adressiert durch R9c/R9d/R9e (siehe unten):
+- **B1:** Ebene nicht selektierbar, wenn Wolkenpunkte davor/nahe liegen — Klick bleibt
+  ohne Wirkung und ohne Feedback (Okklusion durch die Punktwolke beim CPU-Picking).
+- **B2:** Punktwolke stört im interaktiven Modus; Ausblenden über den DB-Tree-Haken
+  blendet die untergeordneten Ebenen mit aus (der Haken steuert `isEnabled()`, das laut
+  `ccHObject::draw()`/`isBranchEnabled()` die komplette Unterbaum-Kette abschaltet).
+  Workaround des Users: Property "visible" der Wolke (steuert stattdessen `isVisible()`,
+  wirkt nicht auf Kinder).
+- **B3:** Compute Relations löscht interaktiv erzeugte Kanten mit (Replace-Semantik
+  entfernt den gesamten Results-Root, in dem auto- und interaktive Ergebnisse bislang
+  ununterscheidbar nebeneinander hängen).
+- **B4:** Beim Öffnen des Dialogs läuft die Compute-Funktion automatisch (löscht
+  Alt-Ergebnisse); die dabei erzeugten Linien/Punkte sind im DB-Tree vorhanden, aber in
+  keiner 3D-Ansicht sichtbar, auch isoliert nicht.
+
+### R9c — Kein Auto-Compute beim Öffnen; Ergebnis-Sichtbarkeit
+**Verifikation zuerst (V1/V2, Befunde siehe Handoff):**
+- V1: Nachweis im Code, wo der Dialog beim Öffnen den Compute-Pfad auslöst.
+- V2: Prüfen, ob erzeugte Entities auf dem Compute-Pfad eine Display-Zuweisung
+  (`setDisplay_recursive` + Redraw) und `visible=true` erhalten.
+
+**Umsetzung:**
+1. Dialog öffnet passiv: keine Berechnung, keine Löschung, keine neuen Entities. Tabelle
+   startet leer (Hinweistext zulässig). Berechnung ausschließlich über den
+   Compute-Button.
+2. Display-Zuweisung + Sichtbarkeit auf dem Button-Pfad absichern (zentrale Stelle pro
+   Entity-Erzeugungsfunktion, kein verstreutes Duplikat), sodass Ergebnisse unmittelbar
+   nach Compute in der aktiven 3D-Ansicht sichtbar sind.
+
+**Akzeptanz:** Dialog öffnen mit bestehenden Ergebnissen im Tree → nichts gelöscht/neu
+erzeugt. Compute-Button → Ergebnisse sofort sichtbar, ohne manuelles Tree-Hantieren.
+
+### R9d — Replace-Schutz für interaktive Ergebnisse
+**Verifikation zuerst (V3, Befunde siehe Handoff):** Nachweis, wo interaktive Ergebnisse
+im Tree eingehängt werden und dass die R8-Replace-Logik sie derzeit miterfasst.
+
+**Umsetzung:**
+1. Alle vom Plugin erzeugten Entities erhalten Metadaten-Tag
+   `PlaneRelations.Source = "auto" | "interactive"`.
+2. Replace-Semantik von Compute Relations löscht ausschließlich Entities mit
+   `source == "auto"`. Entities ohne Tag (Alt-Bestände, Nutzer-eigene Objekte) werden
+   NICHT gelöscht.
+3. Interaktive Ergebnisse landen in einem Unterordner "Interactive" unter dem
+   jeweiligen Results-Root (nur Ordnung; der Löschschutz hängt am Tag, nicht am Ordner).
+4. Kein automatisierter Test (Replace-/Scoping-Logik ist qCC_db-/DB-Baum-gebunden, nicht
+   im CC-freien Testbaum abbildbar) — manueller Prüfpunkt statt Pseudo-Test.
+
+**Akzeptanz:** Compute → interaktive Kante erzeugen → Compute erneut: Auto-Ergebnisse
+ersetzt, interaktive Kante unverändert vorhanden und sichtbar.
+
+### R9e — Picking-Ergonomie im interaktiven Modus
+**Verifikation zuerst (V4/V5, kritisch, Befunde siehe Handoff):**
+- V4: Was liefert der PickingHub-Listener, wenn der Pick einen Wolkenpunkt trifft?
+- V5: Sind Entities mit `visible == false` vom CPU-basierten Picking ausgenommen? Wenn
+  NEIN: stoppen, Befund dokumentieren, Alternativen skizzieren statt eigenmächtig einen
+  anderen Mechanismus umzusetzen.
+
+**Umsetzung (unter der Annahme V5 = ja):**
+1. Checkbox im interaktiven Dialog: "Punktwolken ausblenden". Wirkung: setzt
+   `visible = false` auf allen Punktwolken, die planare Kandidaten-Entities enthalten
+   (Kinder bleiben sichtbar — derselbe Mechanismus wie die Objekt-Property "visible").
+   Vorherigen Sichtbarkeitszustand je Wolke merken; bei Deaktivieren der Checkbox UND bei
+   Modus-Ende (Keep, ESC, Schließen) vollständig wiederherstellen. Default: aus.
+2. Pick trifft Nicht-Ebenen-Entity (z. B. Wolke): Modus bleibt aktiv, Statuszeile meldet
+   kurz "Punktwolke getroffen — planare Fläche wählen oder Punktwolken ausblenden". Kein
+   Abbruch, kein Absturz.
+
+**Akzeptanz:** Checkbox an → Wolken verschwinden, Ebenen/Kanten bleiben sichtbar, zuvor
+blockierte Ebene ist pickbar. Checkbox aus/Modus-Ende → exakt der vorherige
+Sichtbarkeitszustand ist wiederhergestellt. Pick auf Wolke bei eingeblendeter Wolke →
+Statushinweis, Modus läuft weiter.
+
 ### Später (nach Meilenstein 2, eigene Meilensteine)
 - Trimmen: Quell-Flächen an Kanten beschneiden (erzeugt ccFacet-artige Konturen).
 - Export-Pfad Richtung CAD (DXF-Polylines o. ä.).

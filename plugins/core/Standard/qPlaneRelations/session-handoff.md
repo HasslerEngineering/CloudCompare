@@ -727,3 +727,82 @@ ausführen.
 3. Danach: Backlog aus dem Meilenstein-3-Pivot (Makro-UIX, Hover-Highlight, Gummiband-
    Strichelung) sowie `projectPlan.md` Abschnitt 5 "Später" (Trimmen/Facet-Erzeugung,
    CAD-Export, RelationGraph-Persistenz) — noch nicht spezifiziert, vorher neu planen.
+
+---
+
+## Eintrag 2026-07-04 — Batch-Session: R9c → R9d → R9e (Nachbesserung aus der R8/R9-Abnahme)
+
+**Wichtig:** R8/R9 wurden von Johannes **manuell in qCC abgenommen — bestanden**. Aus
+derselben Abnahme kamen vier Befunde (B1-B4, siehe `projectPlan.md` Abschnitt 5), die
+diese Session mit R9c/R9d/R9e adressiert.
+
+### Befunde B1-B4 (Ausgangslage dieser Session, aus der R8/R9-Abnahme)
+- **B1:** Ebene nicht selektierbar, wenn Wolkenpunkte davor/nahe liegen — Klick bleibt
+  ohne Wirkung und ohne Feedback.
+- **B2:** Punktwolke stört im interaktiven Modus; Ausblenden über den DB-Tree-Haken
+  blendet die untergeordneten Ebenen mit aus. Workaround des Users: Property "visible"
+  der Wolke.
+- **B3:** Compute Relations löscht interaktiv erzeugte Kanten mit.
+- **B4:** Beim Öffnen des Dialogs läuft die Compute-Funktion automatisch (löscht
+  Alt-Ergebnisse); die dabei erzeugten Linien/Punkte sind im DB-Tree vorhanden, aber in
+  keiner 3D-Ansicht sichtbar, auch isoliert nicht.
+
+### Verifikationsbefunde V1-V5 (vor jeder Umsetzung erhoben, nicht angenommen)
+
+**V1 (R9c) — Auto-Compute-Auslöser:** `qPlaneRelations::doAction()`
+(`qPlaneRelations.cpp`, vor dieser Session ab Zeile ~108-136) ruft
+`computeAndBuildResults(m_dialog->relationParams())` **unbedingt** auf, bevor
+`m_dialog->show()` folgt — bei jedem Klick auf die Plugin-Action, nicht nur beim allerersten
+Öffnen. Bestätigt B4s "Compute läuft automatisch beim Öffnen".
+
+**V2 (R9c) — Display-Zuweisung/Sichtbarkeit auf dem Compute-Pfad:**
+`MainWindow::addToDB()` (`qCC/mainwindow.cpp:10479-10586`) weist bereits automatisch
+`setDisplay_recursive(activeWin)` zu (falls `!obj->getDisplay()`) und ruft
+`obj->redrawDisplay()` (bzw. `zoomGlobal()`) auf — **kein** fehlender Code auf einem
+"Auto-Pfad" gegenüber dem Button-Pfad, beide Pfade riefen (und rufen weiterhin) exakt
+dieselbe `computeAndBuildResults()`. Die ursprüngliche Hypothese "Auto-Pfad vergisst die
+Zuweisung" ist damit **widerlegt**. Tatsächlicher Fund: `ccHObject`s Basis-Konstruktor
+(`ccHObject.cpp:52-63`) setzt **jedes** neu erzeugte Objekt auf
+`setVisible(false); lockVisibility(true);` — `ccPolyline`s Konstruktor überschreibt das
+explizit (`setVisible(true); lockVisibility(false);`, `ccPolyline.cpp:33-34`), ein
+nacktes `ccPointCloud` dagegen **nie** (`ccPointCloud.cpp:141-156` hat keinen
+entsprechenden Aufruf). `createCornerEntity()` erzeugt genau so ein nacktes
+`ccPointCloud` und setzt `visible` nie explizit — die Eckpunkt-Marker sind seit R6 **immer**
+unsichtbar und sichtbarkeits-gesperrt, unabhängig davon, ob Compute automatisch oder per
+Button lief. `ccHObject::draw()` (`ccHObject.cpp:750-810`) bestätigt die Konsequenz:
+`drawMeOnly()` läuft nur bei `m_visible && drawInThisContext` — **Selektion/Isolieren
+hilft nicht**, weil `m_selected` in dieser Bedingung nicht mehr vorkommt (nur in der davor
+berechneten `drawInThisContext`). Erklärt exakt B4s "auch isoliert nicht". Kanten
+(`ccPolyline`) waren von diesem Bug nicht betroffen (immer sichtbar durch den
+Polyline-Konstruktor); B4s Erwähnung von "Linien" war vermutlich eine ungenaue
+Verallgemeinerung des Nutzers, der primär die (tatsächlich unsichtbaren) Eckpunkte
+beobachtet hat.
+
+**V3 (R9d) — Interaktive Ergebnisse und R8-Replace-Logik:** `onItemPicked()`
+(`qPlaneRelations.cpp`, R9-Teil) hängt die erzwungene Kante mit `root->addChild(edge)` in
+**denselben** Results-Root wie `computeAndBuildResults()`. Die R8-Replace-Logik
+(`m_app->removeFromDB(oldRoot, true)`) entfernte vor dieser Session diesen kompletten
+Root inklusive aller Kinder — ohne Unterscheidung zwischen automatisch und interaktiv
+erzeugten Kindern. Bestätigt B3 direkt am Code (kein Analogieschluss nötig).
+
+**V4 (R9e) — Pick auf einen Wolkenpunkt:** `ccPickingListener::onItemPicked()` wird auch
+für einen Punktwolken-Treffer aufgerufen (`PickedItem::entity` = die getroffene
+`ccPointCloud`, nicht verworfen). Der bestehende `qPlaneRelations::onItemPicked()`-Code
+prüfte dafür bereits vor dieser Session `validPlanar = entity->isKindOf(PLANE) ||
+entity->isA(FACET)` und gab bei `false` eine Statuszeilen-Meldung aus, ohne den Modus zu
+beenden oder abzustürzen — R9e Punkt 2 der Spec war architektonisch **bereits erfüllt**;
+diese Session präzisiert nur den Meldungstext für den Wolken-Spezialfall (siehe Umsetzung
+unten).
+
+**V5 (R9e, kritisch) — Picking respektiert `visible == false`:** Bestätigt **JA**.
+`ccGLWindowInterface::startCPUBasedPointPicking()` (`ccGLWindowInterface.cpp:2489-2618`,
+der von `POINT_OR_TRIANGLE_PICKING` genutzte Pfad) filtert Kandidaten über
+`ent->isDisplayedIn(this)`; `ccHObject::isDisplayedIn()` (`ccHObject.cpp:676-679`) ist
+`(getDisplay() == display) && isVisible() && isBranchEnabled()` — eine unsichtbare Wolke
+wird also gar nicht erst als Pick-Kandidat betrachtet. Der in der Spec vorausgesetzte
+Mechanismus ("Wolken temporär `visible=false`") funktioniert daher wie angenommen; keine
+Alternative nötig.
+
+### Erledigt
+
+*(wird nach Abschluss von R9c/R9d/R9e ergänzt)*
