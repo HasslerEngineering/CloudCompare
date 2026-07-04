@@ -524,8 +524,153 @@ blockierte Ebene ist pickbar. Checkbox aus/Modus-Ende → exakt der vorherige
 Sichtbarkeitszustand ist wiederhergestellt. Pick auf Wolke bei eingeblendeter Wolke →
 Statushinweis, Modus läuft weiter.
 
-### Später (nach Meilenstein 2, eigene Meilensteine)
-- Trimmen: Quell-Flächen an Kanten beschneiden (erzeugt ccFacet-artige Konturen).
+**R9c/R9d/R9e-Abnahme (2026-07-04) durch Johannes: manuell in qCC bestanden (P1-P6 +
+Regressionen).** Zusatzbefund: Die in R9e als bekannte Einschränkung dokumentierte
+Geschwister-Wolken-Lücke von `collectObstructingClouds()` ist **praxisrelevant
+bestätigt** — die störende Wolke wurde nicht ausgeblendet, unabhängig von ihrer Position
+im Baum. Behoben durch R9j (siehe unten). Vier weitere Befunde/Wünsche aus derselben
+Abnahme, adressiert durch R9f-R9i:
+- **B5:** Der "Compute Relations"-Button muss zweimal geklickt werden, bevor die
+  Berechnung tatsächlich läuft.
+- **B6 (Wunsch):** Sichtbarkeit der planaren Flächen umschaltbar — auch MITTEN im
+  Pick-Pair-Modus (kurz ausblenden, nachsehen, wieder einblenden, weitermachen).
+- **B7 (Wunsch-Workflow):** Manuell (interaktiv) erzeugte Kanten sollen ohne Zutun der
+  Auto-Erkennung als Input der Eck-Erkennung dienen können; "Compute Relations" ist nur
+  noch der optionale Auto-Finder für Kanten, nicht Voraussetzung für Eckpunkte.
+- **B8 (Wunsch):** Leertaste soll den Pick-Pair-Modus umschalten (Start/Ende), analog
+  zum Button.
+
+### R9f — Compute-Button erfordert zwei Klicks
+**Verifikation zuerst (V6, Befund ins Handoff, bevor etwas geändert wird):** Mechanismus
+am Code nachweisen. Zu prüfende Hypothesen (nicht abschließend): (a) erster Klick geht in
+die Fensteraktivierung des `Qt::Tool`-Dialogs statt in den Button; (b) Signal-Verdrahtung
+(pressed/clicked, Mehrfach-Connects); (c) Seiteneffekt der R9c-Umstellung. Temporäres
+Logging zulässig, vor Commit entfernen.
+
+**Umsetzung:** Fix gemäß Befund, minimal-invasiv.
+
+**Akzeptanz:** Ein einzelner Klick führt die Berechnung zuverlässig aus — auch
+unmittelbar nach dem Öffnen des Dialogs und auch direkt nach einer Interaktion mit der
+3D-Ansicht (Fokus lag auf dem GL-Fenster).
+
+### R9h — Eck-Erkennung aus Kanten; "Update Corners"-Button
+**Fachlicher Kern dieser Session.** Zielbild: Kanten (auto ODER interaktiv) sind der
+alleinige Input der Eck-Pipeline; Compute Relations ist nur noch der optionale
+Auto-Finder für Kanten.
+
+**Verifikation zuerst:**
+- V7: Nachweisen, welche Metadaten eine interaktive Kante trägt — sind beide
+  Quell-Ebenen eindeutig identifizierbar (unique IDs)?
+- V8: Nachweisen, wie Engine-seitig die Eck-Stufe (R5-R7) von der Paar-/Kanten-Stufe
+  getrennt ist: Ist die Eck-Pipeline mit einer gegebenen Kantenmenge (Paar-Identitäten +
+  Segmente) als Input aufrufbar, oder hängt sie an internem Zustand des Gesamtlaufs?
+  Befund bestimmt den Umbauumfang.
+
+**Umsetzung:**
+1. Falls V7 = nein: Interaktive Kanten speichern ab sofort die Identität beider
+   Quell-Ebenen in den Metadaten (PlaneRelations-Namensraum, konsistent zum Schema).
+   Bestandskanten ohne diese Info: bei Läufen mit Statushinweis überspringen, keine
+   Migration.
+2. Engine: Eck-Pipeline als eigenständig aufrufbare Stufe mit Kantenmenge als Input (je
+   Kante: Ebenen-Paar + Segment). R5-Gates inkl. R7-Abschattung unverändert.
+   Degeneriertheits-Gates bleiben aktiv; verworfene Kandidaten mit Grund an den Aufrufer
+   meldbar.
+3. Neuer Dialog-Button "Update Corners": sammelt ALLE Kanten unter dem betroffenen
+   Results-Root (Source auto UND interactive), löst die Ebenen-Paare gegen die aktuelle
+   Kollektion auf (nicht auflösbare: überspringen + Statushinweis), ruft die Eck-Stufe
+   auf. Ergebnis: alle Eckpunkte Source=="auto", vorherige Auto-Eckpunkte werden ersetzt
+   (deterministisch). Kanten werden dabei NICHT verändert oder erzeugt.
+4. "Compute Relations" nutzt intern dieselbe Eck-Stufe und speist sie mit der Vereinigung
+   aus neu gefundenen Auto-Kanten und vorhandenen interaktiven Kanten. Für ein Paar, das
+   bereits durch eine interaktive Kante repräsentiert ist, wird KEINE Auto-Duplikatkante
+   erzeugt. Interaktive Kanten bleiben unangetastet (R9d-Schutz).
+5. Testsuite (CC-freier Engine-Teil) ergänzen, mindestens:
+   - Eck-Stufe mit rein "manueller" Kantenmenge (ohne Paar-Finder): Eckpunkt aus drei
+     sich schneidenden Ebenen wird gefunden.
+   - Vereinigung auto+manuell: Eckpunkt an einer manuellen Kante, die der Paar-Finder
+     (Nähe-Gate) nicht erzeugt hätte.
+   - Paar bereits manuell vorhanden: keine Duplikatrelation.
+   - Manuelles Paar quasi-paralleler Ebenen: keine Relation, gemeldeter Grund.
+
+**Akzeptanz:**
+- Engine-Tests grün (28 Bestand + neue).
+- qCC-Szenario A (nur manuell): drei Flächen, keine Auto-Erkennung, drei Kanten per Pick
+  Pair, "Update Corners" → Eckpunkt da.
+- qCC-Szenario B: Compute Relations ersetzt Auto-Kanten und -Ecken, berücksichtigt
+  interaktive Kanten in der Eck-Erkennung, erzeugt keine Duplikate, lässt interaktive
+  Kanten intakt.
+
+### R9g — Sichtbarkeits-Toggle für planare Flächen
+**Umsetzung (Mechanik analog "Hide point clouds"):**
+1. Neue Checkbox "Hide planes": sammelt die planaren Kandidaten-Entities (Sammel-Semantik
+   wie Compute), merkt je Entity den Zustand, setzt `visible=false`. Kanten, Eckpunkte,
+   Interactive-Ordner bleiben sichtbar.
+2. Restore (exakter Vorzustand) bei: Abwählen der Checkbox, Dialog-Schließen.
+3. Die Checkbox bleibt im Pick-Pair-Modus AKTIV benutzbar (explizite Nutzer-Anforderung:
+   mitten im Modus ausblenden, nachsehen, wieder einblenden, weitermachen). Keine
+   Sperrung, kein Auto-Abwählen. Der Modus-Zustand (gesetzter Anker, Highlight/
+   Statuszeile) muss einen Toggle-Zyklus unverändert überleben; prüfen, ob das
+   `setTempColor`-Highlight nach dem Wiedereinblenden intakt ist (falls nicht: beim
+   Restore wiederherstellen). Dass Picks ins Leere gehen, solange Flächen ausgeblendet
+   sind, ist akzeptiert — die bestehende Miss-Meldung greift.
+4. Beide Hide-Checkboxen unabhängig und gleichzeitig funktionsfähig (getrennte
+   Merklisten). Prüfen, ob eine Entity in beide Sammlungen geraten kann
+   (Doppel-Verklemmen); Befund ins Handoff.
+
+**Akzeptanz:**
+- An: Flächen weg, Kanten+Ecken sichtbar. Aus/Dialog zu: exakter Vorzustand, auch bei
+  gemischten Ausgangszuständen.
+- Im Pick-Pair-Modus mit gesetztem Anker: aus → ein → Anker-Highlight und Statuszeile
+  unverändert, zweiter Klick funktioniert normal.
+
+### R9j — "Hide point clouds" erfasst alle Wolken
+Ersetzt die Vorfahren-Heuristik von R9e (praxisrelevante Lücke bei Geschwister-Wolken
+bestätigt).
+
+**Umsetzung:**
+1. `collectObstructingClouds()` sammelt jetzt ALLE `ccPointCloud`-Entities im DB-Baum,
+   AUSSER Plugin-eigenen Ergebnis-Entities (erkennbar am PlaneRelations-Metadaten-
+   Namensraum, insbesondere Eckpunkt-Marker — das sind `ccPointCloud`s! — und alles
+   unterhalb eines Results-Roots).
+2. Merken/Restore-Mechanik unverändert (No-op bei bereits Gemerktem, exakter Restore,
+   Aufruf aus `stopInteractiveMode()` und `onDialogClosingWhileActive()` bleibt).
+
+**Akzeptanz:**
+- Szene mit Geschwister-Wolke (Ebenen und Rohwolke auf gleicher Ebene) UND Wolke auf
+  anderem Baum-Level: Checkbox blendet beide aus; Eckpunkt-Marker und Kanten bleiben
+  sichtbar.
+- Restore stellt gemischte Ausgangszustände exakt wieder her.
+
+### R9i — Leertaste toggelt Pick-Pair-Modus
+**Verifikation zuerst:**
+- V9: Prüfen, ob qCC/`ccGLWindowInterface` die Leertaste bereits belegt. Falls ja:
+  stoppen, Befund ins Handoff, Alternativ-Taste vorschlagen — NICHT eigenmächtig
+  umbelegen.
+- V10: Nachweisen, welcher Mechanismus den Tastendruck auch bei Fokus auf der 3D-Ansicht
+  zuverlässig zum Plugin bringt (`QShortcut` mit `Qt::ApplicationShortcut` am Dialog vs.
+  EventFilter auf dem GL-Fenster). Funktionierende Variante belegen, nicht annehmen.
+
+**Umsetzung (unter V9 = frei):**
+1. Leertaste toggelt den Pick-Pair-Modus, exakt äquivalent zum Button (gleicher
+   Code-Pfad). Nur aktiv, solange der Dialog sichtbar ist.
+2. Kein Auslösen bei Fokus in einem Eingabe-Widget (Spinbox/Tabelle/Textfeld).
+3. Statuszeile meldet den Moduswechsel.
+4. `AGENTS.md` (Root): additiver Abschnitt mit dem verifizierten Shortcut-Mechanismus als
+   repo-weitem Interaktions-Fakt (Muster T16/T17/T18) — SeededPlane erhält denselben
+   Mechanismus in einer Folgesession. Nichts anderes in `AGENTS.md` ändern.
+
+**Akzeptanz:**
+- Space startet und beendet den Modus, auch nach Klick in die 3D-Ansicht (Fokus auf
+  GL-Fenster).
+- Space in einer fokussierten Spinbox toggelt NICHT.
+- ESC-Leiter und Button-Verhalten unverändert.
+
+### Später (Vorentscheidungen für R10 — Trimmen, weiterhin geparkt)
+- Klick 1 = Zielfläche/Behalten-Seite, Klick 2 = Schneidfläche.
+- Checkbox "Trim both" (Default an).
+- Sofortiges Trimmen nach Klick 2 (kein separater Bestätigungsschritt).
+- Facet-Weg als Plan A (Halbebenen-Schnitte erhalten Konvexität) — siehe F6-F10-Fakt
+  "`ccFacet` aus fertigem Polygon" oben (relevant erst hier, nicht für R9).
 - Export-Pfad Richtung CAD (DXF-Polylines o. ä.).
 - RelationGraph-Persistenz, inkrementelle Updates.
 - Treppenerkennung (Ur-Vision qZADTools).

@@ -958,3 +958,33 @@ ausführen.
    Gummiband-Strichelung) sowie `projectPlan.md` Abschnitt 5 "Später" (Trimmen/
    Facet-Erzeugung, CAD-Export, RelationGraph-Persistenz) — noch nicht spezifiziert,
    vorher neu planen.
+
+---
+
+## Eintrag 2026-07-04 — Batch-Session: R9f → R9h → R9g → R9j → R9i (Nachbesserung aus der R9c/R9d/R9e-Abnahme)
+
+**Wichtig:** R9c/R9d/R9e wurden von Johannes **manuell in qCC abgenommen — bestanden**
+(P1-P6 + Regressionen, siehe Prüfliste im vorigen Eintrag, alle Punkte grün). Aus
+derselben Abnahme kamen ein bestätigter Zusatzbefund zur bekannten Einschränkung sowie
+vier neue Befunde/Wünsche (B5-B8), die diese Session mit R9f/R9h/R9g/R9j/R9i adressiert.
+
+### Zusatzbefund zur bekannten Einschränkung (R9j-Motivation)
+Die in R9e als "Erstentwurf ohne Praxis-Feedback" dokumentierte Geschwister-Wolken-Lücke
+von `collectObstructingClouds()` ist **praxisrelevant bestätigt**: Die störende Wolke
+wurde beim Test nicht ausgeblendet, unabhängig von ihrer Position im Baum (nicht nur im
+erwarteten Geschwister-Fall). Motiviert R9j (Vorfahren-Heuristik ersetzt durch
+"alle Wolken außer Plugin-eigenen Ergebnis-Entities").
+
+### Befunde B5-B8 (Ausgangslage dieser Session, aus der R9c/R9d/R9e-Abnahme)
+- **B5:** Der "Compute Relations"-Button muss zweimal geklickt werden, bevor die
+  Berechnung tatsächlich läuft.
+- **B6 (Wunsch):** Sichtbarkeit der planaren Flächen umschaltbar — auch MITTEN im
+  Pick-Pair-Modus (kurz ausblenden, nachsehen, wieder einblenden, weitermachen).
+- **B7 (Wunsch-Workflow):** Manuell (interaktiv) erzeugte Kanten sollen ohne Zutun der
+  Auto-Erkennung als Input der Eck-Erkennung dienen; Compute Relations ist nur noch der
+  optionale Auto-Finder.
+- **B8 (Wunsch):** Leertaste soll den Pick-Pair-Modus umschalten.
+
+### Erledigt
+
+*(wird nach Abschluss von R9f/R9h/R9g/R9j/R9i ergänzt)*
