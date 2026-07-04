@@ -1087,7 +1087,7 @@ erwarteten Geschwister-Fall). Motiviert R9j (Vorfahren-Heuristik ersetzt durch
      Auto-`ccPolyline`s, damit die ggf. verlängerte Geometrie tatsächlich gebaut wird —
      dafür wird nach `computeCornerPoints()` aus dem kombinierten Vektor der Auto-Anteil
      (erste `autoRelationCount`-Einträge) zurückgeschnitten.
-  Commit folgt.
+  Commit `fa3b5a03`.
 
 ### Befunde (R9h)
 - **Scoping-Entscheidung "Update Corners" folgt exakt dem Compute-Relations-Muster**
@@ -1123,7 +1123,7 @@ erwarteten Geschwister-Fall). Motiviert R9j (Vorfahren-Heuristik ersetzt durch
   soll die Geste/den Modus überleben). Restore-Hook sitzt daher nur in
   `onHidePlanesToggled(false)` und `onDialogClosingWhileActive()` (Letzteres jetzt
   unbedingt, nicht nur bei aktivem Modus — bereits derselbe Umbau wie für Punktwolken in
-  R9e). Commit folgt.
+  R9e). Commit `f5df49bc`.
 
 ### Befunde (R9g)
 - **Anker-Highlight übersteht das Ausblenden/Wiedereinblenden ohne Zusatzcode, per
@@ -1159,7 +1159,7 @@ erwarteten Geschwister-Fall). Motiviert R9j (Vorfahren-Heuristik ersetzt durch
   Eckpunkt-Marker (selbst `ccPointCloud`s!) als auch jede Kanten-eigene 2-Punkt-
   Vertex-Wolke ab, ohne pro Knoten einzeln nach `PlaneRelations.*`-Metadaten suchen zu
   müssen. Merken/Restore-Mechanik (`hideObstructingClouds()`/`restoreObstructingClouds()`)
-  unverändert — nur die Kandidatenliste wurde ausgetauscht. Commit folgt.
+  unverändert — nur die Kandidatenliste wurde ausgetauscht. Commit `bd1dff43`.
 
 ### Befunde (R9j)
 - **Ein einziger Metadaten-Check pro Teilbaum statt pro Knoten:** Da `PlaneRelations.
@@ -1205,7 +1205,7 @@ erwarteten Geschwister-Fall). Motiviert R9j (Vorfahren-Heuristik ersetzt durch
   Button** (Requirement 1: "gleicher Code-Pfad"), `qPlaneRelations::onPickPairButtonClicked()`
   bleibt gänzlich unangetastet. Die Statuszeilen-Meldung bei jedem Moduswechsel (Requirement 3)
   war dadurch bereits automatisch erfüllt (dieselbe bestehende Logik in
-  `onPickPairButtonClicked()`), keine Zusatzarbeit nötig. Commit folgt.
+  `onPickPairButtonClicked()`), keine Zusatzarbeit nötig. Commit `98d88223`.
 
 ### Befunde (R9i)
 - **`ccOverlayDialog` bewusst NICHT als Basisklasse übernommen:** Träfe zwar exakt unser
@@ -1222,3 +1222,99 @@ erwarteten Geschwister-Fall). Motiviert R9j (Vorfahren-Heuristik ersetzt durch
   drei einfache `qobject_cast`/`isAncestorOf`-Prüfungen den gesamten aktuellen
   Eingabe-Widget-Bestand des Dialogs ab — keine generische "ist das ein Eingabe-Widget"-
   Heuristik nötig.
+
+### Automatisch validiert (gesamte Session R9f/R9h/R9g/R9j/R9i)
+- Nach jedem der fünf Tasks `qPlaneRelations`-Release-Target grün gebaut
+  (`cmake --build ... --target qPlaneRelations --config Release`).
+- `qPlaneRelationsTests.exe`: 32/32 grün (28 Bestand + 4 neue `RelationEngine_R9h_*`) —
+  einmal direkt nach R9h (Engine-Änderung) und erneut am Sessionende als
+  Abschluss-Regressionscheck (R9g/R9j/R9i rühren die Engine nicht an).
+
+### Nicht automatisch validiert
+- **Komplette manuelle qCC-Abnahme von R9f/R9h/R9g/R9j/R9i steht aus** — insbesondere P2
+  (Nur-manuell-Workflow, fachlicher Kernnachweis von B7/R9h) und P1 (ob die
+  Fensteraktivierungs-Absicherung B5 tatsächlich behebt, siehe V6-Unsicherheit) wurden nur
+  im Code, nie in qCC geklickt. Siehe Prüfliste unten.
+- Kein `cmake --install` in dieser Session ausgeführt; Johannes muss vor der Abnahme
+  installieren.
+- **R9f/B5 bleibt mit Restunsicherheit behaftet** (siehe V6/Befunde oben) — die
+  Fenster-Aktivierungs-Absicherung deckt nachweislich nur das "frisch geöffneter Dialog"-
+  Szenario ab, nicht zwingend "Fokus lag auf dem GL-Fenster, Dialog war schon offen". Falls
+  P1 dort weiterhin fehlschlägt, ist eine Folgesession mit echtem interaktivem Debugging
+  nötig (kein weiterer Versuch ohne GUI-Zugriff).
+- **R9h/`resolveEdgeRelation()`-Skip-Pfad ungetestet in echter qCC-Szene:** Der Pfad
+  "Alt-Kante ohne UniqueID-Metadaten wird übersprungen, Statushinweis erscheint" ist nur
+  durch Code-Lesen abgesichert (Metadaten-Existenzprüfung `hasMetaData()`), nicht durch
+  einen echten Klick auf eine Vor-R9h-Kante in qCC.
+
+### Offen
+- **Komplette manuelle qCC-Abnahme von R9f/R9h/R9g/R9j/R9i** (siehe Prüfliste unten),
+  höchste Priorität — P2 (Nur-manuell-Workflow) und P3 (Auto+interaktive Eck-Union) als
+  fachliche Kernnachweise dieser Session.
+- B5/R9f bleibt ggf. nur teilweise behoben (siehe oben) — kein bekannter Bug im
+  Plugin-Code selbst, aber auch kein abschließender Nachweis der Ursache.
+- Kein Trimmen (R10, weiterhin geparkt, jetzt mit Vorentscheidungen in `projectPlan.md`
+  dokumentiert: Klick 1 = Zielfläche, Klick 2 = Schneidfläche, "Trim both"-Checkbox,
+  sofortiges Trimmen, Facet-Weg als Plan A), kein CAD-Export, keine
+  RelationGraph-Persistenz — weiterhin "Später".
+
+### Gesammelte manuelle qCC-Prüfliste für Johannes (R9f/R9h/R9g/R9j/R9i)
+
+Vorher: `cmake --install C:\AI\CloudCompare\CloudCompare-build --config Release`
+ausführen.
+
+1. **P1 (R9f, B5):** Plugin-Action anklicken (Dialog frisch geöffnet) → sofort auf
+   "Compute Relations" klicken → Berechnung läuft mit EINEM Klick. Dialog offen lassen, in
+   die 3D-Ansicht klicken (Fokus wechselt aufs GL-Fenster), dann direkt auf "Compute
+   Relations" klicken → auch hier EIN Klick genügt. **Falls letzteres weiterhin zwei Klicks
+   braucht: bitte explizit rückmelden — bekannte Restunsicherheit (V6), kein Kontrollverlust
+   des Agenten.**
+2. **P2 (R9h, kritischster Punkt):** Nur-manuell-Workflow — drei Flächen selektieren
+   (Plugin-Action aktiviert sich, Dialog öffnet passiv), **KEIN** Klick auf "Compute
+   Relations", stattdessen "Pick Pair" aktivieren und alle drei Kantenpaare interaktiv
+   erzeugen. Dann "Update Corners" klicken → ein Eckpunkt erscheint an der erwarteten
+   Raumecke; die drei interaktiven Kanten bleiben dabei unverändert (keine neuen/veränderten
+   Kanten).
+3. **P3 (R9h):** Auf derselben (oder einer neuen) Szene: "Compute Relations" ausführen bei
+   bereits vorhandener interaktiver Kante → die Eckpunkt-Berechnung berücksichtigt die
+   interaktive Kante (Eckpunkt erscheint auch dort, wo die Auto-Erkennung allein keine Kante
+   gefunden hätte); keine doppelte Auto-Kante für das interaktiv abgedeckte Paar; die
+   interaktive Kante bleibt unangetastet. Erneuter "Compute Relations"-Lauf ersetzt den
+   Auto-Kanten-/Eckpunktsatz deterministisch (keine Duplikate, keine Karteileichen).
+4. **P4 (R9g):** "Pick Pair" aktivieren, ersten Klick setzen (Anker/Highlight/Gummiband
+   sichtbar) → OHNE den Modus zu verlassen "Hide planes" anhaken → Flächen verschwinden,
+   Anker-Highlight (die eine noch sichtbare/gerade ausgeblendete Fläche) bleibt in seinem
+   Zustand korrekt nachvollziehbar → wieder ausschalten → Flächen zurück, Anker-Highlight
+   intakt → zweiten Klick auf die (jetzt wieder sichtbare) zweite Fläche → Kante entsteht wie
+   gewohnt.
+5. **P5 (R9j):** Szene mit einer Punktwolke, die eine ihrer Ebenen ALS GESCHWISTER (nicht als
+   Vorfahre) im Baum hat (typische SeededPlane-Szene) UND einer zweiten Wolke auf einer ganz
+   anderen Baum-Ebene (z. B. eine unabhängig geladene Wolke) → "Hide point clouds" anhaken →
+   BEIDE Wolken verschwinden; Kanten und Eckpunkt-Marker (magenta) bleiben sichtbar.
+6. **P6:** Beide Checkboxen ("Hide point clouds", "Hide planes") in verschiedenen
+   Reihenfolgen an-/ausschalten (z. B. erst Wolken, dann Flächen, dann Wolken wieder aus,
+   dann Flächen wieder aus; und umgekehrt) → keine Zustandsverklemmung, jede Checkbox stellt
+   exakt ihren eigenen Vorzustand wieder her, unabhängig von der anderen.
+7. **P7 (R9i):** Bei sichtbarem Dialog Leertaste drücken, während die 3D-Ansicht fokussiert
+   ist → Pick-Pair-Modus startet (Button-Text/-Optik wechselt, Statuszeile meldet es). Erneut
+   Leertaste → Modus endet (zweistufige ESC-Leiter-Semantik bleibt dabei unangetastet, siehe
+   P8). In eine Parameter-Spinbox klicken (Fokus dort) und Leertaste drücken → KEIN
+   Moduswechsel.
+8. **P8 (Regression):** Kein Auto-Compute beim Öffnen des Dialogs (R9c) weiterhin gültig;
+   R9d-Replace-Schutz (interaktive Kante übersteht "Compute Relations") weiterhin gültig
+   (siehe auch P3 oben); zweistufige ESC-Leiter (mit/ohne Anker) weiterhin wie gehabt;
+   Kamera-Rotation zwischen den beiden Pick-Pair-Klicks weiterhin uneingeschränkt möglich.
+
+### Nächster Schritt
+1. **Johannes führt die Prüfliste oben durch**, insbesondere P2 (Nur-manuell-Workflow) und
+   P3 (Auto+interaktive Eck-Union) als fachliche Kernnachweise dieser Session, sowie P1 zur
+   Klärung, ob B5 vollständig oder nur teilweise behoben ist.
+2. Bei Befunden: kleine Nachbesserungs-Tasks spezifizieren, nicht rückwirkend
+   R9f/R9h/R9g/R9j/R9i umschreiben. Falls P1 weiterhin fehlschlägt: Folgesession mit
+   echtem interaktivem Debugging (Logging, das ein Mensch beim Klicken beobachten kann)
+   statt weiterer Spekulation ohne GUI-Zugriff.
+3. Danach: R10 (Trimmen, Vorentscheidungen bereits in `projectPlan.md` festgehalten: Klick
+   1 = Zielfläche, Klick 2 = Schneidfläche, "Trim both"-Checkbox, sofortiges Trimmen,
+   Facet-Weg als Plan A) als nächster Meilenstein — noch nicht im Detail spezifiziert,
+   vorher neu planen. Backlog aus dem Meilenstein-3-Pivot (Makro-UIX, Hover-Highlight,
+   Gummiband-Strichelung) weiterhin offen.
