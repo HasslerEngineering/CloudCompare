@@ -59,9 +59,9 @@ protected slots:
 	void onInteractiveMouseMoved(int x, int y, Qt::MouseButtons buttons);
 	void onInteractiveWindowAboutToClose(ccGLWindowInterface* window);
 
-	//! R9e: "Hide point clouds" checkbox toggled -- hides/restores the clouds that contain
-	//! the currently selected planar candidates, so occluding cloud points stop blocking
-	//! plane picks (B1 finding). See collectObstructingClouds()/V5 in session-handoff.md.
+	//! R9e/R9j: "Hide point clouds" checkbox toggled -- hides/restores every non-plugin-owned
+	//! point cloud in the DB tree, so occluding cloud points stop blocking plane picks (B1
+	//! finding). See collectObstructingClouds()/V5 in session-handoff.md.
 	void onHidePointCloudsToggled(bool checked);
 
 	//! R9h: "Update Corners" button -- recomputes corner points from ALL edges (auto AND
@@ -150,8 +150,11 @@ private:
 	void updateOverlay(int cursorX, int cursorY);
 	void showOverlay(bool visible);
 
-	//! R9e: point clouds that (recursively) contain a currently selected planar candidate --
-	//! these are the clouds that can occlude that candidate during picking.
+	//! R9e/R9j: every ccPointCloud in the DB tree that could occlude a plane pick, EXCEPT
+	//! this plugin's own results (a whole "PlaneRelations.CollectionType==RelationResults"
+	//! subtree is skipped, not just individually-tagged nodes -- see R9j Befund). R9e's
+	//! original "only ancestor clouds of the current selection" heuristic missed sibling
+	//! clouds in practice; superseded by this DB-tree-wide scan.
 	std::vector<ccHObject*> collectObstructingClouds() const;
 	//! R9e: hides collectObstructingClouds(), remembering each cloud's prior visibility.
 	//! No-op if clouds are already hidden (avoids clobbering the remembered state on a

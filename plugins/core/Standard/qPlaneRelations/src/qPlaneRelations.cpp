@@ -895,25 +895,37 @@ std::vector<ccHObject*> qPlaneRelations::collectObstructingClouds() const
 	{
 		return clouds;
 	}
-
-	// R9e: "clouds that contain a planar candidate" -- walk each currently collectible
-	// planar entity's getParent() chain and pick up every point-cloud-kind ancestor found
-	// along the way (matches e.g. qRANSAC_SD's "Plane_0001" cloud-then-primitive structure,
-	// F1 fact in projectPlan.md). Reuses the exact same collection semantics as
-	// "Compute Relations" (PlanarEntityAdapter::collect()), applied to the live selection.
-	const std::vector<PlanarEntityAdapter::CollectedEntity> collected =
-	    PlanarEntityAdapter::collect(m_app->getSelectedEntities());
-
-	std::vector<ccHObject*> seen;
-	for (const PlanarEntityAdapter::CollectedEntity& item : collected)
+	ccHObject* dbRoot = m_app->dbRootObject();
+	if (!dbRoot)
 	{
-		for (ccHObject* node = item.entity ? item.entity->getParent() : nullptr; node != nullptr; node = node->getParent())
+		return clouds;
+	}
+
+	// R9j: every ccPointCloud in the ENTIRE DB tree can obstruct a pick, not just the
+	// ancestor clouds of the currently selected candidates (R9e's original heuristic missed
+	// sibling clouds -- e.g. a raw scan cloud sitting next to, not above, its SeededPlane
+	// result planes -- confirmed practice-relevant, see session-handoff.md). Excluded: this
+	// plugin's own results -- a whole "RelationResults" subtree is skipped without recursing
+	// into it at all, which covers corner-point markers (themselves ccPointClouds!) and every
+	// edge's own 2-point vertex cloud in one check, without needing per-node metadata lookups.
+	std::vector<ccHObject*> toVisit;
+	toVisit.push_back(dbRoot);
+	while (!toVisit.empty())
+	{
+		ccHObject* node = toVisit.back();
+		toVisit.pop_back();
+
+		if (node->getMetaData(kMetaCollectionType).toString() == QStringLiteral("RelationResults"))
 		{
-			if (node->isKindOf(CC_TYPES::POINT_CLOUD) && std::find(seen.begin(), seen.end(), node) == seen.end())
-			{
-				seen.push_back(node);
-				clouds.push_back(node);
-			}
+			continue; // skip this results root AND everything under it
+		}
+		if (node != dbRoot && node->isKindOf(CC_TYPES::POINT_CLOUD))
+		{
+			clouds.push_back(node);
+		}
+		for (unsigned i = 0; i < node->getChildrenNumber(); ++i)
+		{
+			toVisit.push_back(node->getChild(i));
 		}
 	}
 

@@ -1149,3 +1149,27 @@ erwarteten Geschwister-Fall). Motiviert R9j (Vorfahren-Heuristik ersetzt durch
   ausgeblendeten Punktwolken (V5-Fakt) — ein Klick auf eine (unsichtbare) Fläche geht damit
   ins Leere und löst die bereits bestehende Miss-Meldung aus. Laut Spec ausdrücklich
   akzeptiertes Verhalten, kein Bug.
+- **R9j (Hide-point-clouds erfasst alle Wolken):** Ersetzt die R9e-Vorfahren-Heuristik
+  (praxisrelevant als lückenhaft bestätigt, siehe Befund am Sessionanfang). `
+  collectObstructingClouds()` durchläuft jetzt den KOMPLETTEN DB-Baum ab `dbRootObject()`
+  (expliziter Stack statt Rekursion) und sammelt jede `isKindOf(CC_TYPES::POINT_CLOUD)`-
+  Entity, überspringt dabei aber jeden Knoten mit
+  `PlaneRelations.CollectionType=="RelationResults"` **samt seines gesamten Unterbaums**
+  (kein Abstieg hinein) — ein einziger Check pro Results-Root deckt damit sowohl die
+  Eckpunkt-Marker (selbst `ccPointCloud`s!) als auch jede Kanten-eigene 2-Punkt-
+  Vertex-Wolke ab, ohne pro Knoten einzeln nach `PlaneRelations.*`-Metadaten suchen zu
+  müssen. Merken/Restore-Mechanik (`hideObstructingClouds()`/`restoreObstructingClouds()`)
+  unverändert — nur die Kandidatenliste wurde ausgetauscht. Commit folgt.
+
+### Befunde (R9j)
+- **Ein einziger Metadaten-Check pro Teilbaum statt pro Knoten:** Da `PlaneRelations.
+  CollectionType=="RelationResults"` ausschließlich auf dem Results-Root selbst gesetzt wird
+  (nicht auf jedem Kind), reicht "beim Auftreffen auf einen solchen Knoten nicht in seine
+  Kinder absteigen" aus, um den gesamten Plugin-eigenen Unterbaum (Kanten, deren
+  Vertex-Wolken, Eckpunkt-Marker, den Interactive-Unterordner) zuverlässig zu überspringen —
+  keine Notwendigkeit, Eckpunkt-Marker einzeln an ihrem `.Type=="CornerPoint"` zu erkennen.
+- **Kein Bedarf, den `m_resultsRoot`-Komfort-Cache zu benutzen:** Die Traversierung braucht
+  keinen Bezug zu einem bestimmten Root — sie schließt PAUSCHAL jeden Knoten mit der
+  Results-Root-Metadatur aus, unabhängig davon, unter welchem Elternknoten er hängt (mehrere
+  gescopte Roots aus verschiedenen Szenen, R8, werden dadurch alle korrekt übersprungen, ohne
+  sie einzeln aufzählen zu müssen).
