@@ -12,6 +12,8 @@
 #include <QMainWindow>
 #include <QVariantMap>
 
+#include <algorithm>
+
 namespace
 {
 	constexpr int kPlaneRelationsMetadataSchemaVersion = 1;
@@ -196,19 +198,80 @@ ccPointCloud* qPlaneRelations::createCornerEntity(const CornerPoint& corner, con
 	return cloud;
 }
 
+ccHObject* qPlaneRelations::findCommonAncestor(const std::vector<ccHObject*>& entities) const
+{
+	ccHObject* fallback = m_app ? m_app->dbRootObject() : nullptr;
+	if (entities.empty())
+	{
+		return fallback;
+	}
+
+	auto ancestorChainRootFirst = [](ccHObject* entity) {
+		std::vector<ccHObject*> chain;
+		for (ccHObject* node = entity; node != nullptr; node = node->getParent())
+		{
+			chain.push_back(node);
+		}
+		std::reverse(chain.begin(), chain.end());
+		return chain;
+	};
+
+	std::vector<ccHObject*> lcaChain = ancestorChainRootFirst(entities.front());
+	for (size_t i = 1; i < entities.size() && !lcaChain.empty(); ++i)
+	{
+		const std::vector<ccHObject*> chain = ancestorChainRootFirst(entities[i]);
+		size_t commonLen = 0;
+		while (commonLen < lcaChain.size() && commonLen < chain.size() && lcaChain[commonLen] == chain[commonLen])
+		{
+			++commonLen;
+		}
+		lcaChain.resize(commonLen);
+	}
+
+	return lcaChain.empty() ? fallback : lcaChain.back();
+}
+
+ccHObject* qPlaneRelations::findExistingResultsRoot(ccHObject* parent) const
+{
+	if (!parent)
+	{
+		return nullptr;
+	}
+
+	for (unsigned i = 0; i < parent->getChildrenNumber(); ++i)
+	{
+		ccHObject* child = parent->getChild(i);
+		if (child && child->getMetaData(kMetaCollectionType).toString() == QStringLiteral("RelationResults"))
+		{
+			return child;
+		}
+	}
+
+	return nullptr;
+}
+
+void qPlaneRelations::attachResultsRoot(ccHObject* root, ccHObject* parent)
+{
+	if (!m_app || !root)
+	{
+		return;
+	}
+
+	// If the common ancestor is the DB root itself, addToDB()'s existing null-parent path
+	// already does the right thing -- only reparent explicitly for a "real" common ancestor
+	// deeper in the tree (see ccDBRoot::addElement() finding, projectPlan.md Abschnitt 3).
+	if (parent && parent != m_app->dbRootObject())
+	{
+		parent->addChild(root);
+	}
+	m_app->addToDB(root);
+}
+
 void qPlaneRelations::computeAndBuildResults(const RelationParams& params)
 {
 	if (!m_app)
 	{
 		return;
-	}
-
-	// Replace-Semantik: the previous run's results are removed before a new one is built;
-	// source entities are never touched.
-	if (m_resultsRoot)
-	{
-		m_app->removeFromDB(m_resultsRoot, true);
-		m_resultsRoot = nullptr;
 	}
 
 	const std::vector<PlanarEntityAdapter::CollectedEntity> collected =
@@ -231,6 +294,26 @@ void qPlaneRelations::computeAndBuildResults(const RelationParams& params)
 			m_dialog->setStatusMessage(tr("%1 entities collected -- need at least 2.").arg(collected.size()));
 		}
 		return;
+	}
+
+	// R8: results are scoped to the common ancestor of THIS run's source entities -- only a
+	// previous results root under that same ancestor is replaced (found via metadata, not via
+	// m_resultsRoot), so a run on a different cloud/scene doesn't wipe out unrelated results.
+	std::vector<ccHObject*> sourceEntities;
+	sourceEntities.reserve(collected.size());
+	for (const PlanarEntityAdapter::CollectedEntity& item : collected)
+	{
+		sourceEntities.push_back(item.entity);
+	}
+	ccHObject* commonParent = findCommonAncestor(sourceEntities);
+	ccHObject* oldRoot = findExistingResultsRoot(commonParent);
+	if (oldRoot)
+	{
+		m_app->removeFromDB(oldRoot, true);
+		if (oldRoot == m_resultsRoot)
+		{
+			m_resultsRoot = nullptr;
+		}
 	}
 
 	std::vector<PlanarSurface> surfaces;
@@ -309,7 +392,7 @@ void qPlaneRelations::computeAndBuildResults(const RelationParams& params)
 	rootMetadata[kMetaCornerCount] = cornerCount;
 	root->setMetaData(rootMetadata, true);
 
-	m_app->addToDB(root);
+	attachResultsRoot(root, commonParent);
 	m_resultsRoot = root;
 
 	// Status line wording per projectPlan.md Abschnitt 5/R4+R6: "N Entitaeten, M Paare,
