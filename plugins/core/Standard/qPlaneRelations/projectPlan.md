@@ -293,6 +293,12 @@ Verlängerung).
 bestehenden 9 M1-Testfälle bleiben grün; Negativ-Nachweis erbracht; keine qCC-/Qt-Includes
 im Engine-Code.
 
+**R5/R6-Abnahmestand (Teilbefund Johannes, 2026-07-04):** Eckpunkte werden in echten Szenen
+gefunden, Kantenverlängerung sichtbar korrekt. **ABER:** Überflüssige Eckpunkte an
+Linienkreuzungen jenseits eines bereits terminierenden Eckpunkts derselben Linie (Kandidat
+passiert Determinanten-, Topologie- und Abstands-Gate, aber es fehlt eine Ordnungsprüfung
+entlang der Linie). **R5/R6 bleiben "in Abnahme", nicht validiert** — motiviert R7.
+
 ### R6 — Ergebnis-Entitäten + Dialog (Meilenstein 2)
 1. Eckpunkte als Ergebnis-Entitäten unter dem `"Plane Relations"`-Root, flach neben den
    Kanten: pro Eckpunkt eine 1-Punkt-`ccPointCloud`, Name `"Corner <A> ∩ <B> ∩ <C>"`,
@@ -305,6 +311,54 @@ im Engine-Code.
    Replace-Semantik unverändert (Root wird als Ganzes ersetzt).
 **Akzeptanz:** Eckpunkte sichtbar und benannt, Kanten-Metadaten korrekt erweitert,
 Dialog-Controls wirken nachvollziehbar, Replace-Semantik weiterhin ohne Duplikate.
+
+### R7 — Abschattungs-Gate für Eckpunkte (RelationEngine, CC-frei) — ✅ ERLEDIGT (2026-07-04, Engine-Ebene automatisiert validiert, qCC-Abnahme aussstehend)
+**Motivation:** R5/R6-Praxisbefund (siehe oben) — Kandidaten jenseits eines bereits
+terminierenden Eckpunkts derselben Linie passierten Gates 1-3 unverändert und erzeugten
+überflüssige Eckpunkte/zu weite Verlängerungen.
+
+**Semantik: Gate 4, nach den bestehenden drei Gates (Determinante, Topologie, Abstand).**
+1. Kandidatenmenge = alle Eckpunkte, die Gates 1-3 passiert haben (fest, ein einziger Pass).
+2. Für jeden Kandidaten K und jedes Paar (X,Y) seines Tripels mit `hasEdge`: K auf den
+   Kantenparameter t der Paar-Linie projizieren (liegt konstruktionsbedingt exakt auf ihr).
+   K ist auf dieser Linie zulässig, wenn
+   a) t innerhalb des M1-geclippten Kantenintervalls liegt (T-Stoß-Fall, vgl. E8), ODER
+   b) K unter allen Kandidaten der festen Menge, die jenseits DESSELBEN Endes liegen, der
+      dem Kantenende nächstgelegene ist.
+3. K wird akzeptiert, wenn er auf JEDER seiner realen Kantenlinien zulässig ist (AND über
+   alle `hasEdge`-Paare des Tripels). Sonst verworfen ("abgeschattet").
+4. Bewusste M2-Vereinfachung (dokumentiert, nicht implementiert): Das Verwerfen eines
+   abgeschatteten Kandidaten könnte theoretisch einen dahinterliegenden freigeben — auf eine
+   Fixpunkt-Iteration wird verzichtet, bis ein realer Fall sie erzwingt.
+5. Stufe 2 (Kantenverlängerung) arbeitet unverändert, aber ausschließlich auf der
+   akzeptierten Menge nach Gate 4 — auch wenn `extendEdges=false` (Akzeptanz ist geometrische
+   Wahrheit, unabhängig von der Verlängerungs-Option).
+
+**Implementierung:** `RelationEngine::computeCornerPoints()`, neuer Block zwischen Stufe 1
+(Gates 1-3) und Stufe 2 (Extension). Pro Kantenpaar (aus derselben `relationByPair`-Lookup wie
+Gate 2) werden die referenzierenden Kandidaten nach "jenseits Start"/"jenseits Ende" gruppiert;
+je Gruppe überlebt nur der mit dem zum jeweiligen Ende nächstgelegenen `t`. Kandidaten
+innerhalb des Intervalls werden gar nicht gruppiert (immer zulässig auf dieser Linie). Ein
+`admissible`-Flag pro Kandidat startet `true` und wird nur auf `false` gesetzt — die AND-Regel
+über mehrere Kanten desselben Tripels ergibt sich daraus automatisch ohne Zusatzlogik.
+
+**Verbindliche neue Testfälle S1-S5 (siehe `test_relation_engine.cpp`, alle 19 bestehenden
+Testfälle bleiben grün, 24/24 gesamt):**
+- S1: Praxisbefund-Reproduktion — Kandidat P2 jenseits desselben Endes wie der näher liegende
+  akzeptierte Eckpunkt P1 wird verworfen, Kante verlängert exakt bis P1.
+- S2: Regression E7-Muster — Kandidaten jenseits BEIDER Enden werden unabhängig behandelt und
+  beide akzeptiert (Abschattung wirkt nur pro Ende).
+- S3: Regression E8-Muster — T-Stoß-Kandidat (Fall a) plus Kandidat jenseits eines Endes
+  (Fall b) auf derselben Linie: beide akzeptiert (Fall a schattet Fall b nicht ab).
+- S4: AND-Regel — ein auf Linie 1 zulässiger, aber auf Linie 2 (ebenfalls `hasEdge`)
+  abgeschatteter Kandidat wird verworfen.
+- S5: `extendEdges=false` — Gate 4 filtert die Eckpunkte trotzdem.
+
+**Negativ-Nachweis:** Gate 4 probeweise deaktiviert (`if (false)` um den neuen Block) →
+S1, S4, S5 schlagen korrekt fehl (21/24) → zurückgestellt, wieder 24/24 grün, dann committet.
+
+**Akzeptanz:** 24/24 Tests grün, Negativ-Nachweis erbracht, keine qCC-/Qt-Includes im
+Engine-Code, Release-Target grün.
 
 ### Später (nach Meilenstein 2, eigene Meilensteine)
 - Trimmen: Quell-Flächen an Kanten beschneiden (erzeugt ccFacet-artige Konturen).
