@@ -3,13 +3,17 @@
 #include "../include/FittedPlane.h"
 #include "../include/SeedRegion.h"
 
+#include <QAbstractSpinBox>
+#include <QApplication>
 #include <QCheckBox>
 #include <QCloseEvent>
 #include <QDoubleSpinBox>
 #include <QHeaderView>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QLineEdit>
 #include <QPushButton>
+#include <QShortcut>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QTableWidget>
@@ -45,6 +49,7 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 	, m_maxNormalAngleSpinBox(new QDoubleSpinBox(this))
 	, m_maxAreaSpinBox(new QDoubleSpinBox(this))
 	, m_seedTable(new QTableWidget(this))
+	, m_captureToggleShortcut(new QShortcut(QKeySequence(Qt::Key_Space), this))
 	, m_idleStatusMessage(tr("Ready."))
 {
 	setWindowTitle(tr("Seeded Plane Tool"));
@@ -167,6 +172,13 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 	connect(m_seedRadiusSpinBox, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, &SeededPlaneDialog::seedRadiusChanged);
 	connect(m_seedTable, &QTableWidget::itemSelectionChanged, this, &SeededPlaneDialog::updateRemoveButtonState);
 	connect(m_detailsToggleButton, &QToolButton::toggled, this, &SeededPlaneDialog::setDetailsExpanded);
+
+	// T23: fires regardless of whether the 3D view or the dialog itself has OS focus (same
+	// mechanism documented for qPlaneRelations R9i in AGENTS.md), guarded in the slot so it
+	// doesn't fire while an input widget in this dialog has focus and so it never fires while
+	// the dialog is hidden (the instance is kept around hidden between tool sessions).
+	m_captureToggleShortcut->setContext(Qt::ApplicationShortcut);
+	connect(m_captureToggleShortcut, &QShortcut::activated, this, &SeededPlaneDialog::onSpaceShortcutActivated);
 
 	setActiveCloudName(QString());
 	setCaptureMode(false);
@@ -335,6 +347,29 @@ void SeededPlaneDialog::onRemoveSeedClicked()
 void SeededPlaneDialog::updateRemoveButtonState()
 {
 	m_removeSeedButton->setEnabled(m_seedTable->currentRow() >= 0);
+}
+
+void SeededPlaneDialog::onSpaceShortcutActivated()
+{
+	if (!isVisible())
+	{
+		// The dialog instance is kept alive (hidden) between tool sessions (T19
+		// single-instance guard); an ApplicationShortcut must not fire while it's closed.
+		return;
+	}
+
+	QWidget* focused = QApplication::focusWidget();
+	if (focused
+		&& (qobject_cast<QAbstractSpinBox*>(focused)
+			|| qobject_cast<QLineEdit*>(focused)
+			|| m_seedTable->isAncestorOf(focused)))
+	{
+		// Space must keep its normal meaning (step/type a value, table navigation) while
+		// editing an input widget inside this dialog.
+		return;
+	}
+
+	emit captureSeedRequested();
 }
 
 void SeededPlaneDialog::setDetailsExpanded(bool expanded)

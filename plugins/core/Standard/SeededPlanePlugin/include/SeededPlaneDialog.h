@@ -12,6 +12,7 @@ class QCloseEvent;
 class QKeyEvent;
 class QDoubleSpinBox;
 class QSpinBox;
+class QShortcut;
 class QToolButton;
 class QWidget;
 
@@ -83,6 +84,10 @@ private:
 	void onRemoveSeedClicked();
 	void updateRemoveButtonState();
 	void setDetailsExpanded(bool expanded);
+	//! T23: Space toggles capture, exactly like clicking m_captureButton (same
+	//! captureSeedRequested() signal), except while an input widget (spinbox, table) has
+	//! focus, and only while the dialog is actually visible.
+	void onSpaceShortcutActivated();
 
 private:
 	QLabel* m_activeCloudLabel;
@@ -107,5 +112,6 @@ private:
 	QDoubleSpinBox* m_maxNormalAngleSpinBox;
 	QDoubleSpinBox* m_maxAreaSpinBox;
 	QTableWidget* m_seedTable;
+	QShortcut* m_captureToggleShortcut;
 	QString m_idleStatusMessage;
 };
