@@ -560,3 +560,170 @@ ausführen.
    rückwirkend R5-R7 umschreiben.
 3. Danach: nächste Schritte laut `projectPlan.md` Abschnitt 5 "Später" (Trimmen,
    CAD-Export, RelationGraph-Persistenz) — noch nicht spezifiziert, vorher neu planen.
+
+---
+
+## Eintrag 2026-07-04 — Batch-Session: R8 → R9 (Beginn Meilenstein 3, interaktiver Klick-Move-Klick-Verschnitt)
+
+**Wichtig:** R5–R7 wurden von Johannes zwischenzeitlich vollständig in qCC abgenommen (siehe
+Doku-Commit dieser Session). Aus derselben Abnahme kam der R8-Befund (globale statt
+gescopte Replace-Semantik). Diese Session behebt R8 und beginnt Meilenstein 3 (R9) mit dem
+in der vorigen Recherche-Session festgelegten Klick-Move-Klick-Entwurf statt der
+ursprünglich erwogenen Leica-Press-Drag-Geste. **Manuelle qCC-Abnahme von R8/R9 steht
+komplett aus** — siehe Prüfliste unten.
+
+### Erledigt
+- **Schritt 0 (Doku):** R7 als in qCC validiert markiert (R5–R7 komplett validiert), neuer
+  Abnahme-Befund dokumentiert (globale Replace-Semantik → R8). Strategischer Pivot
+  Meilenstein 3 (Klick-Move-Klick statt Leica-Press-Drag) in Abschnitt 1/5 dokumentiert,
+  inkl. geparkter/entfallener Punkte (Makro-UIX-Backlog, Force-Edge-per-Rechtsklick entfällt,
+  Hover-Highlight-Backlog). F6–F10-Interaktionsrecherche als Faktentabelle in Abschnitt 3
+  übernommen. `AGENTS.md` um die SeededPlane-T16/T17-Fakten (Klick-vs-Drag,
+  ESC-Leiter, `QDialog`-ESC-Override) als repo-weite Fakten ergänzt, gegen den tatsächlichen
+  `SeededPlanePlugin`-/`SeededPlaneDialog`-Code verifiziert (nicht blind übernommen). Repo-Root
+  `projectPlan.md`: Backlog-Eintrag T22 (Polygon-Kontur als SeededPlane-Ergebnisformat)
+  geparkt. Commit `b09ce7e5`.
+- **R8 (Results-Root-Scoping):** `qPlaneRelations::computeAndBuildResults()` hängt
+  `"Plane Relations"` jetzt unter den tiefsten gemeinsamen Vorfahren (`findCommonAncestor()`,
+  eigene `getParent()`-Ketten-LCA-Berechnung) der Lauf-Quellentitäten ein (Fallback DB-Root),
+  und ersetzt nur einen unter DIESEM Knoten gefundenen früheren Root
+  (`findExistingResultsRoot()`, über `PlaneRelations.CollectionType`-Metadaten, nicht über
+  den `m_resultsRoot`-Pointer). Anhängen selbst nutzt `ccDBRoot::addElement()`s
+  Parent-respektierendes Verhalten (`parent->addChild()` vor `addToDB()` — siehe F6-F10-Fund
+  in Abschnitt 3), kein Bypass von `addToDB()` nötig. `m_resultsRoot` bleibt nur
+  Komfort-Cache. Als Nebeneffekt: eine Selektion mit < 2 Entitäten löscht jetzt keinen
+  bestehenden Root mehr (vorher unbedingt vor der Zählprüfung entfernt) — das war Teil
+  desselben Scoping-Bugs, keine separate Task. Commit `d7ea3ba`.
+- **R9a (RelationEngine: erzwungene Kante):** Neue `RelationEngine::computeForcedEdge(a, b,
+  params)`: Intervall = Vereinigung der Vertex-Projektionen beider Boundaries (kein
+  Nähe-Gate, kein Intervall-Schnitt) — Kante überspannt beide Flächen inkl. Lücke.
+  `PlaneRelation` trägt neu `forced`; neuer `ForcedEdgeReason`/`ForcedEdgeResult` für
+  unterscheidbares Scheitern (parallel/koplanar). 4 neue Testfälle FE1–FE4 (Superset-Nachweis
+  gegen M1-Clipping, Lücken-Überspannung, Parallel-Fall, Toleranz-Positiv/Negativ-Paar als
+  Negativ-Nachweis), alle 24 bestehenden Tests unverändert grün (28/28 gesamt). Bewusst
+  **keine** Refaktorierung von `computePairRelation()` (kleine Code-Duplikation der
+  Linien-Berechnung in Kauf genommen, um validierten/getesteten Code nicht anzufassen — siehe
+  Befunde). Commit `e57295c7`.
+- **R9b (Interaktiver Modus):** `PlaneRelationsDialog` erhält Button "Pick Pair (Esc)"
+  (Text/Optik über `setPickPairActive()` extern gesteuert, kein `QPushButton::setCheckable`,
+  wegen der zweistufigen ESC-artigen Klick-Semantik). `qPlaneRelations` implementiert
+  `ccPickingListener` und meldet sich bei `ccPickingHub` an (`POINT_OR_TRIANGLE_PICKING`,
+  exklusiv) statt selbst `startPicking()` aufzurufen (siehe Befunde — API ist `protected`).
+  Klick 1 auf eine Plane/Facet setzt den Anker (`setTempColor`-Highlight, gemerkter
+  3D-Punkt), erzeugt ein 2D-Gummiband + kleinen quadratischen Ankermarker (beides
+  `ccPolyline`, `set2DMode(true)`+`setForeground(true)`, fensterlokal via `addToOwnDB`),
+  aktualisiert bei jedem `mouseMoved` ohne gedrückte Taste (Reprojektion des Ankers via
+  `camera.project()`, bleibt bei Rotation zwischen den Klicks korrekt verankert). Klick 2 auf
+  eine andere Plane/Facet berechnet `computeForcedEdge()` und hängt das Ergebnis additiv
+  unter den R8-gescopten Results-Root (`.Type="InteractiveEdge"`, `.Forced=true`); bei
+  parallelem Paar/Fehlklick nur Statuszeilen-Feedback, Anker bleibt bei Fehlklick bestehen.
+  Nach jeder abgeschlossenen Geste (Erfolg oder parallel) volle Rücksetzung
+  (Highlights/Overlay), Modus bleibt aktiv. ESC-Leiter zweistufig (Anker vorhanden → nur
+  Geste abbrechen; kein Anker → Modus beenden), ebenso beim erneuten Button-Klick und beim
+  Dialog-Schließen (eigener `closeEvent()`-Override mit `aboutToCloseWhileActive()`-Signal).
+  `PlanarEntityAdapter::fromEntity()` neu (Single-Entity-Dispatch `ccPlane`/`ccFacet`) für den
+  Pick-Pfad. Commit `fc723d7f`.
+
+### Automatisch validiert
+- Nach R8: `qPlaneRelations`-Release-Target grün gebaut.
+- R9a: `qPlaneRelationsTests.exe` 28/28 grün (24 bestehende + 4 neue FE1-FE4); kein
+  Negativ-Nachweis-Sonderlauf nötig, da FE4 selbst ein Toleranz-Positiv/Negativ-Paar ist
+  (Muster wie M1-Testfall 3).
+- R9b: `qPlaneRelations`-Release-Target grün gebaut (inkl. `ccPickingHub`-Anbindung);
+  `qPlaneRelationsTests.exe` erneut 28/28 (Regressionscheck, R9b rührt die Engine nicht an).
+
+### Nicht automatisch validiert
+- **Komplette manuelle qCC-Validierung von R8/R9 steht aus** — insbesondere die 3D-Interaktion
+  (Picking, Highlight, Gummiband, ESC-Leiter) wurde nur im Code, nie in qCC geklickt. Siehe
+  Prüfliste unten.
+- Kein `cmake --install` in dieser Session ausgeführt; Johannes muss vor der Abnahme
+  installieren.
+- Kein Test für den Fall "Nutzer wechselt während der Geste das aktive MDI-Fenster" (siehe
+  Befunde) — bewusst nicht abgedeckt, kein Repo-Vorbild für dieses Verhalten gefunden.
+
+### Befunde
+- **`ccGLWindowInterface::startPicking()`/`PickingParameters` sind `protected`** — die
+  ursprüngliche F6-Recherche-Annahme "Plugins können on-demand `startPicking()` aufrufen" war
+  falsch (nicht erneut recherchieren: jetzt verifiziert per Compilerfehler). Der einzige
+  Plugin-Weg ist `ccPickingHub::addListener()` + `ccPickingListener::onItemPicked()`. Bonus:
+  das Fenster diskriminiert Klick-vs-Drag für den Pick-Vorgang bereits intern
+  (`doPicking()` läuft nur bei `!mouseHasMoved`) — die T16-Press/Drag/Release-Logik musste
+  für R9 dadurch NICHT manuell nachgebaut werden, nur `INTERACT_SIG_MOUSE_MOVED` für das
+  Gummiband war zusätzlich nötig. Ursprünglich geschriebener Code mit eigener
+  `m_pendingClick`/`startDragDistance()`-Diskriminierung wurde wieder entfernt, nachdem der
+  Compilerfehler den `protected`-Zugriff aufdeckte.
+- **`addToOwnDB()`s Default (`noDependency=true`) löscht beim Entfernen nicht automatisch** —
+  anders als `ccHObject::addChild()`s Default. Eigene Overlay-Entities (Gummiband,
+  Ankermarker) müssen nach `removeFromOwnDB()` explizit `delete`t werden, sonst Speicherleck.
+- **`ccPolyline::setTempColor()` funktioniert direkt für 2D-Overlay-Linien** (kein
+  `setColor`+`showColors()`-Paar wie bei `ccPointCloud`-Markern in R5/R6) — bestätigt die
+  F8/F9-Recherche am tatsächlich geschriebenen Code.
+- **R8 hat einen Nebeneffekt-Fix mitgebracht:** Die alte Reihenfolge (Root immer zuerst
+  entfernen, dann erst die Mindestanzahl prüfen) löschte einen gültigen Root auch bei einer
+  Fehlbedienung (< 2 Entitäten selektiert). Die neue, scope-abhängige Reihenfolge (erst
+  sammeln, dann scope-abhängig ersetzen) behebt das nebenbei — dokumentiert, nicht als
+  eigene Task nachgezogen, da untrennbar vom R8-Umbau.
+- **Bewusst keine Refaktorierung von `computePairRelation()` für R9a:** Die
+  Linien-Berechnung (Normalen, Winkel, Kreuzprodukt, 2×2-System) ist in `computeForcedEdge()`
+  dupliziert statt in eine gemeinsame Hilfsfunktion ausgelagert — Risikoabwägung zugunsten
+  des bereits validierten, 24-fach getesteten `computePairRelation()`-Pfads (Regel "kleine,
+  reversible Änderungen"). Bei einer künftigen R10+-Session kann das nachgezogen werden, falls
+  ein dritter Verwender denselben Code braucht.
+
+### Offen
+- **Komplette manuelle qCC-Abnahme von R8/R9** (siehe Prüfliste unten), höchste Priorität.
+- MDI-Fensterwechsel während einer aktiven Geste (siehe Befunde) — kein bekannter Bug, nur
+  ungetestet/nicht spezifiziert.
+- Backlog aus dem Meilenstein-3-Pivot (Makro-UIX, Hover-Highlight während der Move-Phase,
+  Strichelung des Gummibands mangels `GL_LINE_STIPPLE`) — bewusst zurückgestellt, siehe
+  `projectPlan.md` Abschnitt 1/5.
+
+### Gesammelte manuelle qCC-Prüfliste für Johannes (R8 + R9, Meilenstein 3)
+
+Vorher: `cmake --install C:\AI\CloudCompare\CloudCompare-build --config Release`
+ausführen.
+
+**R8 (Scoping):**
+1. Lauf ("Compute Relations") auf Flächen von Wolke A, dann auf Flächen von Wolke B (beide
+   Wolken gleichzeitig in der Szene) → beide `"Plane Relations"`-Roots koexistieren im Baum,
+   je unter ihrer Wolke sichtbar.
+2. Erneuter Lauf auf B (Selektion unverändert) → nur Bs Root wird ersetzt, As Root bleibt
+   unangetastet. Umgekehrt für A.
+
+**R9 (Interaktiver Modus):**
+3. **Kernnachweis:** Dialog öffnen, "Pick Pair (Esc)" klicken (Button-Text/-Optik ändert
+   sich) → Klick auf Fläche 1 (Highlight + Ankermarker + Gummiband erscheinen) → **Wolke
+   frei rotieren/zoomen/pan** → Gummiband bleibt sichtbar korrekt am Anker verankert →
+   Klick auf Fläche 2 → Kante erscheint sofort, überspannt sichtbar beide Flächen inkl.
+   etwaiger Lücke; Highlights/Marker/Band verschwinden; Modus bleibt aktiv (Button-Text
+   weiterhin "aktiv"); nächstes Paar ist ohne erneuten Button-Klick pickbar.
+4. Ein Rotations-Drag, der auf einer Fläche STARTET (Maustaste auf der Fläche drücken,
+   ziehen, loslassen) darf KEINEN Anker setzen (nur ein echter Klick ohne Bewegung zählt).
+5. Klick ins Leere (vor und nach dem ersten Anker) → verständliche Statuszeilen-Meldung,
+   kein Overlay-Rest, Anker bleibt (falls schon gesetzt) bestehen.
+6. Klick erneut auf dieselbe Fläche A als "zweiter" Klick → Statuszeile weist darauf hin,
+   Anker bleibt bestehen.
+7. Paralleles/koplanares Flächenpaar als Klick 1+2 → Statuszeile nennt den Grund, keine
+   Kante, Geste wird trotzdem zurückgesetzt (Modus bleibt aktiv, Anker weg).
+8. **ESC-Leiter:** Mit gesetztem Anker ESC drücken → nur die Geste bricht ab (Highlight/
+   Marker/Band weg), Button zeigt weiterhin "aktiv". Erneut ESC (ohne Anker) → Modus endet
+   vollständig (Button zurück auf "Pick Pair (Esc)"), Rotation/Pan/Zoom unverändert nutzbar.
+9. Dialog währed aktiver Geste (Anker gesetzt) per Fenster-X schließen → kein Zustandsleck
+   (kein verwaistes Overlay im Baum/3D-Fenster, erneutes Öffnen des Dialogs funktioniert
+   sauber).
+10. **Additive Kanten + Makro-Zusammenspiel:** Mehrere interaktive Kanten hintereinander auf
+    derselben Wolke erzeugen → alle bleiben nebeneinander im selben Root (keine ersetzt die
+    vorherige). Anschließend "Compute Relations" (Makro-Lauf) auf derselben Selektion →
+    räumt den kompletten Root (inkl. aller interaktiven Kanten) ab und baut neu auf.
+11. Regression: SeededPlane/qRANSAC-Nutzung sowie der bestehende Makro-Dialog (Tabelle,
+    Toleranzen, Eckpunkte) funktionieren weiterhin unverändert.
+
+### Nächster Schritt
+1. **Johannes führt die R8/R9-Prüfliste oben durch**, insbesondere Punkt 3 (Kernnachweis
+   Rotation zwischen den Klicks) und Punkt 8 (ESC-Leiter) als fachliche Kernnachweise für
+   Meilenstein 3.
+2. Bei Befunden: kleine Nachbesserungs-Tasks (R10, …) spezifizieren, nicht rückwirkend
+   R8/R9 umschreiben.
+3. Danach: Backlog aus dem Meilenstein-3-Pivot (Makro-UIX, Hover-Highlight, Gummiband-
+   Strichelung) sowie `projectPlan.md` Abschnitt 5 "Später" (Trimmen/Facet-Erzeugung,
+   CAD-Export, RelationGraph-Persistenz) — noch nicht spezifiziert, vorher neu planen.

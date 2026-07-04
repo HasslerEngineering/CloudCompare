@@ -143,6 +143,17 @@ Bearbeitung der Quell-Entitäten.
 | `ccFacet` aus fertigem Polygon | Nicht direkt konstruierbar (`Create()` erzwingt Hüllenberechnung; `m_planeEquation` ohne public Setter) — relevant erst für R10 (Trimmen/Facet-Erzeugung), nicht für R9. `ccPlane::setXWidth/setYWidth(autoUpdate=true)` aktualisiert die Darstellung selbstständig. | `ccFacet.cpp:137-238`; `ccPlane.h:84-97`; `ccGenericPrimitive.cpp:226-235` |
 | Results-Root unter beliebigem Baumknoten (R8-Mechanik) | `ccDBRoot::addElement()` reparentet NUR, wenn `object->getParent() == nullptr`; ist der Parent vor `m_app->addToDB(obj)` bereits per `parent->addChild(obj)` gesetzt, fügt `addElement()` das Objekt korrekt (mit `beginInsertRows`/`endInsertRows`) unter diesem Parent in den DB-Baum ein, statt es an die Wurzel zu hängen. Kein anderes Plugin im Repo nutzt dieses Muster (qRANSAC_SD baut seine Ergebnisgruppe komplett unparented und hängt sie erst am Ende per `addToDB()` an die Wurzel) — verifiziert direkt am Framework-Code, kein Analogieschluss. | `ccDBRoot.cpp:375-418` (`addElement`); Gegenbeispiel `qRANSAC_SD.cpp:317,878-939` |
 
+### Implementierungsbefunde R8/R9 (2026-07-04, nicht erneut recherchieren)
+
+| Frage | Antwort | Beleg |
+|---|---|---|
+| LCA-Berechnung ohne Baum-Utility | Kein fertiger "lowest common ancestor"-Helfer in `ccHObject`/qCC_db — pro Entität die `getParent()`-Kette bis zur Wurzel sammeln, umkehren (wurzel-zuerst) und die Ketten von vorne paarweise vergleichen, bis sie divergieren. Fallback `m_app->dbRootObject()` bei leerer Menge oder Divergenz direkt an der Wurzel. | `qPlaneRelations.cpp::findCommonAncestor` |
+| Replace-Erkennung über Metadaten statt Pointer | `findExistingResultsRoot()` iteriert die direkten Kinder des LCA-Knotens und prüft `PlaneRelations.CollectionType=="RelationResults"` — funktioniert unabhängig davon, ob `m_resultsRoot` (Komfort-Cache) noch gültig ist oder durch einen anderen Lauf/Session-Neustart veraltet wäre. | `qPlaneRelations.cpp::findExistingResultsRoot` |
+| `ccPickingHub` statt manueller Klick-Erkennung für R9 | `ccGLWindowInterface::startPicking()`/`PickingParameters` sind **protected** — Plugins können sie nicht direkt aufrufen (Korrektur der ursprünglichen F6-Annahme). Der einzige Plugin-Weg ist `ccPickingHub::addListener(this, exclusive, autoStart, mode)` + `ccPickingListener::onItemPicked()`. Bonus: das Fenster diskriminiert Klick-vs-Drag bereits intern (`doPicking()` läuft nur bei `!mouseHasMoved`), wodurch die T16-Press/Drag/Release-Logik für den Bildaufbau-Teil (Rotation) nicht mehr manuell nachgebaut werden muss — nur `INTERACT_SIG_MOUSE_MOVED` wird für das Gummiband zusätzlich benötigt. | `ccGLWindowInterface.h:1101-1133` (protected); `ccPickingHub.h:60-63`; `ccGLWindowInterface.cpp:6041-6050,6777-6792` (`doPicking`/`mouseHasMoved`-Gate) |
+| Voraussetzung für `ccPickingHub`-Picking | `ccGui::ParamStruct::singleClickPicking` (Default `true`) steuert, ob ein Klick überhaupt einen deferred Pick auslöst — dieselbe Abhängigkeit gilt für alle bereits produktiven Picking-Tools (qCompass, Point-Pair-Registration) und wird hier nicht gesondert behandelt. | `ccGuiParameters.cpp:114` |
+| `ccPolyline::setTempColor()` für 2D-Overlay-Entities | Funktioniert direkt (kein `setColor`+`showColors` nötig, siehe F8/F9-Fakten) — im Gegensatz zur `ccPointCloud`-Eckpunktmarker-Historie aus R5/R6. | `ccPolyline.cpp:222-223` (`isColorOverridden()`-Pfad in `drawMeOnly`) |
+| `addToOwnDB()`-Default löscht beim Entfernen NICHT automatisch | `addToOwnDB(obj, noDependency=true)` hängt mit `DP_NONE` (nicht `DP_PARENT_OF_OTHER`) an — `removeFromOwnDB()` entfernt nur, löscht aber nicht. Eigens erzeugte Overlay-Entities (Gummiband, Ankermarker) müssen nach `removeFromOwnDB()` explizit `delete`t werden (kaskadiert über die normale `addChild()`-Default-Lösch-Semantik auf die Vertex-Wolken). | `ccGLWindowInterface.cpp:1222-1247` |
+
 ## 4. Architektur (entschieden)
 
 ```
@@ -405,7 +416,7 @@ S1, S4, S5 schlagen korrekt fehl (21/24) → zurückgestellt, wieder 24/24 grün
 **Akzeptanz:** 24/24 Tests grün, Negativ-Nachweis erbracht, keine qCC-/Qt-Includes im
 Engine-Code, Release-Target grün.
 
-### R8 — Results-Root-Scoping (Fix des Abnahme-Befunds)
+### R8 — Results-Root-Scoping (Fix des Abnahme-Befunds) — ✅ ERLEDIGT (2026-07-04, automatisiert/Build validiert, qCC-Abnahme aussstehend)
 **Semantik:** Der Results-Root wird unter dem gemeinsamen Eltern-Knoten aller Quell-
 Entitäten des Laufs eingehängt (tiefster gemeinsamer Vorfahre im DB-Baum via `getParent()`-
 Kette; Fallback DB-Root bei szenenübergreifender Selektion oder leerer Eingabe). Ersetzt
@@ -418,7 +429,7 @@ Parent-Respekt).
 Roots koexistieren (je unter ihrer Wolke); erneuter Lauf auf B ersetzt nur Bs Root,
 erneuter Lauf auf A nur As. Interaktive Kanten (R9) folgen derselben Regel.
 
-### R9 — Interaktiver Modus: Klick-Move-Klick → erzwungene Kante (Meilenstein 3)
+### R9 — Interaktiver Modus: Klick-Move-Klick → erzwungene Kante (Meilenstein 3) — ✅ ERLEDIGT (2026-07-04, R9a testautomatisiert/28/28 grün, R9b Build grün, qCC-Abnahme aussstehend)
 **Engine (R9a, CC-frei):** `RelationEngine::computeForcedEdge(A, B, params)` — für
 nicht-parallele Paare Schnittgerade wie gehabt, aber Intervall = Vereinigung der
 Vertex-Projektionen beider Boundaries (kein Nähe-Gate, kein Schnitt der Intervalle) — die
