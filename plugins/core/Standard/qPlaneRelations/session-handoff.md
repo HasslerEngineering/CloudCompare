@@ -1108,3 +1108,44 @@ erwarteten Geschwister-Fall). Motiviert R9j (Vorfahren-Heuristik ersetzt durch
   erstmals auf eine `ccPolyline` selbst angewendet statt auf eine `ccPointCloud`.
 - **`CC_TYPES::POLY_LINE`, nicht `POLYLINE`** — Tippfehler beim ersten Versuch vom Compiler
   abgefangen (`ccObject.h`: `POLY_LINE = HIERARCHY_OBJECT | CC_POLYLINE_BIT`).
+- **R9g (Sichtbarkeits-Toggle für planare Flächen, B6):** Neue Checkbox "Hide planes"
+  (`PlaneRelationsDialog::hidePlanesToggled`-Signal, `setHidePlanesChecked()` zum
+  Zurücksetzen ohne Signal-Rückkopplung). `qPlaneRelations`: `collectPlanarCandidates()`
+  liefert direkt die aktuell kollektierten planaren Kandidaten-Entities (dieselbe
+  Sammel-Semantik wie Compute Relations/"Hide point clouds", aber ohne den
+  Vorfahren-Aufstieg — hier sind die Entities selbst das Ziel). `hidePlanarCandidates()`/
+  `restorePlanarCandidates()` sind strukturell identisch zu
+  `hideObstructingClouds()`/`restoreObstructingClouds()` (eigene Merkliste
+  `m_hiddenPlanesPreviousVisibility`, No-op bei bereits Gemerktem, exakter Restore).
+  **Bewusst ANDERS als "Hide point clouds": NICHT in `stopInteractiveMode()` eingehängt** —
+  die Spec nennt als Restore-Auslöser nur "Abwählen der Checkbox, Dialog-Schließen", explizit
+  NICHT Modus-Ende/ESC (B6: "auch MITTEN im Pick-Pair-Modus... weitermachen" — die Sichtbarkeit
+  soll die Geste/den Modus überleben). Restore-Hook sitzt daher nur in
+  `onHidePlanesToggled(false)` und `onDialogClosingWhileActive()` (Letzteres jetzt
+  unbedingt, nicht nur bei aktivem Modus — bereits derselbe Umbau wie für Punktwolken in
+  R9e). Commit folgt.
+
+### Befunde (R9g)
+- **Anker-Highlight übersteht das Ausblenden/Wiedereinblenden ohne Zusatzcode, per
+  Code-Nachweis (nicht angenommen):** `ccHObject::draw()` (`ccHObject.cpp:750-810`, bereits
+  im R9c/V2-Fund zitiert) prüft `m_visible` und die Temp-Color-/Selektions-Flags als
+  UNABHÄNGIGE Bedingungen (`drawInThisContext`, `m_selected`, `isColorOverridden()`-Pfad in
+  der jeweiligen `drawMeOnly()`); `ccDrawableObject::setVisible()`
+  (`ccDrawableObject.h:57-60`) berührt ausschließlich `m_visible`, nie
+  `m_tempColor`/`m_colorIsOverridden`. Ein per `setTempColor()`/`enableTempColor(true)`
+  markierter Anker (siehe `setAnchor()`) bleibt daher beim Ausblenden intern markiert und
+  zeichnet nach dem Wiedereinblenden automatisch wieder korrekt — keine zusätzliche
+  Wiederherstellungslogik nötig oder eingebaut (vermeidet toten/redundanten Code).
+- **Keine Doppel-Verklemmen-Gefahr zwischen den beiden Hide-Checkboxen:** Die von
+  `collectPlanarCandidates()` gelieferten Entities sind `ccPlane`/`ccFacet`-Instanzen
+  (`CC_TYPES::PLANE`/`FACET`), die von `collectObstructingClouds()` gelieferten sind
+  `ccPointCloud`-Vorfahren (`CC_TYPES::POINT_CLOUD`) DIESER Entities — strukturell disjunkte
+  Typen/Objektidentitäten in CloudCompares Klassenhierarchie (ein `ccPlane` ist nie
+  `isKindOf(POINT_CLOUD)` und umgekehrt), die beiden Merklisten können sich also nie
+  denselben Zeiger teilen. Gilt unverändert auch nach der R9j-Erweiterung von
+  `collectObstructingClouds()` (siehe unten) auf "alle Wolken im Baum".
+- **Bewusst kein automatisches "beim Picken sichtbar machen"**: Ist eine Fläche über "Hide
+  planes" ausgeblendet, greift beim Pick-Versuch dieselbe `isDisplayedIn()`-Sperre wie bei
+  ausgeblendeten Punktwolken (V5-Fakt) — ein Klick auf eine (unsichtbare) Fläche geht damit
+  ins Leere und löst die bereits bestehende Miss-Meldung aus. Laut Spec ausdrücklich
+  akzeptiertes Verhalten, kein Bug.

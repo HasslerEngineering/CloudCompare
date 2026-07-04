@@ -159,6 +159,7 @@ void qPlaneRelations::doAction()
 		connect(m_dialog, &PlaneRelationsDialog::pickPairButtonClicked, this, &qPlaneRelations::onPickPairButtonClicked);
 		connect(m_dialog, &PlaneRelationsDialog::aboutToCloseWhileActive, this, &qPlaneRelations::onDialogClosingWhileActive);
 		connect(m_dialog, &PlaneRelationsDialog::hidePointCloudsToggled, this, &qPlaneRelations::onHidePointCloudsToggled);
+		connect(m_dialog, &PlaneRelationsDialog::hidePlanesToggled, this, &qPlaneRelations::onHidePlanesToggled);
 		connect(m_dialog, &PlaneRelationsDialog::updateCornersRequested, this, &qPlaneRelations::onUpdateCornersRequested);
 	}
 
@@ -973,6 +974,85 @@ void qPlaneRelations::onHidePointCloudsToggled(bool checked)
 	}
 }
 
+std::vector<ccHObject*> qPlaneRelations::collectPlanarCandidates() const
+{
+	std::vector<ccHObject*> entities;
+	if (!m_app)
+	{
+		return entities;
+	}
+
+	const std::vector<PlanarEntityAdapter::CollectedEntity> collected =
+	    PlanarEntityAdapter::collect(m_app->getSelectedEntities());
+	entities.reserve(collected.size());
+	for (const PlanarEntityAdapter::CollectedEntity& item : collected)
+	{
+		entities.push_back(item.entity);
+	}
+	return entities;
+}
+
+void qPlaneRelations::hidePlanarCandidates()
+{
+	if (!m_hiddenPlanesPreviousVisibility.empty())
+	{
+		// Already hidden -- don't clobber the remembered pre-hide state.
+		return;
+	}
+
+	for (ccHObject* entity : collectPlanarCandidates())
+	{
+		m_hiddenPlanesPreviousVisibility.emplace_back(entity, entity->isVisible());
+		entity->setVisible(false);
+	}
+
+	if (m_app && !m_hiddenPlanesPreviousVisibility.empty())
+	{
+		m_app->redrawAll(false);
+	}
+}
+
+void qPlaneRelations::restorePlanarCandidates()
+{
+	if (m_hiddenPlanesPreviousVisibility.empty())
+	{
+		return;
+	}
+
+	for (const std::pair<ccHObject*, bool>& entry : m_hiddenPlanesPreviousVisibility)
+	{
+		if (entry.first)
+		{
+			entry.first->setVisible(entry.second);
+		}
+	}
+	m_hiddenPlanesPreviousVisibility.clear();
+
+	if (m_app)
+	{
+		m_app->redrawAll(false);
+	}
+}
+
+void qPlaneRelations::onHidePlanesToggled(bool checked)
+{
+	// R9g/B6: deliberately independent of the interactive mode's lifecycle -- unlike "Hide
+	// point clouds", NOT restored by stopInteractiveMode()/ESC (see PlaneRelationsDialog::
+	// hidePlanesToggled doc comment and session-handoff.md R9g Befunde). A hidden planar
+	// candidate keeps any prior setTempColor()/enableTempColor() anchor highlight untouched
+	// -- setVisible() and the temp-color flags are independent in ccDrawableObject, so the
+	// highlight reappears automatically once visibility is restored (verified by reading
+	// ccHObject::draw()/ccDrawableObject.h, not just assumed -- see V-finding in the handoff).
+	if (checked)
+	{
+		hidePlanarCandidates();
+	}
+	else
+	{
+		restorePlanarCandidates();
+	}
+}
+
 void qPlaneRelations::cancelCurrentGesture()
 {
 	if (m_anchorEntity)
@@ -1156,9 +1236,13 @@ void qPlaneRelations::onDialogClosingWhileActive()
 	// interactive mode not (or no longer) active -- closing the dialog is also a
 	// "mode end" per the R9e acceptance criteria.
 	restoreObstructingClouds();
+	// R9g: "Hide planes" is independent of the interactive mode (see onHidePlanesToggled()),
+	// but closing the dialog entirely is still one of its two documented restore triggers.
+	restorePlanarCandidates();
 	if (m_dialog)
 	{
 		m_dialog->setHidePointCloudsChecked(false);
+		m_dialog->setHidePlanesChecked(false);
 	}
 }
 

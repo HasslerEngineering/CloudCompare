@@ -54,6 +54,11 @@ public:
 	//! (used when qPlaneRelations restores cloud visibility on its own, e.g. mode teardown).
 	void setHidePointCloudsChecked(bool checked);
 
+	//! R9g: forces the "Hide planes" checkbox back to unchecked without emitting
+	//! hidePlanesToggled (used when qPlaneRelations restores plane visibility on its own,
+	//! e.g. dialog close).
+	void setHidePlanesChecked(bool checked);
+
 signals:
 	void computeRequested();
 	//! R9h: "Update Corners" button clicked.
@@ -66,6 +71,10 @@ signals:
 	void aboutToCloseWhileActive();
 	//! R9e: "Hide point clouds" checkbox toggled by the user.
 	void hidePointCloudsToggled(bool checked);
+	//! R9g: "Hide planes" checkbox toggled by the user. Deliberately independent of the
+	//! interactive mode's lifecycle (stays in effect through ESC/mode-end -- only an
+	//! explicit uncheck or closing the dialog restores visibility, see B6/R9g spec).
+	void hidePlanesToggled(bool checked);
 
 protected:
 	//! R9: the dialog may be closed while the interactive mode is active -- make sure the
@@ -85,6 +94,7 @@ private:
 	QDoubleSpinBox* m_maxCornerDistanceSpin;
 	QCheckBox* m_extendEdgesCheck;
 	QCheckBox* m_hidePointCloudsCheck;
+	QCheckBox* m_hidePlanesCheck;
 	QPushButton* m_computeButton;
 	QPushButton* m_updateCornersButton;
 	QPushButton* m_pickPairButton;

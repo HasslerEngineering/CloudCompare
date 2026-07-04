@@ -69,6 +69,11 @@ protected slots:
 	//! creating or modifying any edge. See updateCorners()/V7-V8 in session-handoff.md.
 	void onUpdateCornersRequested();
 
+	//! R9g: "Hide planes" checkbox toggled -- hides/restores the currently selected planar
+	//! candidates themselves (B6). Deliberately independent of the interactive mode's
+	//! lifecycle (see PlaneRelationsDialog::hidePlanesToggled doc comment).
+	void onHidePlanesToggled(bool checked);
+
 private:
 	void doAction();
 	//! Collects the current selection, runs the RelationEngine and (re-)builds the
@@ -156,6 +161,17 @@ private:
 	//! clears it. No-op if nothing is currently hidden.
 	void restoreObstructingClouds();
 
+	//! R9g: the currently selected planar candidates themselves (ccPlane/ccFacet) -- distinct
+	//! entities from collectObstructingClouds()'s ancestor point clouds, so the two "Hide"
+	//! checkboxes' remembered-state lists can never clash (see session-handoff.md Befunde).
+	std::vector<ccHObject*> collectPlanarCandidates() const;
+	//! R9g: hides collectPlanarCandidates(), remembering each entity's prior visibility.
+	//! No-op if planes are already hidden (mirrors hideObstructingClouds()).
+	void hidePlanarCandidates();
+	//! R9g: restores exactly the visibility state hidePlanarCandidates() captured, then clears
+	//! it. No-op if nothing is currently hidden.
+	void restorePlanarCandidates();
+
 	bool m_interactiveModeActive;
 	ccGLWindowInterface* m_interactiveWindow;
 	ccGLWindowInterface::INTERACTION_FLAGS m_previousInteractionMode;
@@ -176,6 +192,9 @@ private:
 	//! visibility state as it was right before hiding (restored verbatim on uncheck/
 	//! mode end -- see restoreObstructingClouds()).
 	std::vector<std::pair<ccHObject*, bool>> m_hiddenCloudsPreviousVisibility;
+	//! R9g: same mechanism as m_hiddenCloudsPreviousVisibility, but for the planar candidates
+	//! themselves ("Hide planes" checkbox) -- a separate list, see collectPlanarCandidates().
+	std::vector<std::pair<ccHObject*, bool>> m_hiddenPlanesPreviousVisibility;
 
 	QAction* m_action;
 	PlaneRelationsDialog* m_dialog;

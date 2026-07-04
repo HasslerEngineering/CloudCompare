@@ -66,6 +66,7 @@ PlaneRelationsDialog::PlaneRelationsDialog(QWidget* parent)
 	, m_maxCornerDistanceSpin(makeToleranceSpinBox(this, 1.0, 1000.0))
 	, m_extendEdgesCheck(new QCheckBox(tr("Extend edges to corners"), this))
 	, m_hidePointCloudsCheck(new QCheckBox(tr("Hide point clouds"), this))
+	, m_hidePlanesCheck(new QCheckBox(tr("Hide planes"), this))
 	, m_computeButton(new QPushButton(tr("Compute Relations"), this))
 	, m_updateCornersButton(new QPushButton(tr("Update Corners"), this))
 	, m_pickPairButton(new QPushButton(tr("Pick Pair (Esc)"), this))
@@ -86,6 +87,7 @@ PlaneRelationsDialog::PlaneRelationsDialog(QWidget* parent)
 	QHBoxLayout* buttonLayout = new QHBoxLayout();
 	buttonLayout->addWidget(m_pickPairButton);
 	buttonLayout->addWidget(m_hidePointCloudsCheck);
+	buttonLayout->addWidget(m_hidePlanesCheck);
 	buttonLayout->addStretch();
 	buttonLayout->addWidget(m_updateCornersButton);
 	buttonLayout->addWidget(m_computeButton);
@@ -109,6 +111,7 @@ PlaneRelationsDialog::PlaneRelationsDialog(QWidget* parent)
 	connect(m_updateCornersButton, &QPushButton::clicked, this, &PlaneRelationsDialog::updateCornersRequested);
 	connect(m_pickPairButton, &QPushButton::clicked, this, &PlaneRelationsDialog::pickPairButtonClicked);
 	connect(m_hidePointCloudsCheck, &QCheckBox::toggled, this, &PlaneRelationsDialog::hidePointCloudsToggled);
+	connect(m_hidePlanesCheck, &QCheckBox::toggled, this, &PlaneRelationsDialog::hidePlanesToggled);
 
 	// R9c: the dialog opens passively (no auto-compute) -- make that explicit instead of
 	// showing a blank status line.
@@ -130,6 +133,12 @@ void PlaneRelationsDialog::setHidePointCloudsChecked(bool checked)
 {
 	const QSignalBlocker blocker(m_hidePointCloudsCheck);
 	m_hidePointCloudsCheck->setChecked(checked);
+}
+
+void PlaneRelationsDialog::setHidePlanesChecked(bool checked)
+{
+	const QSignalBlocker blocker(m_hidePlanesCheck);
+	m_hidePlanesCheck->setChecked(checked);
 }
 
 void PlaneRelationsDialog::closeEvent(QCloseEvent* event)
