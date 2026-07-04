@@ -1022,3 +1022,89 @@ erwarteten Geschwister-Fall). Motiviert R9j (Vorfahren-Heuristik ersetzt durch
      zweiten Szenario) auftritt, ist eine Folgesession mit echtem interaktivem Debugging
      (Logging, das ein Mensch tatsächlich beim Klicken beobachten kann) nötig, keine
      weitere Spekulation ohne GUI-Zugriff. Commit `99563dbe`.
+- **R9h (Eck-Erkennung aus Kanten, "Update Corners"-Button, B7):** Fachlicher Kern dieser
+  Session.
+  **V7-Befund:** Interaktive UND auto-Kanten trugen bisher nur `.SourceA`/`.SourceB` als
+  **Anzeigenamen** (`QString`, per `getName()`) — keine eindeutige ID. Namen können
+  kollidieren (zwei Ebenen mit identischem Namen), Anzeigenamen sind daher zum Auflösen
+  einer Kante gegen die aktuelle Kollektion ungeeignet. Neue Metadaten
+  `PlaneRelations.SourceAUniqueID`/`.SourceBUniqueID` (`ccObject::getUniqueID()`, laut
+  `ccObject.h` sitzungsstabil) ergänzen jetzt JEDE Kante (auto und interaktiv,
+  `createEdgeEntity()` nimmt dafür `ccHObject*`-Zeiger statt bloßer Namen entgegen).
+  Alt-Kanten aus früheren Sessions haben dieses Metadatenfeld nicht — `resolveEdgeRelation()`
+  gibt für sie bewusst `false` zurück (kein Migrations-Versuch, siehe Spec).
+  **V8-Befund:** `RelationEngine::computeCornerPoints()` war bereits VOR dieser Session
+  vollständig von einer gegebenen Kantenmenge entkoppelt — sie baut ihre `relationByPair`-
+  Lookup aus dem übergebenen `relations`-Vektor selbst auf (kein Rückgriff auf
+  `computeRelations()` oder eine Vollständigkeitsannahme über alle Paare; ein fehlendes Paar
+  wird identisch zu `hasEdge=false` behandelt). Nur `indexA/indexB/hasEdge/edgeStart/edgeEnd/
+  edgeDirection/edgeLength` werden gelesen (plus `edgeStart/edgeEnd/edgeLength/extendedStart/
+  extendedEnd` mutiert). **Kein Engine-Umbau für die Eck-Stufe selbst nötig** — nur eine
+  neue, kleine Fähigkeit fehlte: `computeRelations()` konnte nicht "bestimmte Paare
+  auslassen" (nötig, damit ein Auto-Lauf kein Duplikat für ein bereits interaktiv
+  abgedecktes Paar erzeugt). Neuer optionaler dritter Parameter `excludePairs`
+  (`std::vector<std::pair<int,int>>`, Default leer) auf `computeRelations()` — ausgelassene
+  Paare erscheinen gar nicht erst im Ergebnis (konsistent mit
+  `computeCornerPoints()`s "fehlendes Paar = kein Edge"-Semantik). 4 neue Testfälle
+  (`RelationEngine_R9h_*`, alle 28 bestehenden bleiben grün, 32/32 gesamt):
+  rein-manuelle Kantenmenge ohne `computeRelations()`-Aufruf; `excludePairs` erzeugt exakt
+  eine Relation weniger, ausgeschlossenes Paar fehlt vollständig; Union aus Auto- (2 Paare)
+  + manueller Kante (1 Paar, geometrisch weit entfernt, Auto-Gate hätte hier nie eine Kante
+  erzeugt) füllt das Topologie-Gate (>=2), das mit Auto allein nicht erreicht worden wäre;
+  manuelles Paar quasi-paralleler Ebenen liefert `ForcedEdgeReason::Parallel`,
+  `hasEdge=false` (kein nutzbares Relation-Objekt für die Eck-Stufe).
+  **Plugin-seitige Umsetzung:**
+  1. `createEdgeEntity()` nimmt jetzt `ccHObject* entityA/entityB` statt `QString`
+     entgegen (Name UND UniqueID werden intern abgeleitet); beide Aufrufstellen
+     (`computeAndBuildResults()`, `onItemPicked()`) übergeben jetzt die echten
+     Quell-Entitäten statt vorab extrahierter Namen.
+  2. Neuer, wiederverwendbarer Baustein `resolveEdgeRelation()`: liest eine bestehende
+     Kanten-`ccPolyline` zurück in ein Eck-Stufen-taugliches `PlaneRelation` — Ebenen-Paar
+     per UniqueID gegen die aktuelle `collected`-Liste aufgelöst, Start-/Endpunkt direkt aus
+     der Polyline-Geometrie (`edge->getPoint(0)/(1)`, KEINE Neuberechnung aus der
+     Ebenengleichung). Liefert `false` (übersprungen, Name landet in einer optionalen
+     `QStringList*` für den Statushinweis) bei fehlenden UniqueID-Metadaten oder einer nicht
+     in `collected` auflösbaren Ebene.
+  3. `collectResolvedEdgeRelations()`: wendet `resolveEdgeRelation()` auf alle
+     `ccPolyline`-Kinder einer Gruppe an (wiederverwendet von "Update Corners" für Root +
+     Interactive-Unterordner, UND von `computeAndBuildResults()` für nur den
+     Interactive-Unterordner).
+  4. Neuer Button "Update Corners"
+     (`PlaneRelationsDialog::updateCornersRequested`-Signal) →
+     `rebuildCornersFromExistingEdges()`: sammelt alle Kanten unter dem zur aktuellen
+     Selektion gehörenden Results-Root (root selbst + Interactive-Unterordner, UNABHÄNGIG
+     vom Source-Tag), löst sie auf, ruft `computeCornerPoints()`, ersetzt NUR die
+     `Source=="auto"`-Eckpunkte (Kanten werden nie angefasst, nie neu erzeugt). Scoping
+     identisch zu Compute Relations (aktuelle Selektion → `findCommonAncestor()` →
+     `findExistingResultsRoot()`) — bewusste Konsistenzentscheidung, siehe Befunde.
+  5. `computeAndBuildResults()` (Compute Relations) erweitert: liest VOR dem Auto-Lauf den
+     (unangetasteten) Interactive-Unterordner über `collectResolvedEdgeRelations()`,
+     baut daraus `excludePairs` (an `computeRelations()` übergeben, verhindert
+     Auto-Duplikate) UND eine `manualRelations`-Liste, die zusammen mit den frischen
+     Auto-Relations in `computeCornerPoints()` einfließt (nur für die Eck-Erkennung,
+     erzeugt selbst keine neuen Entities). Reihenfolge bewusst wie schon in R5/R6:
+     Eck-Berechnung (inkl. möglicher Kantenverlängerung) läuft VOR dem Bau der
+     Auto-`ccPolyline`s, damit die ggf. verlängerte Geometrie tatsächlich gebaut wird —
+     dafür wird nach `computeCornerPoints()` aus dem kombinierten Vektor der Auto-Anteil
+     (erste `autoRelationCount`-Einträge) zurückgeschnitten.
+  Commit folgt.
+
+### Befunde (R9h)
+- **Scoping-Entscheidung "Update Corners" folgt exakt dem Compute-Relations-Muster**
+  (aktuelle Selektion → `findCommonAncestor()` → `findExistingResultsRoot()`), bewusst
+  KEIN neuer Mechanismus (z. B. "letzter benutzter Root"). Erfordert, dass beim Klick auf
+  "Update Corners" noch eine zur ursprünglichen interaktiven Sitzung passende Selektion
+  aktiv ist (z. B. dieselben drei Flächen oder ein gemeinsamer Elternknoten) — im
+  B7-Workflow (nur Pick-Pair, kein Compute Relations) ist das der Normalfall, da die
+  Plugin-Action ohnehin nur bei nicht-leerer Selektion aktivierbar ist (Konsistenz-
+  Trade-off, dokumentiert statt stillschweigend anders gelöst).
+- **Eckpunkte tragen (bewusst) keine eigene UniqueID-Metadaten** — anders als Kanten. Sie
+  sind nie Input einer weiteren Auflösung (nur Kanten werden von `resolveEdgeRelation()`
+  zurückgelesen), daher kein Bedarf.
+- **`ccPolyline::getPoint(unsigned)`** (geerbt über `CCCoreLib::Polyline` →
+  `ReferenceCloud` → `GenericIndexedCloud`) liefert `const CCVector3*` auf die tatsächliche
+  (ggf. bereits durch R5/R6-Kantenverlängerung veränderte) Geometrie — exaktes Gegenstück
+  zum bereits dokumentierten `octree->associatedCloud()->getPoint(index)`-Muster, hier
+  erstmals auf eine `ccPolyline` selbst angewendet statt auf eine `ccPointCloud`.
+- **`CC_TYPES::POLY_LINE`, nicht `POLYLINE`** — Tippfehler beim ersten Versuch vom Compiler
+  abgefangen (`ccObject.h`: `POLY_LINE = HIERARCHY_OBJECT | CC_POLYLINE_BIT`).

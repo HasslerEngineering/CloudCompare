@@ -4,6 +4,7 @@
 #include <cmath>
 #include <limits>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace
 {
@@ -276,13 +277,23 @@ namespace RelationEngine
 	}
 
 	std::vector<PlaneRelation> computeRelations(const std::vector<PlanarSurface>& surfaces,
-	                                            const RelationParams& params)
+	                                            const RelationParams& params,
+	                                            const std::vector<std::pair<int, int>>& excludePairs)
 	{
 		std::vector<PlaneRelation> relations;
 		const size_t count = surfaces.size();
 		if (count < 2)
 		{
 			return relations;
+		}
+
+		// R9h: pairs already represented by a manual/interactive edge are skipped entirely --
+		// no relation entry is produced for them (not even a classify-only one).
+		std::unordered_set<uint64_t> excluded;
+		excluded.reserve(excludePairs.size());
+		for (const std::pair<int, int>& pair : excludePairs)
+		{
+			excluded.insert(pairKey(std::min(pair.first, pair.second), std::max(pair.first, pair.second)));
 		}
 
 		// Cheap prefilter for the O(n^2) loop: axis-aligned bounding boxes, widened by the
@@ -329,6 +340,11 @@ namespace RelationEngine
 		{
 			for (size_t j = i + 1; j < count; ++j)
 			{
+				if (excluded.count(pairKey(static_cast<int>(i), static_cast<int>(j))) != 0)
+				{
+					continue;
+				}
+
 				PlaneRelation relation;
 				if (boxGap(boxes[i], boxes[j]) > 2.0 * params.proximityGate)
 				{

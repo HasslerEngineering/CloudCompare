@@ -777,3 +777,115 @@ TEST_CASE(RelationEngine_ForcedEdge_NegativeProof_TightAngleToleranceRejects)
 		      "tightened tolerance (0.5 deg) must no longer classify the 1 deg pair as parallel");
 	}
 }
+
+// --- R9h: corner detection from an externally-provided edge set (B7) --------------------
+//
+// V8 finding (see session-handoff.md): computeCornerPoints() was ALREADY separable before
+// this task -- it only ever reads indexA/indexB/hasEdge/edgeStart/edgeEnd/edgeDirection/
+// edgeLength off whatever `relations` vector it's given (via a (i,j)-keyed lookup built from
+// that same vector), never assuming it was produced by computeRelations() itself or that it
+// covers every pair. These tests exercise that pre-existing capability directly, plus the one
+// genuinely new engine feature (computeRelations()'s excludePairs parameter).
+
+// R9h test 1: pure "manual-only" edge set -- no computeRelations() call at all, every edge
+// comes from computeForcedEdge() (the same call the interactive Pick-Pair mode uses).
+TEST_CASE(RelationEngine_R9h_ManualEdgeSet_CornerWithoutPairFinder)
+{
+	const PlanarSurface floor = makeFloor();
+	const PlanarSurface wallSide = makeWallSide();
+	const PlanarSurface wallOther = makeWallOther(-1.0, 1.0);
+	const std::vector<PlanarSurface> surfaces = { floor, wallSide, wallOther };
+
+	std::vector<PlaneRelation> manualRelations;
+	const std::pair<int, int> pairs[3] = { { 0, 1 }, { 0, 2 }, { 1, 2 } };
+	for (const std::pair<int, int>& pair : pairs)
+	{
+		const ForcedEdgeResult forced =
+		    RelationEngine::computeForcedEdge(surfaces[pair.first], surfaces[pair.second], defaultParams());
+		CHECK(forced.reason == ForcedEdgeReason::Success, "all three cube-corner pairs must intersect");
+		PlaneRelation relation = forced.relation;
+		relation.indexA = pair.first;
+		relation.indexB = pair.second;
+		manualRelations.push_back(relation);
+	}
+
+	const std::vector<CornerPoint> corners =
+	    RelationEngine::computeCornerPoints(surfaces, manualRelations, defaultParams());
+	CHECK(corners.size() == 1, "exactly one corner from a purely manual edge set, got " << corners.size());
+	CHECK(approxVec(corners[0].position, CCVector3d(0, 0, 0)), "corner at the origin");
+	CHECK(corners[0].edgeCount == 3, "all three manual edges are real contact, got " << corners[0].edgeCount);
+}
+
+// R9h test 2: excludePairs must remove the pair entirely (no relation entry at all, not just
+// hasEdge == false) -- this is the mechanism "Compute Relations" uses to avoid a duplicate
+// auto edge for a pair already covered by an interactive edge.
+TEST_CASE(RelationEngine_R9h_ExcludePairs_NoDuplicateForManualPair)
+{
+	const PlanarSurface floor = makeFloor();
+	const PlanarSurface wallSide = makeWallSide();
+	const PlanarSurface wallOther = makeWallOther(-1.0, 1.0);
+	const std::vector<PlanarSurface> surfaces = { floor, wallSide, wallOther };
+
+	const std::vector<PlaneRelation> baseline = RelationEngine::computeRelations(surfaces, defaultParams());
+	CHECK(findRelation(baseline, 0, 1) != nullptr, "sanity: pair (0,1) is present without exclusion");
+
+	const std::vector<PlaneRelation> excluded =
+	    RelationEngine::computeRelations(surfaces, defaultParams(), { { 0, 1 } });
+	CHECK(findRelation(excluded, 0, 1) == nullptr, "excluded pair must not appear at all");
+	CHECK(findRelation(excluded, 0, 2) != nullptr, "unrelated pair (0,2) must be unaffected");
+	CHECK(findRelation(excluded, 1, 2) != nullptr, "unrelated pair (1,2) must be unaffected");
+	CHECK(excluded.size() == baseline.size() - 1, "exactly one relation fewer than the unfiltered run");
+}
+
+// R9h test 3: union of auto + manual relations finds a corner that neither set would find
+// alone. wallOther sits far from the floor/wallSide contact zone, so computeRelations() finds
+// no edge for either pair involving it (checked below) -- the topological gate (>=2 real
+// edges per triple) would then never pass. Only after excluding the wallSide/wallOther pair
+// from the auto pass and supplying a manual (computeForcedEdge) edge for it instead does the
+// corner appear.
+TEST_CASE(RelationEngine_R9h_UnionAutoAndManual_CornerBeyondAutoGate)
+{
+	const PlanarSurface floor = makeFloor();
+	const PlanarSurface wallSide = makeWallSide();
+	const PlanarSurface wallOther = makeWallOther(5.0, 7.0); // far from the origin
+	const std::vector<PlanarSurface> surfaces = { floor, wallSide, wallOther };
+
+	std::vector<PlaneRelation> autoOnly = RelationEngine::computeRelations(surfaces, defaultParams());
+	const PlaneRelation* autoFloorWallOther = findRelation(autoOnly, 0, 2);
+	const PlaneRelation* autoWallWall = findRelation(autoOnly, 1, 2);
+	CHECK(autoFloorWallOther && !autoFloorWallOther->hasEdge, "sanity: floor/wallOther has no auto edge");
+	CHECK(autoWallWall && !autoWallWall->hasEdge, "sanity: wallSide/wallOther has no auto edge either");
+	const std::vector<CornerPoint> cornersAutoOnly =
+	    RelationEngine::computeCornerPoints(surfaces, autoOnly, defaultParams());
+	CHECK(cornersAutoOnly.empty(), "topology gate must fail with only the floor/wallSide auto edge");
+
+	std::vector<PlaneRelation> unionRelations =
+	    RelationEngine::computeRelations(surfaces, defaultParams(), { { 1, 2 } });
+	const ForcedEdgeResult forcedWallWall = RelationEngine::computeForcedEdge(wallSide, wallOther, defaultParams());
+	CHECK(forcedWallWall.reason == ForcedEdgeReason::Success, "wallSide/wallOther are not parallel");
+	PlaneRelation manualWallWall = forcedWallWall.relation;
+	manualWallWall.indexA = 1;
+	manualWallWall.indexB = 2;
+	unionRelations.push_back(manualWallWall);
+
+	const std::vector<CornerPoint> corners =
+	    RelationEngine::computeCornerPoints(surfaces, unionRelations, defaultParams());
+	CHECK(corners.size() == 1, "corner appears once the manual pair fills the topology gate, got " << corners.size());
+	CHECK(approxVec(corners[0].position, CCVector3d(0, 0, 0)), "corner at the origin");
+	CHECK(corners[0].edgeCount == 2, "exactly the auto + manual edge, got " << corners[0].edgeCount);
+}
+
+// R9h test 4: a manual pair that is quasi-parallel must not silently produce a usable
+// relation -- computeForcedEdge() reports Parallel, and the caller must not feed
+// forced.relation into computeCornerPoints() when reason != Success (forced.relation.hasEdge
+// is false in that case, so even a caller that did so wouldn't cause a spurious edge/corner).
+TEST_CASE(RelationEngine_R9h_ManualPair_QuasiParallel_NoUsableRelation)
+{
+	const PlanarSurface floor = makeFloor();
+	const PlanarSurface ceiling =
+	    makeRect(CCVector3d(0, 0, 0.5), CCVector3d(0, 0, 1), CCVector3d(1, 0, 0), 2.0, 2.0);
+
+	const ForcedEdgeResult forced = RelationEngine::computeForcedEdge(floor, ceiling, defaultParams());
+	CHECK(forced.reason == ForcedEdgeReason::Parallel, "quasi-parallel manual pair must report reason Parallel");
+	CHECK(!forced.relation.hasEdge, "no usable edge for computeCornerPoints() to consume");
+}

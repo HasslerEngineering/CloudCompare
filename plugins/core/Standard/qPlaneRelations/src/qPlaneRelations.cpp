@@ -28,6 +28,13 @@ namespace
 	const char* kMetaLength = "PlaneRelations.Length";
 	const char* kMetaSourceA = "PlaneRelations.SourceA";
 	const char* kMetaSourceB = "PlaneRelations.SourceB";
+	// R9h/V7: unique IDs (ccObject::getUniqueID(), stable within a session) alongside the
+	// display names above -- names can collide, uniqueIDs can't. Used to resolve an existing
+	// edge's two source planes against the CURRENT collection (Update Corners, the Compute
+	// Relations union step). Edges created before this task have neither key (legacy, skipped
+	// with a status hint rather than migrated -- see projectPlan.md R9h).
+	const char* kMetaSourceAUniqueId = "PlaneRelations.SourceAUniqueID";
+	const char* kMetaSourceBUniqueId = "PlaneRelations.SourceBUniqueID";
 	const char* kMetaDirX = "PlaneRelations.DirX";
 	const char* kMetaDirY = "PlaneRelations.DirY";
 	const char* kMetaDirZ = "PlaneRelations.DirZ";
@@ -66,6 +73,13 @@ namespace
 		return CCVector3(static_cast<PointCoordinateType>(v.x),
 		                 static_cast<PointCoordinateType>(v.y),
 		                 static_cast<PointCoordinateType>(v.z));
+	}
+
+	//! R9h: reverse of toCCVector3() -- needed to read an existing edge's own (possibly
+	//! extended) geometry back into engine-side doubles for resolveEdgeRelation().
+	CCVector3d toCCVector3d(const CCVector3& v)
+	{
+		return CCVector3d(v.x, v.y, v.z);
 	}
 
 	//! R9c/V2 finding: a bare ccHObject group is invisible+visibility-locked by default
@@ -145,6 +159,7 @@ void qPlaneRelations::doAction()
 		connect(m_dialog, &PlaneRelationsDialog::pickPairButtonClicked, this, &qPlaneRelations::onPickPairButtonClicked);
 		connect(m_dialog, &PlaneRelationsDialog::aboutToCloseWhileActive, this, &qPlaneRelations::onDialogClosingWhileActive);
 		connect(m_dialog, &PlaneRelationsDialog::hidePointCloudsToggled, this, &qPlaneRelations::onHidePointCloudsToggled);
+		connect(m_dialog, &PlaneRelationsDialog::updateCornersRequested, this, &qPlaneRelations::onUpdateCornersRequested);
 	}
 
 	// R9c: opening the dialog is passive -- no computation, no deletion of existing
@@ -173,9 +188,55 @@ void qPlaneRelations::onComputeRequested()
 	computeAndBuildResults(m_dialog->relationParams());
 }
 
-ccPolyline* qPlaneRelations::createEdgeEntity(const PlaneRelation& relation, const QString& nameA,
-                                              const QString& nameB, bool interactive /*=false*/) const
+void qPlaneRelations::onUpdateCornersRequested()
 {
+	if (!m_app || !m_dialog)
+	{
+		return;
+	}
+
+	// R9h/B7: same scoping as Compute Relations (current selection's common ancestor) --
+	// the natural workflow is to still have the relevant planes selected (they were needed
+	// to open the dialog and/or Pick-Pair against in the first place).
+	const std::vector<PlanarEntityAdapter::CollectedEntity> collected =
+	    PlanarEntityAdapter::collect(m_app->getSelectedEntities());
+	if (collected.size() < 2)
+	{
+		m_dialog->setStatusMessage(tr("Update Corners: select at least 2 planar entities first."));
+		return;
+	}
+
+	std::vector<ccHObject*> sourceEntities;
+	sourceEntities.reserve(collected.size());
+	for (const PlanarEntityAdapter::CollectedEntity& item : collected)
+	{
+		sourceEntities.push_back(item.entity);
+	}
+	ccHObject* commonParent = findCommonAncestor(sourceEntities);
+	ccHObject* root = findExistingResultsRoot(commonParent);
+	if (!root)
+	{
+		m_dialog->setStatusMessage(tr("Update Corners: no existing edges found for this selection."));
+		return;
+	}
+
+	QStringList skipped;
+	const int cornerCount = rebuildCornersFromExistingEdges(root, collected, m_dialog->relationParams(), &skipped);
+
+	QString message = tr("Update Corners: %1 corner(s) from existing edges.").arg(cornerCount);
+	if (!skipped.isEmpty())
+	{
+		message += tr(" %1 edge(s) skipped (legacy/unresolvable).").arg(skipped.size());
+	}
+	m_dialog->setStatusMessage(message);
+}
+
+ccPolyline* qPlaneRelations::createEdgeEntity(const PlaneRelation& relation, ccHObject* entityA,
+                                              ccHObject* entityB, bool interactive /*=false*/) const
+{
+	const QString nameA = entityA->getName();
+	const QString nameB = entityB->getName();
+
 	ccPointCloud* vertices = new ccPointCloud();
 	if (!vertices->reserve(2))
 	{
@@ -206,6 +267,8 @@ ccPolyline* qPlaneRelations::createEdgeEntity(const PlaneRelation& relation, con
 	metadata[kMetaLength] = relation.edgeLength;
 	metadata[kMetaSourceA] = nameA;
 	metadata[kMetaSourceB] = nameB;
+	metadata[kMetaSourceAUniqueId] = entityA->getUniqueID();
+	metadata[kMetaSourceBUniqueId] = entityB->getUniqueID();
 	metadata[kMetaDirX] = relation.edgeDirection.x;
 	metadata[kMetaDirY] = relation.edgeDirection.y;
 	metadata[kMetaDirZ] = relation.edgeDirection.z;
@@ -325,7 +388,7 @@ void qPlaneRelations::attachResultsRoot(ccHObject* root, ccHObject* parent)
 	m_app->addToDB(root);
 }
 
-ccHObject* qPlaneRelations::findOrCreateInteractiveGroup(ccHObject* root)
+ccHObject* qPlaneRelations::findInteractiveGroup(ccHObject* root) const
 {
 	if (!root)
 	{
@@ -341,6 +404,20 @@ ccHObject* qPlaneRelations::findOrCreateInteractiveGroup(ccHObject* root)
 		}
 	}
 
+	return nullptr;
+}
+
+ccHObject* qPlaneRelations::findOrCreateInteractiveGroup(ccHObject* root)
+{
+	if (ccHObject* existing = findInteractiveGroup(root))
+	{
+		return existing;
+	}
+	if (!root)
+	{
+		return nullptr;
+	}
+
 	ccHObject* group = makeResultsGroup(kInteractiveGroupName);
 	QVariantMap metadata;
 	metadata[kMetaSchemaVersion] = kPlaneRelationsMetadataSchemaVersion;
@@ -350,6 +427,164 @@ ccHObject* qPlaneRelations::findOrCreateInteractiveGroup(ccHObject* root)
 	// `root` is never the DB root here, so this always takes the reparenting branch.
 	attachResultsRoot(group, root);
 	return group;
+}
+
+bool qPlaneRelations::resolveEdgeRelation(ccPolyline* edge,
+                                         const std::vector<PlanarEntityAdapter::CollectedEntity>& collected,
+                                         PlaneRelation& outRelation) const
+{
+	if (!edge || edge->size() < 2)
+	{
+		return false;
+	}
+	if (!edge->hasMetaData(kMetaSourceAUniqueId) || !edge->hasMetaData(kMetaSourceBUniqueId))
+	{
+		// Legacy edge, created before R9h -- no unique-ID metadata to resolve against.
+		return false;
+	}
+
+	const unsigned uidA = edge->getMetaData(kMetaSourceAUniqueId).toUInt();
+	const unsigned uidB = edge->getMetaData(kMetaSourceBUniqueId).toUInt();
+
+	int indexA = -1;
+	int indexB = -1;
+	for (size_t i = 0; i < collected.size(); ++i)
+	{
+		if (collected[i].entity->getUniqueID() == uidA)
+		{
+			indexA = static_cast<int>(i);
+		}
+		if (collected[i].entity->getUniqueID() == uidB)
+		{
+			indexB = static_cast<int>(i);
+		}
+	}
+	if (indexA < 0 || indexB < 0 || indexA == indexB)
+	{
+		// One (or both) source planes aren't part of the current collection.
+		return false;
+	}
+
+	const CCVector3* p0 = edge->getPoint(0);
+	const CCVector3* p1 = edge->getPoint(1);
+	if (!p0 || !p1)
+	{
+		return false;
+	}
+
+	PlaneRelation relation;
+	relation.indexA = std::min(indexA, indexB);
+	relation.indexB = std::max(indexA, indexB);
+	relation.type = RelationType::Intersecting;
+	relation.hasEdge = true;
+	relation.edgeStart = toCCVector3d(*p0);
+	relation.edgeEnd = toCCVector3d(*p1);
+	CCVector3d dir = relation.edgeEnd - relation.edgeStart;
+	relation.edgeLength = dir.norm();
+	if (relation.edgeLength > 1e-12)
+	{
+		dir /= relation.edgeLength;
+	}
+	relation.edgeDirection = dir;
+
+	outRelation = relation;
+	return true;
+}
+
+void qPlaneRelations::collectResolvedEdgeRelations(ccHObject* group,
+                                                   const std::vector<PlanarEntityAdapter::CollectedEntity>& collected,
+                                                   std::vector<PlaneRelation>& outRelations,
+                                                   QStringList* skippedEdgeNames) const
+{
+	if (!group)
+	{
+		return;
+	}
+
+	for (unsigned i = 0; i < group->getChildrenNumber(); ++i)
+	{
+		ccHObject* child = group->getChild(i);
+		if (!child || !child->isKindOf(CC_TYPES::POLY_LINE))
+		{
+			continue;
+		}
+		ccPolyline* edge = static_cast<ccPolyline*>(child);
+
+		PlaneRelation relation;
+		if (resolveEdgeRelation(edge, collected, relation))
+		{
+			outRelations.push_back(relation);
+		}
+		else if (skippedEdgeNames)
+		{
+			skippedEdgeNames->push_back(edge->getName());
+		}
+	}
+}
+
+int qPlaneRelations::rebuildCornersFromExistingEdges(ccHObject* root,
+                                                     const std::vector<PlanarEntityAdapter::CollectedEntity>& collected,
+                                                     const RelationParams& params,
+                                                     QStringList* skippedEdgeNames) const
+{
+	if (!root || !m_app)
+	{
+		return 0;
+	}
+
+	std::vector<PlanarSurface> surfaces;
+	surfaces.reserve(collected.size());
+	for (const PlanarEntityAdapter::CollectedEntity& item : collected)
+	{
+		surfaces.push_back(item.surface);
+	}
+
+	// B7: ALL edges under this root are corner input, regardless of Source -- root's own
+	// direct children (auto edges; the Interactive subfolder itself is a plain group, not a
+	// ccPolyline, so collectResolvedEdgeRelations() skips it here) plus the Interactive
+	// subfolder's own children.
+	std::vector<PlaneRelation> relations;
+	collectResolvedEdgeRelations(root, collected, relations, skippedEdgeNames);
+	collectResolvedEdgeRelations(findInteractiveGroup(root), collected, relations, skippedEdgeNames);
+
+	const std::vector<CornerPoint> corners = RelationEngine::computeCornerPoints(surfaces, relations, params);
+
+	// Replace only the "auto" corner-point entities -- edges are never touched here.
+	std::vector<ccHObject*> oldCorners;
+	for (unsigned i = 0; i < root->getChildrenNumber(); ++i)
+	{
+		ccHObject* child = root->getChild(i);
+		if (child && child->getMetaData(kMetaType).toString() == QStringLiteral("CornerPoint")
+		    && child->getMetaData(kMetaSource).toString() == QString(kSourceAuto))
+		{
+			oldCorners.push_back(child);
+		}
+	}
+	for (ccHObject* child : oldCorners)
+	{
+		m_app->removeFromDB(child, true);
+	}
+
+	int cornerCount = 0;
+	for (const CornerPoint& corner : corners)
+	{
+		const QString nameA = collected[corner.indexA].entity->getName();
+		const QString nameB = collected[corner.indexB].entity->getName();
+		const QString nameC = collected[corner.indexC].entity->getName();
+
+		ccPointCloud* cornerEntity = createCornerEntity(corner, nameA, nameB, nameC);
+		if (cornerEntity)
+		{
+			root->addChild(cornerEntity);
+			++cornerCount;
+		}
+	}
+
+	QVariantMap rootMetadata;
+	rootMetadata[kMetaCornerCount] = cornerCount;
+	root->setMetaData(rootMetadata, true);
+
+	return cornerCount;
 }
 
 void qPlaneRelations::computeAndBuildResults(const RelationParams& params)
@@ -426,23 +661,43 @@ void qPlaneRelations::computeAndBuildResults(const RelationParams& params)
 		surfaces.push_back(item.surface);
 	}
 
-	std::vector<PlaneRelation> relations = RelationEngine::computeRelations(surfaces, params);
-	// R5/R6: corner points are computed from (and can extend) the pairwise edges above --
-	// must run before the edges are turned into ccPolylines, so the extended geometry is
-	// what actually gets built.
-	const std::vector<CornerPoint> corners = RelationEngine::computeCornerPoints(surfaces, relations, params);
+	// R9h/B7: an auto pass must not create a duplicate edge for a pair already represented by
+	// an interactive edge, and the corner step must still see that interactive edge. Resolve
+	// the (untouched) Interactive subfolder's edges against THIS run's collection first.
+	std::vector<PlaneRelation> manualRelations;
+	QStringList skippedInteractiveEdges;
+	collectResolvedEdgeRelations(findInteractiveGroup(root), collected, manualRelations, &skippedInteractiveEdges);
+	std::vector<std::pair<int, int>> excludePairs;
+	excludePairs.reserve(manualRelations.size());
+	for (const PlaneRelation& manual : manualRelations)
+	{
+		excludePairs.emplace_back(manual.indexA, manual.indexB);
+	}
+
+	std::vector<PlaneRelation> relations = RelationEngine::computeRelations(surfaces, params, excludePairs);
+	const size_t autoRelationCount = relations.size();
+
+	// R5/R6/R9h: corner points are computed from (and can extend) the pairwise edges above,
+	// PLUS the interactive edges resolved as manual input -- must run before the auto edges are
+	// turned into ccPolylines, so the extended geometry is what actually gets built. The manual
+	// relations are only ever read here (never turned into entities of their own -- the
+	// interactive edges already exist in the tree, untouched).
+	std::vector<PlaneRelation> combined = relations;
+	combined.insert(combined.end(), manualRelations.begin(), manualRelations.end());
+	const std::vector<CornerPoint> corners = RelationEngine::computeCornerPoints(surfaces, combined, params);
+	relations.assign(combined.begin(), combined.begin() + static_cast<long>(autoRelationCount));
 
 	int edgeCount = 0;
 	std::vector<RelationTableRow> tableRows;
 	tableRows.reserve(relations.size());
 	for (const PlaneRelation& relation : relations)
 	{
-		const QString nameA = collected[relation.indexA].entity->getName();
-		const QString nameB = collected[relation.indexB].entity->getName();
+		ccHObject* entityA = collected[relation.indexA].entity;
+		ccHObject* entityB = collected[relation.indexB].entity;
 
 		RelationTableRow row;
-		row.nameA = nameA;
-		row.nameB = nameB;
+		row.nameA = entityA->getName();
+		row.nameB = entityB->getName();
 		row.type = relation.type;
 		row.angleDeg = relation.angleDeg;
 		row.hasDistance = (relation.type != RelationType::Intersecting);
@@ -457,7 +712,7 @@ void qPlaneRelations::computeAndBuildResults(const RelationParams& params)
 			continue;
 		}
 
-		ccPolyline* edge = createEdgeEntity(relation, nameA, nameB);
+		ccPolyline* edge = createEdgeEntity(relation, entityA, entityB);
 		if (edge)
 		{
 			root->addChild(edge);
@@ -509,11 +764,17 @@ void qPlaneRelations::computeAndBuildResults(const RelationParams& params)
 	                 .arg(cornerCount));
 	if (m_dialog)
 	{
-		m_dialog->setStatusMessage(tr("%1 Entitaeten, %2 Paare, %3 Kanten, %4 Ecken.")
-		                               .arg(collected.size())
-		                               .arg(relations.size())
-		                               .arg(edgeCount)
-		                               .arg(cornerCount));
+		QString message = tr("%1 Entitaeten, %2 Paare, %3 Kanten, %4 Ecken.")
+		                       .arg(collected.size())
+		                       .arg(relations.size())
+		                       .arg(edgeCount)
+		                       .arg(cornerCount);
+		if (!skippedInteractiveEdges.isEmpty())
+		{
+			message += tr(" (%1 interactive edge(s) skipped for corner detection: legacy/unresolvable.)")
+			               .arg(skippedInteractiveEdges.size());
+		}
+		m_dialog->setStatusMessage(message);
 	}
 }
 
@@ -1037,7 +1298,7 @@ void qPlaneRelations::onItemPicked(const ccPickingListener::PickedItem& pickedIt
 		// tagged separately from the root's own "auto" children -- Compute Relations' replace
 		// sweep only removes direct children tagged Source=="auto", so this survives it.
 		ccHObject* interactiveGroup = findOrCreateInteractiveGroup(root);
-		ccPolyline* edge = createEdgeEntity(result.relation, nameA, nameB, true);
+		ccPolyline* edge = createEdgeEntity(result.relation, m_anchorEntity, entity, true);
 		if (edge && interactiveGroup)
 		{
 			interactiveGroup->addChild(edge);

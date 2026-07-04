@@ -56,6 +56,8 @@ public:
 
 signals:
 	void computeRequested();
+	//! R9h: "Update Corners" button clicked.
+	void updateCornersRequested();
 	//! R9: emitted on every click of the "Pick Pair" button, regardless of current state --
 	//! qPlaneRelations decides whether this starts the mode, cancels the current gesture, or
 	//! exits the mode entirely (two-stage semantics, see AGENTS.md T17).
@@ -84,6 +86,7 @@ private:
 	QCheckBox* m_extendEdgesCheck;
 	QCheckBox* m_hidePointCloudsCheck;
 	QPushButton* m_computeButton;
+	QPushButton* m_updateCornersButton;
 	QPushButton* m_pickPairButton;
 	QTableWidget* m_table;
 	QLabel* m_statusLabel;

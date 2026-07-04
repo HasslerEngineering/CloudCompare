@@ -1,5 +1,6 @@
 #pragma once
 
+#include "PlanarEntityAdapter.h"
 #include "RelationEngine.h"
 
 #include <ccGLWindowInterface.h>
@@ -8,6 +9,7 @@
 
 #include <QAction>
 #include <QPointer>
+#include <QStringList>
 
 #include <utility>
 #include <vector>
@@ -62,13 +64,45 @@ protected slots:
 	//! plane picks (B1 finding). See collectObstructingClouds()/V5 in session-handoff.md.
 	void onHidePointCloudsToggled(bool checked);
 
+	//! R9h: "Update Corners" button -- recomputes corner points from ALL edges (auto AND
+	//! interactive) already present under the current selection's results root, without
+	//! creating or modifying any edge. See updateCorners()/V7-V8 in session-handoff.md.
+	void onUpdateCornersRequested();
+
 private:
 	void doAction();
 	//! Collects the current selection, runs the RelationEngine and (re-)builds the
-	//! "Plane Relations" results (Replace-Semantik: the previous run is removed first).
+	//! "Plane Relations" results (Replace-Semantik: the previous run's "auto" entities are
+	//! replaced; interactive edges are read as additional corner-detection input, see R9h).
 	void computeAndBuildResults(const RelationParams& params);
-	ccPolyline* createEdgeEntity(const PlaneRelation& relation, const QString& nameA,
-	                             const QString& nameB, bool interactive = false) const;
+	//! R9h: "Update Corners" button implementation -- resolves ALL of `root`'s existing edges
+	//! (its own direct auto edges plus its Interactive subfolder's edges, via
+	//! collectResolvedEdgeRelations()) against `collected`, runs computeCornerPoints() on that
+	//! set, and replaces only the "auto" corner-point entities under `root`. Never creates or
+	//! mutates an edge. Returns the new corner count.
+	int rebuildCornersFromExistingEdges(ccHObject* root, const std::vector<PlanarEntityAdapter::CollectedEntity>& collected,
+	                                    const RelationParams& params, QStringList* skippedEdgeNames) const;
+	//! R9h: resolves every `ccPolyline` child of `group` into a corner-detection-ready
+	//! PlaneRelation (via resolveEdgeRelation()), appending to `outRelations`. Unresolvable
+	//! edges are skipped and (if `skippedEdgeNames` is non-null) recorded by name for a status
+	//! hint. Shared by rebuildCornersFromExistingEdges() (Update Corners) and
+	//! computeAndBuildResults() (reads back the Interactive subfolder only, to build the
+	//! exclude-pairs set and feed the corner step -- see R9h).
+	void collectResolvedEdgeRelations(ccHObject* group, const std::vector<PlanarEntityAdapter::CollectedEntity>& collected,
+	                                  std::vector<PlaneRelation>& outRelations, QStringList* skippedEdgeNames) const;
+	//! R9h: reconstructs a corner-detection-ready PlaneRelation from an existing edge entity
+	//! (auto or interactive), resolving its two source planes by unique ID (not name -- see V7)
+	//! against `collected`, and reading edgeStart/edgeEnd directly off the polyline's own
+	//! geometry (not recomputed). Returns false (leaving `outRelation` untouched) if the edge
+	//! predates the SourceA/BUniqueID metadata (legacy edge) or references a plane outside
+	//! `collected`.
+	bool resolveEdgeRelation(ccPolyline* edge, const std::vector<PlanarEntityAdapter::CollectedEntity>& collected,
+	                         PlaneRelation& outRelation) const;
+	//! R9h: read-only counterpart to findOrCreateInteractiveGroup() -- returns nullptr instead
+	//! of creating the subfolder if it doesn't exist yet.
+	ccHObject* findInteractiveGroup(ccHObject* root) const;
+	ccPolyline* createEdgeEntity(const PlaneRelation& relation, ccHObject* entityA,
+	                             ccHObject* entityB, bool interactive = false) const;
 	ccPointCloud* createCornerEntity(const CornerPoint& corner, const QString& nameA,
 	                                 const QString& nameB, const QString& nameC) const;
 

@@ -7,6 +7,7 @@
 #include <CCGeom.h>
 
 #include <string>
+#include <utility>
 #include <vector>
 
 //! Source-agnostic planar entity: geometry is the contract, everything else is enrichment.
@@ -113,9 +114,14 @@ struct CornerPoint
 
 namespace RelationEngine
 {
-	//! Computes all pairwise relations between the given surfaces.
+	//! Computes all pairwise relations between the given surfaces. R9h: pairs listed in
+	//! `excludePairs` (index pairs, order-independent) are skipped entirely -- no relation
+	//! entry is produced for them at all, consistent with computeCornerPoints()'s "missing
+	//! pair == no edge" semantics. Used so a "Compute Relations" run doesn't create a
+	//! duplicate auto edge for a pair already represented by an interactive/manual edge.
 	std::vector<PlaneRelation> computeRelations(const std::vector<PlanarSurface>& surfaces,
-	                                            const RelationParams& params);
+	                                            const RelationParams& params,
+	                                            const std::vector<std::pair<int, int>>& excludePairs = {});
 
 	//! Classifies and (for intersecting pairs) clips a single pair. Exposed for tests.
 	PlaneRelation computePairRelation(const PlanarSurface& a, const PlanarSurface& b,

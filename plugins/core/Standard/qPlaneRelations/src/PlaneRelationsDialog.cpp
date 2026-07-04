@@ -67,6 +67,7 @@ PlaneRelationsDialog::PlaneRelationsDialog(QWidget* parent)
 	, m_extendEdgesCheck(new QCheckBox(tr("Extend edges to corners"), this))
 	, m_hidePointCloudsCheck(new QCheckBox(tr("Hide point clouds"), this))
 	, m_computeButton(new QPushButton(tr("Compute Relations"), this))
+	, m_updateCornersButton(new QPushButton(tr("Update Corners"), this))
 	, m_pickPairButton(new QPushButton(tr("Pick Pair (Esc)"), this))
 	, m_table(new QTableWidget(this))
 	, m_statusLabel(new QLabel(this))
@@ -86,6 +87,7 @@ PlaneRelationsDialog::PlaneRelationsDialog(QWidget* parent)
 	buttonLayout->addWidget(m_pickPairButton);
 	buttonLayout->addWidget(m_hidePointCloudsCheck);
 	buttonLayout->addStretch();
+	buttonLayout->addWidget(m_updateCornersButton);
 	buttonLayout->addWidget(m_computeButton);
 
 	m_table->setColumnCount(ColumnCount);
@@ -104,6 +106,7 @@ PlaneRelationsDialog::PlaneRelationsDialog(QWidget* parent)
 	resize(640, 420);
 
 	connect(m_computeButton, &QPushButton::clicked, this, &PlaneRelationsDialog::computeRequested);
+	connect(m_updateCornersButton, &QPushButton::clicked, this, &PlaneRelationsDialog::updateCornersRequested);
 	connect(m_pickPairButton, &QPushButton::clicked, this, &PlaneRelationsDialog::pickPairButtonClicked);
 	connect(m_hidePointCloudsCheck, &QCheckBox::toggled, this, &PlaneRelationsDialog::hidePointCloudsToggled);
 
