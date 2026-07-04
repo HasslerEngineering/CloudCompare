@@ -1,6 +1,6 @@
 # Projektplan: SeededPlanePlugin für CloudCompare
 
-Stand: 2026-07-03 (nach Validierung T11/T12/T13 und Planung T14/T15) · Ersetzt das alte Handoff-Dokument aus der ExamplePlugin-Phase (obsolet).
+Stand: 2026-07-04 (T23/T24/T25 implementiert, Build+Tests gruen, manuelle qCC-Validierung offen) · Ersetzt das alte Handoff-Dokument aus der ExamplePlugin-Phase (obsolet).
 
 ---
 
@@ -73,6 +73,8 @@ Ort: `plugins/core/Standard/SeededPlanePlugin` · Build-Flag: `PLUGIN_STANDARD_S
 | Fehltreffer (leerer Raum) | Einfach `setEnabled(false)` + Redraw, kein Fehler-UI (Muster ccTracePolylineTool). | `ccTracePolylineTool.cpp:460-464` |
 | Metadata-Schiene | `ccObject::setMetaData(QVariantMap, true)` ist die vorhandene Schnittstelle für namespaced Metadaten; qCC zeigt sie automatisch im Properties-Panel unter "Meta data" (numerisch/bool sichtbar). Kein Namensparsing als Primärschnittstelle nötig. | T15-Implementierung |
 | `leftButtonClicked` und Drag | Das Signal wird bereits beim Mouse-Press emittiert; `m_mouseMoved` wird erst bei späteren Move-Events gesetzt und unterdrückt den Press nicht. `buttonReleased()` liefert keine Koordinaten, `mouseMoved` dagegen Position und Buttons. Klick-vs-Drag muss daher plugin-seitig bis Release verzögert werden. | `ccGLWindowInterface.cpp:6238-6276, 6328-6335, 6688-6706`; T16 |
+| **Auto-Normal-Distance-Schwelle — genaue Statistik (T23-Schritt-0-Doku-Lücke)** | Größe: **RMS-Fehler des PCA-Ebenenfits** (`FittedPlane::rmsError`, quadratischer Mittelwert der Punkt-Ebene-Abstände entlang der Normalen, `PlaneFitter::fitPlane()`). Schätzer: Fit über die **Original-Seed-Region vor jedem Wachstum** (bei T24-Gruppen: über die Vereinigung der Original-Regionen aller Gruppenmitglieder, ein gemeinsamer RMS). Faktor: **`max(2.0 × RMS, 1e-6)`** (`SeededPlanePlugin.cpp`, `fitSeedUnit()`, unverändert seit T9). **Wirkverhalten:** korrekt pro Einheit (Seed oder Gruppe) — jede Einheit bekommt ihre eigene, aus ihrem eigenen Erst-Fit abgeleitete Schwelle, auch bei "Update Fits" über mehrere Seeds gleichzeitig. **Anzeigeverhalten (Dialog-Label "Last used normal distance"):** zeigt nur den Wert der **ersten** Einheit in diesem Lauf, die tatsächlich über ihre Capture-Region hinausgewachsen ist (`appliedNormalDistance`-Variable, wird nur einmal pro `runFitForAllSeedsImpl()`-Aufruf gesetzt) — bei mehreren Seeds/Gruppen mit Auto-Schwelle im selben Lauf sind die tatsächlich je Einheit verwendeten Werte (korrekt in `SeededPlane.MaxNormalDistance`-Metadaten je Ergebnis-Plane sichtbar) im UI-Label **nicht** einzeln sichtbar, nur der erste. Kein Bug (Anzeige war laut T9(e) immer schon als reiner Hinweis gedacht, nie als vollständiges Protokoll), aber bislang nicht dokumentierte Einschränkung. | `SeededPlanePlugin.cpp` (`fitSeedUnit()`, vormals der Fit-Teil von `runFitForAllSeedsImpl()`), `PlaneFitter.cpp:84-97` |
+| **Region-Growing-Refit-Kadenz (T25-Schritt-0/V1-Verifikation)** | **Widerlegt die T25-Auftragsannahme "Erst-Fit-Ebene des Seeds konstant":** `RegionGrower::grow()` refittete bereits **vor** T25 periodisch gegen die bis dahin akzeptierte Region — Kadenz **`refitEveryNPoints` (Default 50), gemessen in akzeptierten Punkten, nicht Ringen/BFS-Wellen und nicht UI-konfigurierbar** (`RegionGrower.cpp`, Feld existierte bereits seit T9). Es gab also nie eine Wachstumsphase gegen eine eingefrorene Erst-Ebene. T25 führt daher **keine grundsätzlich neue Refit-Fähigkeit** ein, sondern (a) eine **alternative Kadenz** ("adaptiveRefit"-Option: einmal pro BFS-Ring statt alle 50 Punkte) und (b) das tatsächlich neue Sicherheitsnetz: den **Seed-Offset-Rollback** (kein Äquivalent existierte vorher). Default `adaptiveRefit=false` reproduziert die alte Punktzahl-Kadenz bit-identisch (Regressionstests `RegionGrower_*`, 10/10 vor T25 weiterhin grün). | `RegionGrower.h/.cpp` vor und nach T25; `tests/test_region_grower.cpp` |
 
 T4a (qBroom-Recherche) ist damit **erledigt**.
 
@@ -399,6 +401,92 @@ bestehenden T11-Zustandsstrukturen (`SeedRegion::fitted`, `SeedFitParameters`).
    genau einmal übernommen, kein Refit mit den neuen Parametern.
 4. Fitten → Schließen ohne Keep (Normalfall): Verhalten wie bisher (ein Satz, gekeept).
 5. Regression: T17-ESC-Leiter, T13-Undo, T11-Update-Fits/Refit-All, T19-Guard.
+
+### T23 — Leertaste toggelt Capture-Modus — ✅ ERLEDIGT (2026-07-04, Build gruen; manuelle qCC-Validierung steht aus)
+Umsetzung nach dem in AGENTS.md dokumentierten Shortcut-Mechanismus (qPlaneRelations R9i):
+`QShortcut(Qt::Key_Space, dialog)` mit `setContext(Qt::ApplicationShortcut)`, feuert denselben
+`captureSeedRequested()`-Signalpfad wie der Capture-Button. Guard im Slot: kein Auslösen, wenn
+der Dialog unsichtbar ist (Instanz bleibt zwischen Tool-Sitzungen versteckt am Leben, T19) oder
+ein Eingabe-Widget (Spinbox, Seed-Tabelle/Viewport) den Fokus hat. Zweistufige ESC-Leiter (T17)
+und implizites Keep beim Schließen unverändert, da nur der bestehende Capture-Toggle-Codepfad
+erneut angesprochen wird.
+**Akzeptanz:** Space startet/stoppt Capture auch nach Klick in die 3D-Ansicht; Space in einer
+Spinbox/Tabelle toggelt nicht; ESC-Leiter unverändert. Commit `e19149d4`.
+
+### T24 — Multi-Seed-Gruppen per STRG+Klick — ✅ ERLEDIGT (2026-07-04, Build + 10/10 Tests gruen; manuelle qCC-Validierung steht aus)
+`SeedRegion`/`FittedPlane` bekommen ein `groupId`-Feld (-1 = ungruppiert). STRG+Klick im
+Capture-Modus haengt den neuen Seed an die Gruppe des zuletzt gesetzten Seeds (Vektor-
+Anhaengeposition in `SeedManager`, robust gegenueber Undo, da rein zustandsabgeleitet statt
+über einen separaten Zaehler) — bildet dabei ggf. erst eine Gruppe aus Vorgaenger + neuem Seed.
+STRG+Klick als allererster Seed verhaelt sich wie ein normaler Klick plus kurzer Statushinweis.
+`runFitForAllSeedsImpl()` verarbeitet Seeds jetzt einheitenweise (`fitSeedUnit()`): eine Gruppe
+wird als Vereinigung der Original-Regionen aller Mitglieder an `RegionGrower::grow()` übergeben
+(ein PCA-Fit, ein `FittedPlane`-Eintrag mit `groupId`, ein `ccPlane`-Ergebnis "Seed Group N
+Plane"), ungruppierte Seeds laufen unverändert einzeln. Replace-Semantik (T14) und das
+T20-Close-Prinzip (`onlyResultlessSeeds`) wirken dadurch automatisch gruppenweise (eine
+Gruppe ohne Ergebnis wird beim Schliessen einmal als Gruppe gefittet). Separates
+`m_planeEntitiesByGroup`-Tracking neben `m_planeEntitiesBySeed` verhindert Doppel-Free über die
+geteilte Plane-Entity. Sichtbares Feedback: Seed-Marker- und Plane-Namen zeigen die Gruppen-
+zugehörigkeit ("Seed N (Group G)" / "Seed Group G Plane"); neue Metadaten
+`SeededPlane.GroupId`; Debug-Tabelle bekommt eine Group-Spalte.
+**Entwurfsentscheidung (Remove Seed × Gruppe, über die Akzeptanzkriterien hinaus):** Entfernt
+man ein einzelnes Gruppenmitglied, wird das gemeinsame Ergebnis der Gruppe verworfen und alle
+verbleibenden Mitglieder als ungefittet markiert (erzwingt Refit beim nächsten Update Fits);
+schrumpft die Gruppe auf 1 Mitglied, wird dieses automatisch entgruppt. Nicht Teil der
+T24-Akzeptanzkriterien, aber notwendig, um einen dangling/doppelt-getrackten Plane-Pointer zu
+vermeiden.
+**Akzeptanz:** 3 Seeds per STRG-Kette + 1 Einzel-Seed, Update Fits → genau 2 Ergebnisflächen
+(Gruppenfläche deckt alle 3 Regionen ab); erneutes Update Fits erzeugt keine Duplikate
+(Replace gruppenweise); Einzel-Seed-Verhalten in allen Pfaden unverändert (10/10 bestehende
+`SeededPlanePluginTests` weiterhin grün, keine Regression an PlaneFitter/RegionGrower).
+Commit `4c57f3f0`.
+
+### T25 — Adaptives Refit beim Region Growing (Option) — ✅ ERLEDIGT (2026-07-04, Build + 12/12 Tests gruen; manuelle qCC-Validierung steht aus)
+**V1-Befund zuerst (siehe auch Abschnitt 3, Tabellenzeile "Region-Growing-Refit-Kadenz"):**
+Die Auftragsannahme "Erst-Fit-Ebene konstant" ist durch den Code widerlegt — `RegionGrower`
+refittete bereits seit T9 periodisch (`refitEveryNPoints`, Default 50 akzeptierte Punkte,
+nicht UI-konfigurierbar) gegen die akkumulierte Region. T25 ist damit keine neue
+Refit-Fähigkeit, sondern (a) eine alternative Kadenz (pro BFS-Ring statt pro Punktzahl) und
+(b) das tatsächlich neue Sicherheitsnetz: der Seed-Offset-Rollback.
+**Umsetzung:** Neue `RegionGrowingParams`-Felder `adaptiveRefit` (Default `false`, reproduziert
+die alte Punktzahl-Kadenz bit-identisch) und `maxSeedOffset` (0 = aus). Bei `adaptiveRefit=true`
+refittet `RegionGrower::grow()` einmal pro vollständig abgearbeiteter BFS-Ringgeneration
+(`ringRemaining`-Zähler) statt alle `refitEveryNPoints` Punkte. Nach jedem Ring-Refit wird bei
+`maxSeedOffset > 0` geprüft, ob ein Seed-Ankerpunkt (`seedAnchorPoints`, ein Punkt je
+beitragendem Seed — bei T24-Gruppen also einer je Gruppenmitglied) weiter als `maxSeedOffset`
+von der neu gefitteten Ebene absteht; falls ja, wird **nur der Refit** zurückgerollt (letzte
+stabile Ebene bleibt bestehen, bereits akzeptierte Punkte des Rings bleiben Teil der Region)
+und das Wachstum endet dort. Dialog: Checkbox "Adaptive refit" (Default aus) + Feld "Max. Seed
+Offset" (0/"Off"). Neue Metadaten `SeededPlane.AdaptiveRefit`/`SeededPlane.MaxSeedOffset`;
+`SeedFitParameters` um beide Felder erweitert, `paramsMatch` (T11 Update-Fits-Skip) und der
+Undo-Rebuild-Pfad (`restoreVisualsFromSeedState`) berücksichtigen sie.
+**Auto-Normal-Schwelle vom Refit berührt?** Nein — der Schwellenwert selbst
+(`max(2×RMS,1e-6)`) wird einmalig vor Wachstumsbeginn aus dem Erst-Fit der Union berechnet und
+nie neu berechnet, unabhängig von `adaptiveRefit`; nur die *Ebene*, gegen die der Abstand
+gemessen wird, ändert sich mit dem Refit. Verhalten bei Default-AUS unverändert.
+**Zusammenspiel mit T24:** funktioniert unverändert (`fitSeedUnit()` reicht die Anker-Punkte
+aller Gruppenmitglieder durch) — kein Sonderfall nötig, da `grow()` bereits generisch über
+eine Liste von Ankerpunkten arbeitet.
+**Automatisiert validiert (statt nur qCC, analog T10):** zwei neue Tests in
+`test_region_grower.cpp`: `RegionGrower_BentStrip_SeedOffsetStopsGrowthOnCurvature` (neuer
+Synthetic-Cloud-Helfer `appendBentStrip()` — Facetten-Kette mit 8°-Diederwinkel pro Segment,
+approximiert einen Zylindermantelausschnitt; belegt, dass eine enge `maxSeedOffset`-Schwelle
+das Wachstum nachweislich früher stoppt als ohne Schwelle, und dass der Seed-Ankerpunkt
+innerhalb der Toleranz zur finalen Ebene bleibt) sowie
+`RegionGrower_AdaptiveRefitDefaultOff_MatchesPreT25Idempotency` (Default-Werte-Regressionscheck).
+12/12 Tests grün, keine Regression an den 10 Bestandstests.
+**Nicht automatisiert nachgewiesen (Doku-Ehrlichkeit):** Das ursprüngliche Akzeptanzkriterium
+"leicht verrauschte große Ebene, Seed nahe Rand: Fläche wächst weiter (Mittelung über die
+Region statt lokaler Seed-Normale)" beruhte auf der widerlegten V1-Annahme (dieser Codebasis
+gab es die "nur lokale Seed-Normale, kein Refit" Referenzsituation nie) und ist daher nicht
+sinnvoll als eigenständiger automatisierter Test reproduzierbar; der tatsächlich neue,
+demonstrierbare Effekt ist die Ring- vs. Punktzahl-Kadenz plus der Seed-Offset-Rollback, beide
+oben getestet.
+**Akzeptanz:** Option AUS: Ergebnisse identisch zum Bestand (bestehende 10 Regressionstests
+unverändert grün). Option AN + Zylindermantel-Szene: Growing stoppt über das
+Seed-Offset-Kriterium statt endlos um die Krümmung herumzulaufen; Ergebnis-Ebene enthält den
+Seed innerhalb der Toleranz (automatisiert nachgewiesen). Manuelle qCC-Prüfung (reale
+SLAM-Wand/Zylinder) steht noch aus, siehe `session-handoff.md`.
 
 ### Später (eigene Meilensteine, erst nach T0–T7 planen)
 - **SurfaceModel / Verschnitt / RelationGraph als eigenes künftiges Plugin:** Der
