@@ -1173,3 +1173,52 @@ erwarteten Geschwister-Fall). Motiviert R9j (Vorfahren-Heuristik ersetzt durch
   Results-Root-Metadatur aus, unabhängig davon, unter welchem Elternknoten er hängt (mehrere
   gescopte Roots aus verschiedenen Szenen, R8, werden dadurch alle korrekt übersprungen, ohne
   sie einzeln aufzählen zu müssen).
+
+- **R9i (Leertaste toggelt Pick-Pair-Modus, B8):**
+  **V9-Befund:** Leertaste ist frei. `Qt::Key_Space` wird im Repo nur innerhalb einzelner
+  Werkzeugdialoge selbst gebunden (`ccGraphicalSegmentationTool.cpp`,
+  `ccSectionExtractionTool.cpp`, `ccGraphicalTransformationTool.cpp`,
+  `qCompass/ccCompassDlg.cpp` — jeweils über `ccOverlayDialog::addOverriddenShortcut`), NICHT
+  global in `MainWindow` oder `ccGLWindowInterface` (kein Treffer für `Key_Space` in
+  `libs/qCC_glWindow` oder ein `setShortcut`/globales Tastenkürzel in `qCC/mainwindow.cpp`).
+  Kein Konflikt zu erwarten.
+  **V10-Befund:** Mechanismus verifiziert, nicht angenommen. `ccOverlayDialog`
+  (`libs/CCPluginAPI/include/ccOverlayDialog.h`, von `qCompass` UND mehreren qCC-Tools
+  produktiv genutzt) installiert dafür einen `eventFilter()` auf **allen**
+  `QApplication::topLevelWidgets()` (`linkWith()`), gecodet fürs Segmentierungs-/
+  Abschnitts-Werkzeug-Muster (Space = "Pause"-Button, ESC = "Abbrechen"). Für unseren
+  `QDialog(parent, Qt::Tool)`-Werkzeugdialog (T18-Muster) wäre die Übernahme dieser Basisklasse
+  zu invasiv (erzwingt `Qt::FramelessWindowHint` + eigene `start()`/`stop()`/`linkWith()`-
+  Lebenszyklus-Semantik, hätte unser bereits validiertes Fenster-/Aktivierungsverhalten aus
+  R9c-R9j riskiert). Stattdessen: `QShortcut(QKeySequence(Qt::Key_Space), this)` mit
+  `setContext(Qt::ApplicationShortcut)` — dokumentiertes Qt-Verhalten "feuert unabhängig davon,
+  welches Fenster der Anwendung gerade den Fokus hat", ohne eigene Fensterverwaltung. Neuer,
+  additiver Abschnitt "Fokus-unabhängige Tastenkürzel für Werkzeugdialoge" in `AGENTS.md`
+  (SeededPlane-Fakt-Muster T16/T17/T18 fortgeführt) — SeededPlane erhält denselben Mechanismus
+  bei Bedarf in einer Folgesession, hier nicht angefasst.
+  **Umsetzung:** `PlaneRelationsDialog`-Konstruktor legt den `QShortcut` an, verbunden mit
+  neuem `private slot onSpaceShortcutActivated()`. Der Slot prüft `isVisible()` (Requirement
+  1: nur aktiv, solange der Dialog offen ist) und `QApplication::focusWidget()` gegen
+  `QAbstractSpinBox`/`QLineEdit`/die Tabelle (inkl. `m_table->isAncestorOf(focused)` für deren
+  Viewport, das eigentliche Fokusziel ohne In-Place-Editoren) — bei Treffer kein Toggle
+  (Requirement 2). Sonst `emit pickPairButtonClicked()` — **derselbe Signalpfad wie der
+  Button** (Requirement 1: "gleicher Code-Pfad"), `qPlaneRelations::onPickPairButtonClicked()`
+  bleibt gänzlich unangetastet. Die Statuszeilen-Meldung bei jedem Moduswechsel (Requirement 3)
+  war dadurch bereits automatisch erfüllt (dieselbe bestehende Logik in
+  `onPickPairButtonClicked()`), keine Zusatzarbeit nötig. Commit folgt.
+
+### Befunde (R9i)
+- **`ccOverlayDialog` bewusst NICHT als Basisklasse übernommen:** Träfe zwar exakt unser
+  Bedürfnis ("ein Tastenkürzel, unabhängig vom Fokus"), erzwingt aber
+  `Qt::FramelessWindowHint` (passt nicht zum T18-validierten `Qt::Tool`-Fensterrahmen) und
+  eine eigene Prozess-Lebenszyklus-API (`start()`/`stop()`/`linkWith()`), die mit unserem
+  bereits mehrfach validierten `show()`/`raise()`/`activateWindow()`-Fensterverhalten
+  (R9c/R9f) kollidieren würde. `Qt::ApplicationShortcut` erreicht denselben Effekt ohne
+  Fensterverwaltungs-Nebenwirkungen — bewusste, dokumentierte Abweichung vom
+  Repo-internen Referenzmuster, kein Versehen.
+- **Kein `isKindOf`/Ahnenketten-Aufwand nötig, um "Eingabe-Widget" zu erkennen:** Da unsere
+  Spinboxen alle `QDoubleSpinBox` (⊂ `QAbstractSpinBox`) sind und die Tabelle
+  `NoEditTriggers` hat (kein In-Place-Editor, der Viewport selbst ist das Fokusziel), decken
+  drei einfache `qobject_cast`/`isAncestorOf`-Prüfungen den gesamten aktuellen
+  Eingabe-Widget-Bestand des Dialogs ab — keine generische "ist das ein Eingabe-Widget"-
+  Heuristik nötig.

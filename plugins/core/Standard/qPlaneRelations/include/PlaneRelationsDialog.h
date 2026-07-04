@@ -86,6 +86,14 @@ protected:
 	//! click -- see qPlaneRelations.cpp::doAction() for the other half of this fix.
 	void showEvent(QShowEvent* event) override;
 
+private slots:
+	//! R9i/B8: fired by the application-wide Space shortcut. Re-emits pickPairButtonClicked()
+	//! (the exact same code path as the button) unless the dialog is currently hidden or an
+	//! input widget (spinbox/table/line edit) has keyboard focus -- see V9/V10 in
+	//! session-handoff.md for why an application-scoped QShortcut was chosen over an
+	//! eventFilter on the GL widget.
+	void onSpaceShortcutActivated();
+
 private:
 	QDoubleSpinBox* m_proximityGateSpin;
 	QDoubleSpinBox* m_parallelAngleSpin;

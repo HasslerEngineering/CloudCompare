@@ -1,5 +1,7 @@
 #include "../include/PlaneRelationsDialog.h"
 
+#include <QAbstractSpinBox>
+#include <QApplication>
 #include <QCheckBox>
 #include <QCloseEvent>
 #include <QDoubleSpinBox>
@@ -7,7 +9,9 @@
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
+#include <QLineEdit>
 #include <QPushButton>
+#include <QShortcut>
 #include <QShowEvent>
 #include <QSignalBlocker>
 #include <QTableWidget>
@@ -113,6 +117,14 @@ PlaneRelationsDialog::PlaneRelationsDialog(QWidget* parent)
 	connect(m_hidePointCloudsCheck, &QCheckBox::toggled, this, &PlaneRelationsDialog::hidePointCloudsToggled);
 	connect(m_hidePlanesCheck, &QCheckBox::toggled, this, &PlaneRelationsDialog::hidePlanesToggled);
 
+	// R9i/B8: Space toggles Pick Pair mode, application-wide (Qt::ApplicationShortcut) so it
+	// fires whether the GL view or this dialog currently has OS focus -- see V9/V10 in
+	// session-handoff.md. onSpaceShortcutActivated() gates it to "dialog visible" and "no
+	// input widget focused".
+	QShortcut* pickPairSpaceShortcut = new QShortcut(QKeySequence(Qt::Key_Space), this);
+	pickPairSpaceShortcut->setContext(Qt::ApplicationShortcut);
+	connect(pickPairSpaceShortcut, &QShortcut::activated, this, &PlaneRelationsDialog::onSpaceShortcutActivated);
+
 	// R9c: the dialog opens passively (no auto-compute) -- make that explicit instead of
 	// showing a blank status line.
 	m_statusLabel->setText(tr("No results yet -- click Compute Relations."));
@@ -163,6 +175,29 @@ void PlaneRelationsDialog::showEvent(QShowEvent* event)
 			activateWindow();
 		}
 	});
+}
+
+void PlaneRelationsDialog::onSpaceShortcutActivated()
+{
+	if (!isVisible())
+	{
+		return;
+	}
+
+	// R9i acceptance: Space must not fire while a spinbox/table/line-edit has keyboard
+	// focus (typing a tolerance value, navigating the table). m_table->isAncestorOf() also
+	// catches its viewport (the actual focus target for a table without in-place editors).
+	QWidget* focused = QApplication::focusWidget();
+	const bool blockedByInputWidget = focused
+	    && (qobject_cast<QAbstractSpinBox*>(focused) || qobject_cast<QLineEdit*>(focused)
+	        || focused == m_table || m_table->isAncestorOf(focused));
+	if (blockedByInputWidget)
+	{
+		return;
+	}
+
+	// Same code path as the "Pick Pair" button itself (R9i requirement 1).
+	emit pickPairButtonClicked();
 }
 
 RelationParams PlaneRelationsDialog::relationParams() const

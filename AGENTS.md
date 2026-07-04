@@ -143,6 +143,35 @@ da `ccOctree : public QObject, public CCCoreLib::DgmOctree`), ohne dass RegionGr
   `QDialog(parent)` kann bei synchronen DB-/Redraw-Aktualisierungen hinter das Hauptfenster
   geraten, obwohl `isVisible()` weiterhin `true` ist.
 
+### Fokus-unabhängige Tastenkürzel für Werkzeugdialoge (aus qPlaneRelations-R9i, 2026-07-04)
+
+- Ein einzelnes Tastenkürzel, das unabhängig davon feuern soll, ob die 3D-Ansicht oder der
+  Werkzeugdialog selbst den OS-Fokus hat, lässt sich am einfachsten über einen
+  `QShortcut(QKeySequence(...), dialogParent)` mit `setContext(Qt::ApplicationShortcut)`
+  lösen — kein manuelles `installEventFilter()` auf dem GL-Widget nötig (das reicht nur, um
+  Tasten *während* eines aktiven Modus abzufangen, wenn die 3D-Ansicht fokussiert ist, wie
+  bei der bestehenden ESC-Leiter, s.o. — nicht aber, um den Modus über dieselbe Taste auch zu
+  *starten*, wenn der Dialog offen, aber noch kein Modus aktiv ist).
+- CloudCompare-Kern kennt für genau dieses Bedürfnis bereits `ccOverlayDialog`
+  (`libs/CCPluginAPI/include/ccOverlayDialog.h`, u. a. von `qCompass` sowie mehreren
+  qCC-Werkzeugen wie `ccGraphicalSegmentationTool` genutzt): `addOverriddenShortcut(key)` +
+  `eventFilter()` auf **allen** `QApplication::topLevelWidgets()`. Für ein normales
+  `QDialog(parent, Qt::Tool)`-Werkzeugfenster (T18-Muster) ist das aber unnötig invasiv (der
+  Basisklassen-Konstruktor erzwingt `Qt::FramelessWindowHint`, dazu eine eigene
+  `start()`/`stop()`/`linkWith()`-Lebenszyklus-Semantik) — der schlankere
+  `Qt::ApplicationShortcut`-Weg erreicht denselben Effekt ohne diese Nebenwirkungen.
+- Ein derart global registriertes Tastenkürzel feuert auch, während ein Eingabe-Widget
+  (Spinbox, Tabelle, Textfeld) innerhalb desselben Dialogs den Fokus hat — falls das
+  Kürzel dort NICHT auslösen soll (z. B. weil die Taste sonst Text-/Werteingabe stören
+  würde), muss der Slot selbst `QApplication::focusWidget()` prüfen (u. a.
+  `qobject_cast<QAbstractSpinBox*>` / `QLineEdit*` sowie `widget->isAncestorOf(focused)`
+  für Containerwidgets wie eine Tabelle, deren Viewport das eigentliche Fokusziel ist) und
+  in diesem Fall früh zurückkehren, statt sich auf Qt, ein zweites Kürzel oder den
+  Widget-eigenen Tastaturhandler zu verlassen.
+- Betrifft plugin-übergreifend jeden Werkzeugdialog mit T18-Muster, der ein globales
+  Tastenkürzel braucht (SeededPlane erhält denselben Mechanismus bei Bedarf in einer
+  Folgesession, s. `qPlaneRelations/session-handoff.md` R9i).
+
 ### Skalarfeld-Fakten (aus T2, 2026-07-03)
 
 - `ScalarType` ist ein **globaler** Typedef (`CCTypes.h`) — `CCCoreLib::ScalarType`
