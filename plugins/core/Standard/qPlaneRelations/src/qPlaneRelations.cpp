@@ -36,6 +36,11 @@ namespace
 	const char* kMetaClippedLength = "PlaneRelations.ClippedLength";
 	// R9: interactive (forced) edge metadata.
 	const char* kMetaForced = "PlaneRelations.Forced";
+	// R9d: distinguishes auto (Compute Relations) from interactive (Pick Pair) results,
+	// independently of the .Type string above -- the replace-protection gate reads this.
+	const char* kMetaSource = "PlaneRelations.Source";
+	const char* kSourceAuto = "auto";
+	const char* kSourceInteractive = "interactive";
 
 	// Corner-point metadata (R6).
 	const char* kMetaSourceC = "PlaneRelations.SourceC";
@@ -47,6 +52,10 @@ namespace
 	const char* kMetaEntityCount = "PlaneRelations.EntityCount";
 	const char* kMetaPairCount = "PlaneRelations.PairCount";
 	const char* kMetaCornerCount = "PlaneRelations.CornerCount";
+	// R9d: the "Interactive" subfolder under a results root is found by this marker (not
+	// by name), same pattern as findExistingResultsRoot()'s use of kMetaCollectionType.
+	const char* kCollectionTypeInteractiveGroup = "InteractiveGroup";
+	const char* kInteractiveGroupName = "Interactive";
 
 	//! R6: corner points must stand out clearly against edges/source geometry.
 	constexpr unsigned kCornerPointSize = 8;
@@ -192,6 +201,7 @@ ccPolyline* qPlaneRelations::createEdgeEntity(const PlaneRelation& relation, con
 	metadata[kMetaDirZ] = relation.edgeDirection.z;
 	metadata[kMetaExtended] = (relation.extendedStart || relation.extendedEnd);
 	metadata[kMetaClippedLength] = relation.clippedLength;
+	metadata[kMetaSource] = interactive ? QString(kSourceInteractive) : QString(kSourceAuto);
 	if (interactive)
 	{
 		metadata[kMetaForced] = relation.forced;
@@ -229,6 +239,8 @@ ccPointCloud* qPlaneRelations::createCornerEntity(const CornerPoint& corner, con
 	metadata[kMetaSourceB] = nameB;
 	metadata[kMetaSourceC] = nameC;
 	metadata[kMetaEdgeCount] = corner.edgeCount;
+	// R9d: corner points only ever come from a "Compute Relations" run.
+	metadata[kMetaSource] = QString(kSourceAuto);
 	cloud->setMetaData(metadata, true);
 
 	return cloud;
@@ -303,6 +315,33 @@ void qPlaneRelations::attachResultsRoot(ccHObject* root, ccHObject* parent)
 	m_app->addToDB(root);
 }
 
+ccHObject* qPlaneRelations::findOrCreateInteractiveGroup(ccHObject* root)
+{
+	if (!root)
+	{
+		return nullptr;
+	}
+
+	for (unsigned i = 0; i < root->getChildrenNumber(); ++i)
+	{
+		ccHObject* child = root->getChild(i);
+		if (child && child->getMetaData(kMetaCollectionType).toString() == QString(kCollectionTypeInteractiveGroup))
+		{
+			return child;
+		}
+	}
+
+	ccHObject* group = makeResultsGroup(kInteractiveGroupName);
+	QVariantMap metadata;
+	metadata[kMetaSchemaVersion] = kPlaneRelationsMetadataSchemaVersion;
+	metadata[kMetaCollectionType] = QString(kCollectionTypeInteractiveGroup);
+	group->setMetaData(metadata, true);
+	// Same "already-parented, then addToDB()" pattern as attachResultsRoot() itself uses --
+	// `root` is never the DB root here, so this always takes the reparenting branch.
+	attachResultsRoot(group, root);
+	return group;
+}
+
 void qPlaneRelations::computeAndBuildResults(const RelationParams& params)
 {
 	if (!m_app)
@@ -342,14 +381,32 @@ void qPlaneRelations::computeAndBuildResults(const RelationParams& params)
 		sourceEntities.push_back(item.entity);
 	}
 	ccHObject* commonParent = findCommonAncestor(sourceEntities);
-	ccHObject* oldRoot = findExistingResultsRoot(commonParent);
-	if (oldRoot)
+	// R9d: replace only THIS run's own previous "auto" results -- an existing root (if any)
+	// is reused in place, and only its direct children tagged PlaneRelations.Source=="auto"
+	// are removed. Interactive edges (under the "Interactive" subfolder) and anything
+	// without our tag (foreign/legacy content) survive untouched.
+	ccHObject* root = findExistingResultsRoot(commonParent);
+	bool isNewRoot = false;
+	if (root)
 	{
-		m_app->removeFromDB(oldRoot, true);
-		if (oldRoot == m_resultsRoot)
+		std::vector<ccHObject*> autoChildren;
+		for (unsigned i = 0; i < root->getChildrenNumber(); ++i)
 		{
-			m_resultsRoot = nullptr;
+			ccHObject* child = root->getChild(i);
+			if (child && child->getMetaData(kMetaSource).toString() == QString(kSourceAuto))
+			{
+				autoChildren.push_back(child);
+			}
 		}
+		for (ccHObject* child : autoChildren)
+		{
+			m_app->removeFromDB(child, true);
+		}
+	}
+	else
+	{
+		root = makeResultsGroup("Plane Relations");
+		isNewRoot = true;
 	}
 
 	std::vector<PlanarSurface> surfaces;
@@ -365,7 +422,6 @@ void qPlaneRelations::computeAndBuildResults(const RelationParams& params)
 	// what actually gets built.
 	const std::vector<CornerPoint> corners = RelationEngine::computeCornerPoints(surfaces, relations, params);
 
-	ccHObject* root = makeResultsGroup("Plane Relations");
 	int edgeCount = 0;
 	std::vector<RelationTableRow> tableRows;
 	tableRows.reserve(relations.size());
@@ -428,7 +484,10 @@ void qPlaneRelations::computeAndBuildResults(const RelationParams& params)
 	rootMetadata[kMetaCornerCount] = cornerCount;
 	root->setMetaData(rootMetadata, true);
 
-	attachResultsRoot(root, commonParent);
+	if (isNewRoot)
+	{
+		attachResultsRoot(root, commonParent);
+	}
 	m_resultsRoot = root;
 
 	// Status line wording per projectPlan.md Abschnitt 5/R4+R6: "N Entitaeten, M Paare,
@@ -857,10 +916,14 @@ void qPlaneRelations::onItemPicked(const ccPickingListener::PickedItem& pickedIt
 			m_resultsRoot = root;
 		}
 
+		// R9d: interactive edges live under an "Interactive" subfolder of the results root,
+		// tagged separately from the root's own "auto" children -- Compute Relations' replace
+		// sweep only removes direct children tagged Source=="auto", so this survives it.
+		ccHObject* interactiveGroup = findOrCreateInteractiveGroup(root);
 		ccPolyline* edge = createEdgeEntity(result.relation, nameA, nameB, true);
-		if (edge)
+		if (edge && interactiveGroup)
 		{
-			root->addChild(edge);
+			interactiveGroup->addChild(edge);
 		}
 
 		if (m_dialog)

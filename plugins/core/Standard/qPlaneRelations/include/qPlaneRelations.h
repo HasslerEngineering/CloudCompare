@@ -76,6 +76,11 @@ private:
 	//! root, else a plain top-level entity -- unchanged behaviour for the "everything under
 	//! DB root" case), see the ccDBRoot::addElement() finding in projectPlan.md Abschnitt 3.
 	void attachResultsRoot(ccHObject* root, ccHObject* parent);
+	//! R9d: the "Interactive" child of `root` (found via metadata, not name), created
+	//! lazily on first use. Keeps interactively created edges out of the "auto" replace
+	//! sweep in computeAndBuildResults() (which only removes direct children of `root`
+	//! tagged PlaneRelations.Source=="auto").
+	ccHObject* findOrCreateInteractiveGroup(ccHObject* root);
 
 	// --- R9: interactive click-move-click mode ------------------------------------------
 	//
