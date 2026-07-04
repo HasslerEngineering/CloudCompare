@@ -8,9 +8,11 @@
 #include <QHeaderView>
 #include <QLabel>
 #include <QPushButton>
+#include <QShowEvent>
 #include <QSignalBlocker>
 #include <QTableWidget>
 #include <QTableWidgetItem>
+#include <QTimer>
 #include <QVBoxLayout>
 
 namespace
@@ -131,6 +133,24 @@ void PlaneRelationsDialog::closeEvent(QCloseEvent* event)
 {
 	emit aboutToCloseWhileActive();
 	QDialog::closeEvent(event);
+}
+
+void PlaneRelationsDialog::showEvent(QShowEvent* event)
+{
+	QDialog::showEvent(event);
+
+	// R9f/B5 mitigation: qPlaneRelations::doAction() calls activateWindow() synchronously
+	// within the same click that triggered the plugin action, before the OS has actually
+	// finished processing that activation -- the user's very next click can then land
+	// while activation is still "in flight" and gets spent on it instead of the button
+	// underneath. Re-asserting activation one event-loop turn later (after Qt/the window
+	// system have settled) closes that race for the "freshly opened dialog" case.
+	QTimer::singleShot(0, this, [this]() {
+		if (isVisible())
+		{
+			activateWindow();
+		}
+	});
 }
 
 RelationParams PlaneRelationsDialog::relationParams() const

@@ -12,6 +12,7 @@ class QCloseEvent;
 class QDoubleSpinBox;
 class QLabel;
 class QPushButton;
+class QShowEvent;
 class QTableWidget;
 
 //! Presentation-only row for the relation table (one row per pair from computeRelations()).
@@ -68,6 +69,11 @@ protected:
 	//! R9: the dialog may be closed while the interactive mode is active -- make sure the
 	//! mode gets torn down (no dangling GL-window signal connections / overlay entities).
 	void closeEvent(QCloseEvent* event) override;
+	//! R9f/B5 mitigation: re-asserts window activation one event-loop turn after becoming
+	//! visible, so the OS-level activation (triggered by show()/activateWindow() in
+	//! qPlaneRelations::doAction()) has actually completed before the user's next physical
+	//! click -- see qPlaneRelations.cpp::doAction() for the other half of this fix.
+	void showEvent(QShowEvent* event) override;
 
 private:
 	QDoubleSpinBox* m_proximityGateSpin;

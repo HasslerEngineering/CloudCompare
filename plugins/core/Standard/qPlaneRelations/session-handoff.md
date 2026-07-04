@@ -986,5 +986,39 @@ erwarteten Geschwister-Fall). Motiviert R9j (Vorfahren-Heuristik ersetzt durch
 - **B8 (Wunsch):** Leertaste soll den Pick-Pair-Modus umschalten.
 
 ### Erledigt
-
-*(wird nach Abschluss von R9f/R9h/R9g/R9j/R9i ergänzt)*
+- **R9f (Compute-Button-Doppelklick, B5):** **V6-Befund:** Keine der drei Hypothesen
+  konnte als reiner Logikfehler im Plugin-Code verifiziert werden —
+  `onComputeRequested()`/`computeAndBuildResults()` haben keinen Zustand, der einen ersten
+  Aufruf stillschweigend anders behandeln würde als einen zweiten (kein Caching-Flag, kein
+  "Erstlauf initialisiert nur"-Muster); Hypothese (b) Signal-Verdrahtung ist ebenfalls
+  widerlegt (`computeRequested`/`onComputeRequested` genau einmal verbunden, hinter
+  `if (!m_dialog)`-Gate). **Diese Session konnte den Klick-Mechanismus mangels
+  interaktiver GUI in dieser Umgebung NICHT selbst reproduzieren** (Headless-Shell, kein
+  Zugriff auf eine laufende qCC-Instanz mit Maus/Fenster-Fokus) — das im Kickoff erlaubte
+  "temporäre Logging zum Reproduzieren, danach entfernen" konnte deshalb nicht durchlaufen
+  werden. Stattdessen: Hypothese (a) (Klick wird von der Fenster-Aktivierung des
+  `Qt::Tool`-Dialogs "verbraucht") ist die einzige verbliebene, mit dem beschriebenen
+  Muster (reproduzierbar sowohl direkt nach dem Öffnen ALS AUCH nach einer 3D-Ansicht-
+  Interaktion, obwohl der Dialog in letzterem Fall längst offen ist und `doAction()` gar
+  nicht erneut läuft) konsistente Erklärung — ein bekanntes Verhaltensmuster für
+  Qt::Tool-/Utility-Fenster, die beim (Wieder-)Erlangen des OS-Fensterfokus den ersten
+  Klick für die Aktivierung "verbrauchen" statt ihn an das Kind-Widget weiterzureichen.
+  **Umsetzung (zwei risikoarme, in sich korrekte Absicherungen, kein spekulativer
+  Rundum-Fix):**
+  1. `doAction()` ruft `raise()`/`activateWindow()` nur noch auf, wenn der Dialog vorher
+     nicht sichtbar war oder aktuell nicht das aktive Fenster ist (`isActiveWindow()`) —
+     vermeidet eine redundante, doppelte Aktivierungsanfrage bei jedem erneuten
+     Toolbar-Klick, während der Dialog bereits offen und fokussiert ist.
+  2. Neuer `PlaneRelationsDialog::showEvent()`-Override: setzt per
+     `QTimer::singleShot(0, ...)` einen zweiten `activateWindow()`-Aufruf eine
+     Event-Loop-Runde später ab — schließt das Zeitfenster, in dem die durch
+     `doAction()` ausgelöste Aktivierung beim Rückkehren aus dem Klick-Handler noch nicht
+     vollständig vom Fenstersystem verarbeitet ist, bevor der Nutzer den nächsten
+     physischen Klick auslöst (deckt konkret das Szenario "unmittelbar nach dem Öffnen"
+     ab). **Deckt NICHT zwingend das zweite Akzeptanzkriterium ab** (Fokus lag auf dem
+     GL-Fenster, Dialog war schon offen) — dafür wäre die OS-/Fenstersystem-Ebene der
+     mutmaßliche Ort, was aus dem Plugin heraus nicht sauber beeinflussbar ist. **Muss von
+     Johannes empirisch bestätigt werden (P1)** — falls B5 weiterhin (insbesondere im
+     zweiten Szenario) auftritt, ist eine Folgesession mit echtem interaktivem Debugging
+     (Logging, das ein Mensch tatsächlich beim Klicken beobachten kann) nötig, keine
+     weitere Spekulation ohne GUI-Zugriff. Commit `<wird nach diesem Eintrag gesetzt>`.

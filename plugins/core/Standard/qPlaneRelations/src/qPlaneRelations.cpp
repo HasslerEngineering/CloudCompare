@@ -150,9 +150,18 @@ void qPlaneRelations::doAction()
 	// R9c: opening the dialog is passive -- no computation, no deletion of existing
 	// results, no new entities. Only the "Compute Relations" button (onComputeRequested)
 	// triggers a run; see AGENTS.md/projectPlan.md R9c for the acceptance rationale.
+	//
+	// R9f/B5 mitigation: only force-activate when the dialog isn't already the active
+	// window. Calling raise()/activateWindow() unconditionally on every doAction() (even
+	// when the dialog was already open and focused) issues a redundant OS-level activation
+	// request; see PlaneRelationsDialog::showEvent() for the other half of this fix.
+	const bool wasVisible = m_dialog->isVisible();
 	m_dialog->show();
-	m_dialog->raise();
-	m_dialog->activateWindow();
+	if (!wasVisible || !m_dialog->isActiveWindow())
+	{
+		m_dialog->raise();
+		m_dialog->activateWindow();
+	}
 }
 
 void qPlaneRelations::onComputeRequested()
