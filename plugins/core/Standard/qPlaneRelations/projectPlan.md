@@ -1,6 +1,6 @@
 # Projektplan: qPlaneRelations für CloudCompare
 
-Stand: 2026-07-05 (R9k + R10-V0 implementiert, Build gruen, manuelle qCC-Validierung offen) · Ablageort im Repo: `plugins/core/Standard/qPlaneRelations/projectPlan.md`
+Stand: 2026-07-05 (R9k abgenommen, R10-V0 implementiert, R9l/R10a/R10b spezifiziert) · Ablageort im Repo: `plugins/core/Standard/qPlaneRelations/projectPlan.md`
 Übergreifende Arbeitsregeln und Build-Recipe: `AGENTS.md` im Repo-Root (gilt repo-weit).
 Schwesterprojekt: SeededPlanePlugin (eigene Doku im Repo-Root) — dessen bewährte Muster
 (CC-freie Kernklassen, Testsuite, Metadaten-Schema, Handoff-Disziplin) gelten hier als Vorbild.
@@ -665,7 +665,16 @@ bestätigt).
 - Space in einer fokussierten Spinbox toggelt NICHT.
 - ESC-Leiter und Button-Verhalten unverändert.
 
-### R9k — Expliziter Redraw nach Ergebnis-Änderungen + Klick-Diagnose (B9, B5-Diagnose) — ✅ ERLEDIGT (2026-07-05, Build + 32/32 Tests gruen; manuelle qCC-Validierung steht aus)
+### R9k — Expliziter Redraw nach Ergebnis-Änderungen + Klick-Diagnose (B9, B5-Diagnose) — ✅ ERLEDIGT UND ABGENOMMEN (2026-07-05, Build + 32/32 Tests gruen; manuelle Prüfliste P1-P4 von Johannes bestanden)
+
+**Abnahmeergebnis (2026-07-05):** P1-P4 bestanden. **B9 behoben** (Eckpunkt erscheint
+sofort nach "Update Corners", ohne Viewport-Änderung). **B5 GESCHLOSSEN:** Die
+Klick-Diagnose (P3) ergab **Fall A in beiden Szenarien** (frisch geöffneter Dialog UND
+Fokus zuvor auf dem GL-Fenster) — der `[PlaneRelations] onComputeRequested() entry #N`-
+Logblock erscheint bereits beim ersten Klick, das Ergebnis ist sofort sichtbar. B5s
+Root-Cause war damit identisch zu B9 (das fehlende Redraw beim Root-Wiederverwendungspfad),
+nicht die in R9f untersuchte Fensteraktivierung. Motiviert R9l (Diagnose-Logging
+zurückbauen, jetzt überflüssig).
 **Motivation:** Abnahmebefund B9 (nach "Update Corners" erscheint der Eckpunkt erst bei
 einer Viewport-Änderung) und der weiterhin offene B5 (Compute braucht zwei Klicks, in
 beiden Szenarien — die R9f-Fensteraktivierungs-Hypothese ist geschwächt; neue
@@ -699,6 +708,18 @@ Arbeitshypothese: gleiche Wurzel wie B9, erster Klick rechnet, zeichnet aber nic
   sofort.
 - Jeder Compute-/Update-Lauf erzeugt genau einen Konsolen-Logblock.
 
+### R9l — Diagnose-Logging zurückbauen
+**Motivation:** B5 ist mit der R9k-Abnahme (2026-07-05) geschlossen (siehe R9k oben) — das
+für die Diagnose eingebaute Logging ist damit überflüssig.
+
+**Umsetzung:**
+1. Den R9k-Eintritts-Zähler-Log (`"[PlaneRelations] onComputeRequested() entry #N"`) samt
+   `m_computeRequestCounter` und zugehörigem Doku-Kommentar entfernen.
+2. Die Ergebnis-Zusammenfassung (`"computeAndBuildResults() done: ..."`) auf eine Zeile ohne
+   `"[PlaneRelations]"`-Diagnose-Präfix umstellen (regulärer Nutzwert, bleibt).
+
+**Akzeptanz:** Build grün, Verhalten unverändert, keine Zähler-Logs mehr.
+
 ### R10-V0 — Verifikationsexperiment ccFacet::Create() (kein Produktivcode) — ✅ ERLEDIGT (2026-07-05, Ergebnis: "Plan A Facet bestaetigt", siehe R10-Vorentscheidungen unten)
 Entscheidungsgrundlage für R10 (Trimmen): Reicht `ccFacet::Create()` ein konvexes,
 planares Eingabe-Polygon unverändert als Kontur durch, oder verfälscht es die Eingabe
@@ -709,13 +730,28 @@ NICHT mit qCC_db verunreinigt werden); drei Szenarien (exakt planares unregelmä
 Ergebnis als R10-Grundsatzentscheidung ("Plan A Facet bestätigt" oder "Plan B nötig:
 Mesh + Kontur-Polyline gruppiert") in den R10-Vorentscheidungen unten, mit Messwerten.
 
-### Später (Vorentscheidungen für R10 — Trimmen, weiterhin geparkt)
+### Später (Vorentscheidungen für R10 — Trimmen, jetzt spezifiziert als R10a/R10b unten)
 - Klick 1 = Zielfläche/Behalten-Seite, Klick 2 = Schneidfläche.
 - Checkbox "Trim both" (Default an).
 - Sofortiges Trimmen nach Klick 2 (kein separater Bestätigungsschritt).
 - Export-Pfad Richtung CAD (DXF-Polylines o. ä.).
 - RelationGraph-Persistenz, inkrementelle Updates.
 - Treppenerkennung (Ur-Vision qZADTools).
+- **Verlängern (2026-07-05):** Liegt die Schnittlinie außerhalb des Polygons auf der
+  Behalten-Seite, wird NICHT verworfen, sondern verlängert: die zwei entlang der
+  Linienrichtung extremalen Polygonpunkte werden auf die Schnittlinie projiziert, das
+  Ergebnis ist die konvexe Hülle aus Originalpolygon + beiden Projektionen. Vollverlust
+  (Linie auf der Wegschneide-Seite, Polygon verschwände komplett) wird verweigert
+  (Statuscode, keine Änderung).
+- **Ergebnis-Facet-Platzierung (2026-07-05):** Das getrimmte Ergebnis-Facet wird als
+  Geschwister der Quelle eingehängt (gleicher Parent), nicht als deren Kind. Die
+  Quell-Entity wird ausgeblendet (`setVisible(false)`) und mit `PlaneRelations.Superseded
+  = true` markiert, nicht gelöscht. Die Sammel-Logik (`PlanarEntityAdapter`/
+  Plugin-Sammelstelle) überspringt Superseded-Entities, damit keine Phantom-Relationen mit
+  der alten Geometrie entstehen.
+- **Pick & Trim erzeugt die Kontaktkante automatisch (2026-07-05):** Existiert für das
+  getrimmte Paar noch keine interaktive Kante, erzeugt die Geste sie automatisch entlang
+  des Kontaktsegments (kein separater Schritt nötig).
 
 **R10-Vorentscheidungen — ccFacet::Create()-Eingabetreue (R10-V0-Ergebnis, 2026-07-05):**
 **"Plan A Facet bestätigt."** Experiment: eigenständiges, nicht am Standardbuild/-install
@@ -749,6 +785,108 @@ NICHT über `ccFacet::getSurface()`.
 direkt und ohne Nacharbeit (Punktverlust/-verfälschung) als `ccFacet::Create()`-Eingabe
 verwendet werden, inklusive des Randfalls "Schnitt erzeugt ein Dreieck". Plan B (Mesh +
 gruppierte Kontur-Polyline) ist **nicht** nötig.
+
+### R10a — Trimm-/Verlängerungsgeometrie in der RelationEngine (CC-frei)
+**Fachlicher Kern von R10.** Neue, eigenständig testbare Engine-Funktionalität; KEINE
+qCC_db-Abhängigkeit (Testsuite bleibt CC-frei).
+
+**Umsetzung:**
+1. Neue Engine-Funktion (Arbeitsname `trimConvexPolygon`): Input konvexes, planares
+   Polygon (geordnete 3D-Punkte), Schneid-Ebene (Punkt+Normale o. ä.), Behalten-Punkt
+   (3D-Punkt in der Polygon-Ebene, aus dem Klick). Output: Ergebnis-Polygon (geordnet,
+   konvex) + Kontaktsegment auf der Schnittlinie (Start/Ende) + Statuscode.
+2. Ablauf: In-Ebene-2D-Koordinaten aufbauen; Schnittlinie der beiden Ebenen in die
+   Polygon-Ebene projizieren; Behalten-Halbebene aus dem Behalten-Punkt bestimmen.
+   Fallunterscheidung:
+   a) Linie kreuzt das Polygon → Clipping gegen die Behalten-Halbebene
+      (Sutherland-Hodgman mit einer Kante, konvex bleibt konvex). Kontaktsegment = die
+      neue Kante auf der Linie.
+   b) Linie außerhalb, Polygon vollständig in der Behalten-Halbebene → VERLÄNGERN (siehe
+      R10-Vorentscheidungen): die zwei entlang der Linienrichtung extremalen
+      Polygonpunkte auf die Linie projizieren, konvexe Hülle aus Polygon + beiden
+      Projektionen. Kontaktsegment = Strecke zwischen den beiden Projektionen.
+   c) Linie außerhalb, Polygon vollständig in der Wegschneide-Halbebene → Statuscode
+      "WouldVanish", kein Ergebnis.
+   d) Quasi-parallele Ebenen (bestehende Degeneriertheits-Schwelle wiederverwenden) →
+      Statuscode "Parallel", kein Ergebnis.
+   e) Behalten-Punkt innerhalb Toleranz AUF der Linie → Statuscode "AmbiguousSide", kein
+      Ergebnis (Aufrufer meldet "eindeutiger klicken").
+3. Numerik: Toleranzen konsistent zu den bestehenden Engine-Gates; degenerierte
+   Ergebnisse (Fläche/Kantenlänge unter Epsilon, z. B. Linie schneidet nur eine Ecke ab)
+   auf sinnvolles Minimalverhalten prüfen und Entscheidung dokumentieren.
+4. Tests (Erweiterung der bestehenden Suite), mindestens:
+   - Rechteck, Linie kreuzt mittig → 4-/5-Eck je nach Winkel, Behalten-Seite korrekt
+     (beide Seiten je ein Testfall), Kontaktsegment exakt auf der Linie.
+   - Rechteck, Linie außerhalb (Behalten-Seite) → Verlängerung: Ergebnis berührt die
+     Linie, alle Originalpunkte enthalten, konvex, Kontaktsegment = Breite der
+     Projektion.
+   - Rechteck, Linie außerhalb (Wegschneide-Seite) → WouldVanish.
+   - Quasi-parallel → Parallel.
+   - Ergebnis eines Trims erneut trimmen (5-Eck aus Fall 1 als Input) → funktioniert,
+     konvex.
+   - Viereck degeneriert zu Dreieck (R10-V0-Randfall in der Engine-Geometrie
+     nachgestellt).
+
+**Akzeptanz:** Alle Bestandstests (32) + neue Tests grün.
+
+### R10b — Interaktiver Modus "Pick & Trim"
+**Verifikation zuerst:**
+- V13: Nachweisen, wie der bestehende Pick-Pair-Zustandsautomat (Anker, Highlight,
+  Gummiband, ESC-Leiter, PickingHub-Listener) strukturiert ist und wie ein zweiter Modus
+  sauber daneben existiert (gemeinsamer Listener mit Modus-Flag vs. getrennte Pfade) —
+  belegte Struktur wählen, Duplikatlogik vermeiden.
+
+**Umsetzung:**
+1. Neuer Button "Pick & Trim" + Checkbox "Trim both" (Default AN). Gegenseitiger
+   Ausschluss mit Pick Pair: Aktivieren des einen beendet den anderen sauber (inkl.
+   Anker-Reset). Space-Shortcut bleibt ausschließlich Pick Pair zugeordnet.
+2. Geste wie Pick Pair (Klick-Move-Klick, Rotation zwischen den Klicks, gleiche
+   ESC-Leiter, gleiches Highlight/Gummiband): Klick 1 = Zielfläche; der PICKPUNKT (nicht
+   nur die Entity) wird gespeichert = Behalten-Seite. Klick 2 = Schneidfläche, Pickpunkt
+   ebenfalls speichern (= Behalten-Seite der Schneidfläche, falls "Trim both").
+3. Nach Klick 2 SOFORT (keine Nachfrage):
+   a) Zielflächen-Polygon über `PlanarEntityAdapter` lesen (ccPlane- UND ccFacet-Pfad —
+      Ergebnis-Facets müssen erneut trimmbar sein), `trimConvexPolygon()` mit
+      Schneid-Ebene + Klick-1-Punkt.
+   b) Bei "Trim both": dasselbe spiegelbildlich für die Schneidfläche (Ziel-Ebene als
+      Schneider, Klick-2-Punkt). WICHTIG: beide Trims aus den ORIGINAL-Geometrien
+      rechnen (Reihenfolge-unabhängig), nicht das erste Ergebnis als Input des zweiten
+      verwenden.
+   c) Statuscodes behandeln: Parallel/WouldVanish/AmbiguousSide → Statuszeilen-Meldung,
+      KEINE Änderung an der Szene, Geste endet (Modus bleibt aktiv für den nächsten
+      Versuch).
+4. Ergebnis je getrimmter Fläche: `ccFacet::Create()` aus dem Ergebnis-Polygon (Plan A,
+   R10-V0; Fläche NICHT über `getSurface()` beziehen — Totcode-Befund). Name
+   `"<Quellname> (trimmed)"`. Platzierung als GESCHWISTER der Quell-Entity (gleicher
+   Parent). Metadaten: `PlaneRelations.Source="interactive"`, Provenienz (UniqueID der
+   Quelle, UniqueID der Schneid-Entity), Behalten-Punkt. Quell-Entity:
+   `setVisible(false)` + `PlaneRelations.Superseded=true`. NICHT löschen.
+5. Sammel-Logik (`PlanarEntityAdapter::collect()` bzw. die Plugin-Sammelstelle):
+   Entities mit `Superseded==true` überspringen (sonst Phantom-Relationen mit der alten
+   Geometrie). Die beiden Hide-Checkboxen und die Merklisten dürfen Superseded-Entities
+   nicht wieder einblenden (prüfen: Restore stellt nur den von der Checkbox gemerkten
+   Zustand wieder her — eine beim Trim ausgeblendete Quelle darf dadurch nicht
+   zurückkehren; Befund ins Handoff, falls Konflikt).
+6. Kontaktkante: Existiert unter dem zuständigen Results-Root noch KEINE Kante für das
+   Paar (UniqueID-Prüfung in beide Richtungen), wird entlang des Kontaktsegments der
+   Zielfläche eine interaktive Kante erzeugt (`createEdgeEntity()`, `Source="interactive"`,
+   Interactive-Unterordner — bestehende Bausteine wiederverwenden). Existiert bereits
+   eine: unangetastet lassen, Statushinweis. Bei "Trim both" entstehen zwei
+   Kontaktsegmente auf derselben Linie; für die Kante das VEREINIGTE Segment (min/max der
+   Parameter beider Segmente auf der Linie) verwenden, damit die Kante beide getrimmten
+   Flächen überspannt.
+7. Redraw über `refreshResultsView()` (R9k-Helper) nach jedem Trim.
+
+**Akzeptanz:**
+- Engine-Tests grün (Bestand + R10a).
+- qCC: Wand/Boden-Szenario, "Trim both" an → beide Flächen enden exakt an der
+  gemeinsamen Linie, Marker-Seiten stimmen, Quellen ausgeblendet, zwei Facets + eine
+  Kante, sofort sichtbar.
+- qCC: "Trim both" AUS, Reihenfolge Seitenfläche→Dachfläche → NUR die Seitenfläche wird
+  getrimmt, Dachfläche bleibt vollständig unangetastet.
+- Erneuter Trim eines Ergebnis-Facets an einer dritten Fläche funktioniert.
+- Compute Relations nach einem Trim: Superseded-Quellen tauchen nicht mehr in Relationen
+  auf; das Ergebnis-Facet schon.
 
 ## 6. Arbeitsweise
 

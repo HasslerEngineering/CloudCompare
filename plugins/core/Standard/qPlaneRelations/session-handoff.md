@@ -7,6 +7,21 @@ Befunde-Abschnitte sind das wichtigste Signal für die Planungsebene.
 
 ---
 
+## Eintrag 2026-07-05 — Batch-Session: Schritt 0 + R9l + R10a + R10b
+
+### Abnahmeergebnis R9k-Prüfliste (Johannes, Ausgangslage dieser Session)
+**P1-P4 bestanden.** B9 behoben (Eckpunkt erscheint nach "Update Corners" sofort, ohne
+Viewport-Änderung). **B5 GESCHLOSSEN:** Die P3-Diagnose ergab **Fall A in beiden
+Szenarien** (frisch geöffneter Dialog UND zuvor Fokus auf dem GL-Fenster) — der
+`[PlaneRelations] onComputeRequested() entry #N`-Logblock erscheint bereits beim ersten
+Klick, das Ergebnis ist sofort sichtbar. B5s Root-Cause war damit identisch zu B9 (das
+fehlende Redraw beim Root-Wiederverwendungspfad), nicht die in R9f untersuchte
+Fensteraktivierung. Diese Session baut das damit überflüssige Diagnose-Logging zurück
+(R9l) und spezifiziert/implementiert R10 (Trimmen) als R10a (Engine) + R10b
+(interaktiver Modus "Pick & Trim").
+
+---
+
 ## Eintrag 2026-07-05 — Batch-Session: Schritt 0 + R9k + R10-V0
 
 ### Abnahmeergebnis R9f-R9i-Prüfliste (Johannes, Ausgangslage dieser Session)
