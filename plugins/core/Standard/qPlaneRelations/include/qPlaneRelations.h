@@ -10,6 +10,7 @@
 #include <QAction>
 #include <QPointer>
 #include <QStringList>
+#include <QVariantMap>
 
 #include <utility>
 #include <vector>
@@ -153,10 +154,17 @@ private:
 	ccHObject* createTrimmedFacetEntity(ccHObject* sourceEntity, const PlanarSurface& sourceSurface,
 	                                    const std::vector<CCVector3d>& polygon, ccHObject* cutterEntity,
 	                                    const CCVector3d& keepPoint);
-	//! R10b: whether `root` (its direct children plus its Interactive subfolder) already has
-	//! an edge whose SourceA/BUniqueID metadata match {uidA, uidB} in either order -- Pick &
-	//! Trim only ever creates the contact edge once per pair.
-	bool hasExistingEdgeForPair(ccHObject* root, unsigned uidA, unsigned uidB) const;
+	//! R10b/R11e: the existing edge under `root` (its direct children plus its Interactive
+	//! subfolder) whose SourceA/BUniqueID metadata matches the PAIR IDENTITY of
+	//! {entityA, entityB}, if any -- nullptr otherwise. R11e/B18-Rest: pair identity is
+	//! lineage-aware, not exact-UID -- an edge matches `entityA` if its stored SourceA/BUniqueID
+	//! equals entityA's OWN current UID OR any ancestor UID in entityA's own
+	//! PlaneRelations.TrimSourceChain (ditto entityB), so a pair "F2(A)xF1(B)" is recognized as
+	//! already having an edge created against an older generation "AxB" or "F1xB", regardless of
+	//! how many re-trim generations lie in between (see lineageUids() in the .cpp). Pick & Trim/
+	//! Close Corner only ever create the contact edge once per pair -- repeated re-trims of the
+	//! same underlying pair extend it instead (createOrUpdatePairEdge()).
+	ccPolyline* findExistingEdgeForPair(ccHObject* root, ccHObject* entityA, ccHObject* entityB) const;
 	//! R10b: reads `targetEntity`/`cutterEntity`'s current geometry, trims `targetEntity`
 	//! against `cutterEntity`'s plane (keeping the side of `targetKeepPoint`), and -- if
 	//! `trimBoth` -- symmetrically trims `cutterEntity` against `targetEntity`'s ORIGINAL
@@ -227,6 +235,25 @@ private:
 		unsigned parentUid = 0;
 	};
 
+	//! R11e (B18-Rest): a full snapshot (geometry + verbatim metadata) of a contact edge taken
+	//! immediately before createOrUpdatePairEdge() REPLACES it (extends its geometry to a union
+	//! segment and raises its source-UID metadata to the current entities, see that method's
+	//! doc comment) -- lets onUndoRequested() recreate the pre-update edge exactly, including
+	//! its old (pre-raise) source metadata. A new UniqueID after recreation is unavoidable,
+	//! same reasoning/consequences as DeletedSourceSnapshot.
+	struct UpdatedEdgeSnapshot
+	{
+		QString name;
+		CCVector3d start;
+		CCVector3d end;
+		//! Verbatim copy of the pre-update edge's full metadata map (ccObject::metaData()) --
+		//! simpler and more future-proof than re-listing every PlaneRelations.* key by hand.
+		QVariantMap metadata;
+		//! Where to reattach the recreated edge (its parent's UniqueID at replacement time --
+		//! the results root or its Interactive subfolder).
+		unsigned parentUid = 0;
+	};
+
 	//! R11a/V28: one reversible interactive action (Pick & Trim, Pick Pair edge, R11b Close
 	//! Corner). Stores UniqueIDs only, never raw pointers -- resolved on demand via
 	//! m_app->dbRootObject()->find(uid) at undo time (V28 finding: ccHObject::find() does
@@ -247,6 +274,14 @@ private:
 		//! supersedeSource()) -- recreated from their geometry snapshot on undo, under a new
 		//! UniqueID (see DeletedSourceSnapshot's doc comment).
 		std::vector<DeletedSourceSnapshot> deletedSourceSnapshots;
+		//! R11e: contact edges this action REPLACED (extended an already-existing edge for the
+		//! same pair instead of duplicating it) -- recreated from their snapshot on undo.
+		std::vector<UpdatedEdgeSnapshot> updatedEdgeSnapshots;
+		//! R11e/B19: the results root this action's corner stage ran under (0 if it didn't run
+		//! one, e.g. a Pick Pair edge with no corner recompute) -- onUndoRequested() deletes
+		//! every Source=="auto" corner-point entity under this root after reverting everything
+		//! else (see onUndoRequested()'s doc comment for why no automatic Update-Corners rerun).
+		unsigned cornerRootUid = 0;
 	};
 	//! Pushes `entry` and refreshes the Undo button's enabled state.
 	void pushUndoEntry(UndoEntry entry);
@@ -272,6 +307,25 @@ private:
 	//! (R11a "already gone" precedent -- never a crash, just a less precise reattachment
 	//! point). Returns nullptr (nothing created) if `snapshot` lacks a usable boundary.
 	ccHObject* restoreDeletedFacet(const DeletedSourceSnapshot& snapshot);
+	//! R11e (B18-Rest): creates the contact edge for the pair (entityA,entityB) under `root`
+	//! (Interactive subfolder) if none exists yet (lineage-aware, see
+	//! findExistingEdgeForPair()) -- OR, if one already does, REPLACES it: snapshots its
+	//! current geometry+metadata into `undoEntry.updatedEdgeSnapshots`, deletes it
+	//! (purgeEntityFromTrackedState() then removeFromDB()), and creates a new edge whose
+	//! geometry is the union of the OLD edge's own segment and `contactCandidates` (never
+	//! shortens) and whose SourceA/BUniqueID metadata is raised to `entityA`/`entityB`'s
+	//! CURRENT UIDs (prevents ever-growing redirect chains -- the edge always points directly
+	//! at whichever facet currently carries the geometry). Either way the new/only edge's UID
+	//! is appended to `undoEntry.createdEntityUids`.
+	void createOrUpdatePairEdge(ccHObject* root, ccHObject* interactiveGroup, ccHObject* entityA,
+	                           const PlanarSurface& surfaceA, ccHObject* entityB, const PlanarSurface& surfaceB,
+	                           std::vector<CCVector3d> contactCandidates, const RelationParams& params,
+	                           UndoEntry& undoEntry);
+	//! R11e: recreates a replaced contact edge from `snapshot` (new ccPolyline, new UniqueID --
+	//! same reasoning/consequences as restoreDeletedFacet()), reattached under the DB-tree
+	//! object with UniqueID `snapshot.parentUid` if it still exists, else under the DB root.
+	//! Returns nullptr (nothing created) if `snapshot` has degenerate (coincident) endpoints.
+	ccHObject* restoreDeletedEdge(const UpdatedEdgeSnapshot& snapshot);
 	//! R11a Punkt 3: enabled iff the stack is non-empty AND no gesture is currently in
 	//! progress (m_hasAnchor) -- called after every push/pop and every m_hasAnchor change.
 	void updateUndoButtonState();
