@@ -7,6 +7,110 @@ Befunde-Abschnitte sind das wichtigste Signal für die Planungsebene.
 
 ---
 
+## Eintrag 2026-07-05 — Einzeltask-Session: R10c (Sichtbarkeits-Fix für Trim-Facets)
+
+### Abnahmebefund R10b (Johannes, Ausgangslage dieser Session)
+**B10 (P1, Blocker):** Nach Pick & Trim ("Trim both") verschwinden die Quellflächen
+erwartungsgemäß und die Kontaktkante erscheint korrekt, aber die neuen getrimmten Facets
+sind unsichtbar -- im DB-Tree vorhanden, jedoch weder über den Tree-Haken noch über die
+Visible-Property einblendbar (die Quellfläche lässt sich über Visible einblenden, das
+Facet nicht). Restliche Prüfpunkte P2-P8 der R10b-Prüfliste wurden deshalb zurückgestellt.
+
+### Verifikationsbefunde V14-V16 (vor jeder Umsetzung erhoben)
+
+**V14 (Sichtbarkeits-/Lock-Zustand von ccFacet::Create()):** Am Code geprüft
+(`libs/qCC_db/src/ccFacet.cpp`): Der `ccFacet`-Konstruktor selbst setzt bereits
+`setVisible(true); lockVisibility(false);` (`ccFacet.cpp:48-49`) -- die R10b-eigenen,
+redundanten Aufrufe derselben Setter in `createTrimmedFacetEntity()` sind also unschädlich,
+aber überflüssig (keine Regression, kein Fix-Beitrag). `createInternalRepresentation()`
+setzt zudem `m_contourPolyline->setVisible(true)` (`ccFacet.cpp:273`) und
+`m_polygonMesh->setVisible(true)` (`ccFacet.cpp:328`) explizit -- **die eigentlich
+sichtbare Geometrie (Kontur-Polyline, 2D-Mesh) ist von Haus aus visible=true, nicht
+gesperrt.** Nur die beiden Träger-Wolken (`m_contourVertices`, `m_originPoints`) sind
+bewusst `setVisible(false)`/`setEnabled(false)` -- das ist Absicht (reine Datenhalter, sollen
+nie selbst sichtbar sein), kein Bug. **Ergebnis: Die B10-Arbeitshypothese ("dieselbe
+Bug-Klasse wie V2/R9c", also gesperrte Sichtbarkeit) ist durch den Code widerlegt** -- weder
+das Facet selbst noch seine sichtbarkeitsrelevanten Kinder sind gesperrt oder unsichtbar
+initialisiert.
+
+**V15 (qFacets-Referenzmuster):** `qFacets.cpp` erzeugt alle Facets einzeln per
+`ccFacet::Create()` und hängt sie per `ccGroup->addChild(facet)` in eine noch **nicht** in
+die DB eingehängte Gruppe (`qFacets.cpp:595`); **erst danach, ein einziges Mal für die
+gesamte fertige Gruppe**, folgt `m_app->addToDB(group)` (`qFacets.cpp:344`). Zu diesem
+Zeitpunkt hat `group` noch kein Display (`getDisplay() == nullptr`, sie wurde nie zuvor
+angehängt) -- `MainWindow::addToDB()`s eigener Fallback
+(`if (!obj->getDisplay()) obj->setDisplay_recursive(activeWin);`, `mainwindow.cpp:10557-10563`)
+greift daher für den **kompletten** Teilbaum (Gruppe + alle Facets + deren Mesh/Kontur/
+Wolken-Kinder) in einem Rutsch.
+
+**V16 (Display-Vererbung über den R10b-`addChild`-Pfad, DER tatsächliche Befund):**
+`ccHObject::addChild()` (`ccHObject.cpp:409-427`) setzt Display **nur einstufig**:
+`if (!child->getDisplay()) child->setDisplay(getDisplay());` -- **nicht**
+`setDisplay_recursive()`. R10bs `createTrimmedFacetEntity()` hängt das frisch erzeugte
+Facet über `attachResultsRoot(facet, sourceEntity->getParent())` in einen Parent ein, der
+bereits ein Display besitzt (die Szene ist ja bereits offen) -- `addChild()` setzt dadurch
+das Display **nur auf das Facet-Objekt selbst**, NICHT rekursiv auf dessen bereits VOR dem
+Einhängen existierende Kinder (`m_contourPolyline`, `m_polygonMesh`, `m_contourVertices`,
+ggf. `m_originPoints` -- die `ccFacet::Create()` beim Bau bereits angelegt hat, *bevor* das
+Facet selbst je ein Display hatte). Direkt danach ruft `attachResultsRoot()` noch
+`m_app->addToDB(facet)` auf -- deren eigener rekursiver Fallback
+(`if (!obj->getDisplay())`) greift aber **nicht mehr**, weil das Facet durch `addChild()`
+bereits ein (nicht-null) Display hat. Ergebnis: Facet selbst zeichnet (der Draw-Aufruf
+erreicht es), aber seine tatsächlich sichtbare Geometrie (Kontur-Polyline, 2D-Mesh) bleibt
+mit `m_currentDisplay == nullptr` zurück. `ccHObject::draw()`s Sichtbarkeits-Gate
+(`ccHObject.cpp:766`: `drawInThisContext = ((m_visible || m_selected) &&
+m_currentDisplay == context.display)`) verwirft die Kinder deshalb **unabhängig vom
+`m_visible`-Wert** -- exakt der beobachtete Effekt (Tree-Haken/Visible-Property ändern
+`m_visible`, das reicht aber nicht, weil `m_currentDisplay` nie mit dem Fenster
+übereinstimmt). **Erklärt zugleich, warum die Kontaktkante (ein einzelnes
+`ccPolyline`-Objekt ohne separat gezeichnete Kind-Geometrie -- es zeichnet seine eigenen
+Punkte direkt aus der internen Vertex-Referenz, die Kind-Wolke wird nicht separat
+durchlaufen) korrekt erscheint, während das zusammengesetzte Facet (Mesh + Kontur als
+eigenständig traversierte Kind-`ccHObject`s) es nicht tut.**
+
+**Korrigierte Diagnose (Regel 8, AGENTS.md):** Kein Sichtbarkeits-/Lock-Bug (V14), sondern
+ein **Display-Propagations-Bug**, verursacht durch die Kombination aus R10bs
+"erst parenten, dann addToDB()"-Muster (`attachResultsRoot()`, eigentlich für leere
+Ergebnis-Gruppen gedacht, siehe R9c/`makeResultsGroup()`) und `ccFacet::Create()`s
+Eigenheit, seinen Kind-Teilbaum bereits VOR jeder Display-Zuweisung fertig aufzubauen --
+im Gegensatz zu qFacets' Muster (V15), das den gesamten Teilbaum unangehängt lässt, bis ein
+einziger `addToDB()`-Aufruf am Ende die rekursive Zuweisung übernimmt.
+
+### Erledigt
+- **R10c:** `createTrimmedFacetEntity()` ruft nach `attachResultsRoot(facet, ...)`
+  zusätzlich `facet->setDisplay_recursive(sourceEntity->getDisplay())` auf (nur falls
+  `sourceEntity` ein Display hat -- praktisch immer der Fall, da die Quellfläche bereits
+  gepickt werden konnte). Schließt exakt die in V16 gefundene Lücke, ohne
+  `attachResultsRoot()` selbst anzufassen (die leeren Ergebnis-/Interactive-Gruppen sind
+  von diesem Bug nicht betroffen, siehe V16 -- kein Sichtbarkeits-/Lock-Loop nötig, V14
+  zeigt bereits korrekten Zustand). Kein Redundant-Fix an Trim-Geometrie, Superseded-Logik
+  oder Kantenerzeugung (Befund bestätigt: diese Teile funktionieren bereits). Commit
+  folgt (siehe unten).
+
+### Automatisch validiert
+- `qPlaneRelations`-Release-Target grün gebaut.
+- `qPlaneRelationsTests.exe`: 42/42 grün (Engine unberührt).
+
+### Nicht automatisch validiert
+- Komplette manuelle qCC-Validierung von R10c steht aus -- die **komplette P1-P8-Prüfliste
+  aus dem vorherigen R10b-Eintrag unten bleibt unverändert gültig** und muss nach diesem
+  Fix vollständig durchlaufen werden (P1 zuerst, da B10 dort auftrat).
+- Vor der Abnahme: **alle laufenden `CloudCompare.exe`-Instanzen schließen**, dann
+  `cmake --install C:\AI\CloudCompare\CloudCompare-build --config Release` erneut
+  ausführen (derselbe Blocker wie im vorherigen Eintrag -- Datei war beim letzten Versuch
+  durch laufende Prozesse gesperrt).
+
+### Offen
+- P1-P8 (siehe R10b-Eintrag unten) komplett offen, jetzt mit dem R10c-Fix erneut
+  durchzuführen.
+
+### Nächster Schritt
+1. **Johannes schließt alle qCC-Instanzen, installiert neu, führt P1-P8 durch** (P1 zuerst
+   als direkter Nachweis, dass B10 behoben ist).
+2. Bei weiteren Befunden: kleine Nachbesserungs-Tasks spezifizieren.
+
+---
+
 ## Eintrag 2026-07-05 — Batch-Session: Schritt 0 + R9l + R10a + R10b (Fortsetzung, Abschluss)
 
 ### Erledigt

@@ -450,6 +450,24 @@ ccHObject* qPlaneRelations::createTrimmedFacetEntity(ccHObject* sourceEntity, co
 	// attachResultsRoot()'s "already-parented, then addToDB()" pattern (it isn't
 	// root-specific despite the name, see its own doc comment).
 	attachResultsRoot(facet, sourceEntity->getParent());
+
+	// R10c/V16 fix: ccHObject::addChild() (called by attachResultsRoot() above, since
+	// sourceEntity's parent already has a display) sets the display only on `facet` itself,
+	// not recursively -- but ccFacet::Create() already built its mesh/contour/vertices
+	// children *before* the facet had any display, so those children are left with
+	// getDisplay()==nullptr. MainWindow::addToDB()'s own recursive fallback
+	// (setDisplay_recursive() if the object has none) never fires either, because `facet`
+	// already has a (non-null) display by the time addToDB() runs. Left unfixed, the
+	// contour polyline/mesh -- the facet's actually-visible geometry -- fail
+	// ccHObject::draw()'s "m_currentDisplay == context.display" gate regardless of
+	// setVisible()/lockVisibility() (see session-handoff.md V14-V16): the facet's own
+	// visible/lock state is already correct (ccFacet's constructor sets it), so this display
+	// propagation is the actual and only fix needed.
+	if (ccGenericGLDisplay* display = sourceEntity->getDisplay())
+	{
+		facet->setDisplay_recursive(display);
+	}
+
 	return facet;
 }
 

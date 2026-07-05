@@ -1,6 +1,6 @@
 # Projektplan: qPlaneRelations für CloudCompare
 
-Stand: 2026-07-05 (R9k abgenommen, R9l/R10a/R10b implementiert und build-/testgrün, manuelle qCC-Validierung offen) · Ablageort im Repo: `plugins/core/Standard/qPlaneRelations/projectPlan.md`
+Stand: 2026-07-05 (R9k abgenommen; R9l/R10a/R10b implementiert; R10b-Abnahmebefund B10 durch R10c behoben, build-/testgrün, manuelle qCC-Validierung P1-P8 offen) · Ablageort im Repo: `plugins/core/Standard/qPlaneRelations/projectPlan.md`
 Übergreifende Arbeitsregeln und Build-Recipe: `AGENTS.md` im Repo-Root (gilt repo-weit).
 Schwesterprojekt: SeededPlanePlugin (eigene Doku im Repo-Root) — dessen bewährte Muster
 (CC-freie Kernklassen, Testsuite, Metadaten-Schema, Handoff-Disziplin) gelten hier als Vorbild.
@@ -887,6 +887,43 @@ qCC_db-Abhängigkeit (Testsuite bleibt CC-frei).
 - Erneuter Trim eines Ergebnis-Facets an einer dritten Fläche funktioniert.
 - Compute Relations nach einem Trim: Superseded-Quellen tauchen nicht mehr in Relationen
   auf; das Ergebnis-Facet schon.
+
+**R10b-Abnahmebefund (Johannes, 2026-07-05): B10 (Blocker).** Getrimmte Facets nach
+"Trim both" sind unsichtbar (DB-Tree-Haken/Visible-Property wirkungslos), obwohl
+Quellflächen korrekt ausgeblendet werden und die Kontaktkante korrekt erscheint. Behoben
+durch R10c (siehe unten) — kein Geometrie-/Superseded-/Kantenerzeugungs-Bug, sondern ein
+Display-Propagations-Bug (siehe R10c-Befunde V14-V16).
+
+### R10c — Sichtbarkeits-/Display-Fix für Trim-Ergebnis-Facets — ✅ ERLEDIGT (2026-07-05, Build gruen, 42/42 Tests gruen; manuelle qCC-Validierung P1-P8 aussstehend)
+**Motivation:** B10 (siehe oben).
+
+**Verifikationsbefund (V14-V16, Details im Handoff):** Die in der Aufgabenstellung
+vermutete Bug-Klasse ("dieselbe Klasse wie V2/R9c", also `setVisible(false)` +
+`lockVisibility(true)` durch den `ccHObject`-Basiskonstruktor) ist **durch den Code
+widerlegt** (V14): `ccFacet`s eigener Konstruktor sowie `createInternalRepresentation()`
+setzen Facet, Kontur-Polyline und 2D-Mesh bereits explizit auf `visible=true`/
+`lockVisibility(false)`. Der tatsächliche Bug (V16): `ccHObject::addChild()` (von
+`attachResultsRoot()` beim Einhängen des Facets als Geschwister der Quelle genutzt) setzt
+das Display nur **einstufig** auf das Facet selbst, nicht rekursiv auf dessen bereits VOR
+dem Einhängen fertig aufgebaute Kinder (Kontur-Polyline, 2D-Mesh, Träger-Wolken) --
+`MainWindow::addToDB()`s eigener rekursiver Display-Fallback greift danach nicht mehr, weil
+das Facet zu diesem Zeitpunkt bereits ein (nicht-null) Display besitzt. Ohne übereinstimmendes
+Display scheitert `ccHObject::draw()`s Sichtbarkeits-Gate für die Kind-Geometrie unabhängig
+vom `visible`-Flag. Referenzmuster qFacets (V15): hängt alle Facets in eine noch nicht
+angehängte Gruppe ein und ruft `addToDB()` erst am Ende einmalig für die ganze Gruppe auf --
+der rekursive Fallback greift dadurch für den kompletten Teilbaum in einem Rutsch.
+
+**Umsetzung:** `createTrimmedFacetEntity()` ruft nach `attachResultsRoot(facet, ...)`
+zusätzlich `facet->setDisplay_recursive(sourceEntity->getDisplay())` auf (Guard: nur falls
+die Quellfläche ein Display hat -- praktisch immer der Fall). Keine Änderung an
+`attachResultsRoot()` selbst (die leeren Ergebnis-/Interactive-Gruppen sind von diesem Bug
+nicht betroffen, siehe V16), keine Sichtbarkeits-/Lock-Änderungen (V14 zeigt bereits
+korrekten Zustand -- die R10b-eigenen `setVisible(true)`/`lockVisibility(false)`-Aufrufe in
+`createTrimmedFacetEntity()` bleiben als harmlose, aber redundante Bestandssicherung).
+
+**Akzeptanz:** Build grün, 42/42 Tests grün (Engine unberührt). qCC: Pick & Trim
+("Trim both") → beide getrimmten Facets sofort sichtbar, Tree-Haken kann sie normal aus-
+und wieder einblenden.
 
 ## 6. Arbeitsweise
 
