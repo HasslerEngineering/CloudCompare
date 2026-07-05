@@ -1,6 +1,6 @@
 # Projektplan: qPlaneRelations für CloudCompare
 
-Stand: 2026-07-05 (R9k abgenommen; R9l/R10a/R10b implementiert; R10b-Abnahmebefund B10 durch R10c behoben, build-/testgrün, manuelle qCC-Validierung P1-P8 offen) · Ablageort im Repo: `plugins/core/Standard/qPlaneRelations/projectPlan.md`
+Stand: 2026-07-05 (R9k abgenommen; R9l/R10a/R10b implementiert; R10b-Befund B10 durch R10c, R10c-Befund B11 durch R10d behoben, build-/testgrün, manuelle qCC-Validierung P1-P8 offen) · Ablageort im Repo: `plugins/core/Standard/qPlaneRelations/projectPlan.md`
 Übergreifende Arbeitsregeln und Build-Recipe: `AGENTS.md` im Repo-Root (gilt repo-weit).
 Schwesterprojekt: SeededPlanePlugin (eigene Doku im Repo-Root) — dessen bewährte Muster
 (CC-freie Kernklassen, Testsuite, Metadaten-Schema, Handoff-Disziplin) gelten hier als Vorbild.
@@ -924,6 +924,49 @@ korrekten Zustand -- die R10b-eigenen `setVisible(true)`/`lockVisibility(false)`
 **Akzeptanz:** Build grün, 42/42 Tests grün (Engine unberührt). qCC: Pick & Trim
 ("Trim both") → beide getrimmten Facets sofort sichtbar, Tree-Haken kann sie normal aus-
 und wieder einblenden.
+
+**R10c-Abnahmebefund (Johannes, 2026-07-05): B11 (weiterhin Blocker).** Konturen sichtbar,
+Flächenfüllung (Mesh) fehlt; Facets deshalb auch nicht pickbar (Re-Trim/P5 unmöglich).
+Behoben durch R10d (siehe unten).
+
+### R10d — Mesh-Füllung und Pickbarkeit der Trim-Facets — ✅ ERLEDIGT (2026-07-05, Build gruen, 42/42 Tests gruen; manuelle qCC-Validierung P1-P8 aussstehend)
+**Motivation:** B11 (siehe oben).
+
+**Verifikationsbefunde (V17-V19, Details im Handoff):**
+- V17 (Experiment `qPlaneRelationsFacetExperiment`, erweitert um Mesh-/Kind-Statusausgabe,
+  headless ausgeführt): `getPolygon() == nullptr` in allen drei R10-V0-Szenarien -- die
+  Kontur-Polyline dagegen stets korrekt vorhanden/sichtbar. Bestätigt die B11-Hypothese
+  direkt.
+- V18 (Build-Flag + Code): `CCCORELIB_USE_CGAL=OFF` in diesem Build;
+  `Delaunay2dMesh::Available()` liefert ohne CGAL `false`, `ccFacet::
+  createInternalRepresentation()` überspringt den gesamten Mesh-Bau-Block dann **ohne
+  Log/Fehler** (stiller Teilerfolg, kein Rückgabefehler von `Create()`).
+- V19 (Picking-Codepfad): `ccGLWindowInterface::startCPUBasedPointPicking()` liefert für
+  einen Mesh-Treffer das `ccMesh`-**Kind** als `PickedItem::entity`, nicht das Eltern-
+  `ccFacet` -- unabhängig vom Mesh-Fehlen selbst ein zweites, eigenständiges
+  Pickbarkeits-Problem.
+
+**Umsetzung (Plan A/Fall A, V17/V18 bestätigt):**
+1. Neuer Helper `ensureFacetPolygonMesh()`: nutzt `ccFacet::setPolygon(ccMesh*)` (öffentlicher
+   Setter, `ccFacet.h`) statt einer Nebenstruktur, damit `getPolygon()` konsistent bleibt.
+   Fächer-Triangulation (`0,i,i+1`) über `getContourVertices()` -- exakt, weil
+   `trimConvexPolygon()`-Ausgaben per Konstruktion konvex sind. Baut Normalen-/
+   Sichtbarkeits-/Lock-Zustand analog zu `ccFacet::createInternalRepresentation()`s
+   CGAL-Pfad nach. No-op, falls bereits ein (CGAL-)Mesh existiert. Aufgerufen in
+   `createTrimmedFacetEntity()` VOR dem R10c-`setDisplay_recursive()`-Aufruf. Kein Umbau
+   des Builds auf CGAL (Deployment-Implikationen; als Backlog-Option vermerkt).
+2. Neuer Helper `resolveFacetAncestor()`: begrenzter Eltern-Aufstieg
+   (`kFacetAncestorSearchDepth = 3`, deckt `mesh -> contourVertices -> facet` ab) bis zum
+   nächsten `isA(FACET)`-Vorfahren, angewendet in `onItemPicked()` direkt nach dem Lesen
+   von `pickedItem.entity`. Der 3D-Pickpunkt bleibt der originale Treffer­punkt.
+3. `PlanarEntityAdapter::fromFacet()` verifiziert (nicht angenommen): liest nur
+   `getContour()`/`getPlaneEquation()`, unabhängig vom Mesh -- kein Änderungsbedarf, der
+   P5-Blocker war ausschließlich das Picking-Problem (V19).
+4. Die V17-Mesh-/Kind-Statusprüfungen bleiben dauerhaft im Experiment-Target.
+
+**Akzeptanz:** Experiment headless bestätigt das Mesh-Fehlen (Voraussetzung für den Fix,
+siehe V17). Build grün, 42/42 Engine-Tests grün (Engine unberührt). Manuelle qCC-Prüfung
+(gefüllte, sofort sichtbare Facets; erneute Pickbarkeit) steht in der P1-P8-Prüfliste aus.
 
 ## 6. Arbeitsweise
 

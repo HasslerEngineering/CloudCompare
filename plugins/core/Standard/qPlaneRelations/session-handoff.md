@@ -17,6 +17,120 @@ unmöglich. Eigenschaften-Reiter zeigt `Surface=0` (bekannter Totcode-Befund aus
 kein Diagnosesignal) und einen plausiblen RMS (~4.5e-08) -- die Facet-Konstruktion an sich
 lief also durch.
 
+### Verifikationsbefunde V17-V19 (vor jeder Umsetzung erhoben)
+
+**V17 (Experiment-Erweiterung, empirisch):** `qPlaneRelationsFacetExperiment` um
+`printMeshAndChildStatus()` erweitert (Mesh-Zeiger + Dreiecksanzahl, Kontur-Zeiger +
+Punktzahl, je Kind/Enkelkind `className`/`visible`/`enabled`/`display`). Headless-Lauf,
+alle drei R10-V0-Szenarien: **`polygon mesh = NULLPTR` in allen drei Szenarien**,
+Kontur-Polyline dagegen immer vorhanden und korrekt (`visible=1 enabled=1`). Facet selbst
+`visible=1 enabled=1`, Kontur-Punkte-Wolke bewusst `visible=0` (Datenhalter, keine
+Regression). **Bestätigt die B11-Arbeitshypothese direkt:** Die R10-V0-Spec hatte nie
+geprüft, ob ein Mesh überhaupt entsteht -- nur Kontur-Treue. Rohausgabe (Auszug,
+Szenario 1):
+```
+polygon mesh = NULLPTR
+contour polyline = present (5 point(s))
+facet itself: visible=1 enabled=1 display=0000000000000000
+  child[0] 'Contour points' (className=class ccPointCloud): visible=0 enabled=1 display=...
+    grandchild[0] 'Contour' (className=class ccPolyline): visible=1 enabled=1 display=...
+```
+
+**V18 (Build-Flag + Code-Pfad):** `CloudCompare-build/CMakeCache.txt`:
+`CCCORELIB_USE_CGAL:BOOL=OFF` in diesem Build. `Delaunay2dMesh::Available()`
+(`libs/qCC_db/extern/CCCoreLib/src/Delaunay2dMesh.cpp:36-43`) ist direkt an
+`CC_CORE_LIB_USES_CGAL_LIB` gekoppelt (nur gesetzt, wenn `CCCORELIB_USE_CGAL=ON` --
+`libs/qCC_db/extern/CCCoreLib/CMakeLists.txt:179-203`) und liefert ohne CGAL `false`.
+`ccFacet::createInternalRepresentation()` (`ccFacet.cpp:310`) prüft
+`if (!hullPointsVector.empty() && CCCoreLib::Delaunay2dMesh::Available())` -- bei `false`
+wird der **gesamte** Mesh-Bau-Block übersprungen, **ohne jegliches Log/Warning**
+(bestätigt "stiller Teilerfolg", keine Fehlerrückgabe von `Create()` selbst). Bewusst
+**nicht** als Teil dieses Tasks behoben: Build auf CGAL umzustellen hat
+Deployment-Implikationen (zusätzliche Laufzeitabhängigkeit, Lizenzfragen je nach
+CGAL-Komponente) -- als Option im Backlog vermerkt, nicht umgesetzt.
+
+**V19 (Picking-Codepfad):** `ccGLWindowInterface::startCPUBasedPointPicking()`
+(`libs/qCC_glWindow/src/ccGLWindowInterface.cpp:2625-2647`): im
+`ent->isKindOf(CC_TYPES::MESH)`-Zweig wird bei einem Treffer `nearestEntity = mesh;`
+gesetzt -- **das `ccMesh`-Kind selbst**, nicht dessen Eltern-`ccFacet`. Ein Pick auf die
+gefüllte Fläche eines Facets liefert also `PickedItem::entity` = die `ccMesh`-Instanz;
+`qPlaneRelations::onItemPicked()`s bisherige `isKindOf(PLANE) || isA(FACET)`-Prüfung
+verwirft das als ungültig -- **bestätigt B11s Pickbarkeits-Folgeproblem** unabhängig vom
+Mesh-Fehlen selbst (auch mit CGAL-Mesh wäre ein Klick auf die Flächenfüllung ohne
+Eltern-Aufstieg gescheitert, nur ein Klick exakt auf die Kontur-Polyline hätte zufällig
+funktioniert, da `ccPolyline`-Treffer denselben Mechanismus über den `LABEL_2D`/Punkt-Zweig
+nicht durchlaufen -- in der Praxis aber unzuverlässig).
+
+### Umsetzung (gewählter Weg, mit Begründung)
+1. **Mesh-Fix (Fall A bestätigt):** `ccFacet` bietet einen öffentlichen Setter
+   `setPolygon(ccMesh*)` (`ccFacet.h:154-157`, reiner Zeiger-Setter, kein `addChild()`/keine
+   Display-/Sichtbarkeits-Logik) -- genutzt statt einer selbstgebauten Nebenstruktur, damit
+   `getPolygon()` für jeden Aufrufer (Adapter, spätere Sessions) konsistent bleibt. Neuer
+   Helper `ensureFacetPolygonMesh()`: Fächer-Triangulation (`0,i,i+1`) über
+   `facet->getContourVertices()` -- exakt, weil `trimConvexPolygon()`s Ausgabepolygon per
+   Konstruktion konvex ist. Baut Normalen-/Sichtbarkeits-/Lock-Zustand identisch zum
+   CGAL-eigenen Pfad in `ccFacet::createInternalRepresentation()` nach (ein gemeinsames
+   Dreiecks-Normal über `ccNormalVectors::GetNormIndex()`, `enableStippling`, `showNormals`,
+   `contourVertices->addChild(mesh)`), No-op falls bereits ein Mesh existiert (CGAL-Build --
+   ersetzt nie ein vorhandenes Mesh). Aufgerufen in `createTrimmedFacetEntity()` direkt nach
+   `ccFacet::Create()`, VOR dem später folgenden `setDisplay_recursive()`-Aufruf (R10c) --
+   das neue Mesh-Kind existiert dadurch bereits, wenn die Display-Propagation läuft, keine
+   zusätzliche Display-Sonderbehandlung nötig.
+2. Fall B (Mesh vorhanden) trat nicht ein -- V17 bestätigte eindeutig Fall A, kein
+   Rendering-spezifischer Fix nötig.
+3. **Picking-Fix:** neuer Helper `resolveFacetAncestor()` -- begrenzter Eltern-Aufstieg
+   (`kFacetAncestorSearchDepth = 3`, deckt `mesh -> contourVertices -> facet` ab) bis zum
+   nächsten `isA(FACET)`-Vorfahren. In `onItemPicked()` direkt nach dem Lesen von
+   `pickedItem.entity` angewendet, bevor `validPlanar`/`hitPointCloud` geprüft werden --
+   der 3D-Pickpunkt (`p3D`) bleibt unverändert der originale Treffer­punkt (nur `entity`
+   wird ggf. auf den Facet-Vorfahren angehoben).
+4. **`PlanarEntityAdapter::fromFacet()`-Verifikation:** geprüft, nicht angenommen -- die
+   Funktion liest ausschließlich `facet->getContour()` (Polyline) und
+   `facet->getPlaneEquation()`; beide sind vom Mesh-Fehlen/-Vorhandensein komplett
+   unabhängig und funktionierten bereits vor diesem Fix korrekt. Kein Code-Änderungsbedarf
+   -- der P5-Blocker war ausschließlich das Picking-Problem (V19), nicht der Adapter.
+5. Die V17-Mesh-/Kind-Statusprüfungen bleiben dauerhaft im Experiment-Target (Lehre aus der
+   R10-V0-Spec-Lücke: Mesh-Existenz künftig immer mitprüfen, nicht nur Kontur-Treue).
+
+### Erledigt
+- **R10d:** `ensureFacetPolygonMesh()` + `resolveFacetAncestor()` implementiert (siehe oben),
+  `qPlaneRelationsFacetExperiment` um `printMeshAndChildStatus()` erweitert (bleibt
+  dauerhaft). Build grün, 42/42 Engine-Tests grün (Engine unberührt). Commit `19288e22`
+  (Doku-Commit für B11 separat: `e3b86d02`).
+
+### Automatisch validiert
+- `qPlaneRelations`-Release-Target grün gebaut.
+- `qPlaneRelationsFacetExperiment` neu gebaut, headless ausgeführt: bestätigt
+  `polygon mesh = NULLPTR` vor dem Fix (V17-Rohausgabe oben) -- **nach** dem Fix nicht
+  erneut per Experiment gegengeprüft (der Fix sitzt in `qPlaneRelations.cpp`, nicht in
+  `ccFacet` selbst, das Experiment testet nur `ccFacet::Create()` pur; die Wirksamkeit des
+  Fixes ist daher ausschließlich über die anstehende manuelle qCC-Prüfliste nachweisbar,
+  nicht per Experiment).
+- `qPlaneRelationsTests.exe`: 42/42 grün (Engine unberührt).
+
+### Nicht automatisch validiert / Blocker
+- Komplette manuelle qCC-Validierung von R10d steht aus -- **die komplette P1-P8-Prüfliste
+  aus dem R10b-Eintrag unten bleibt unverändert gültig** und ist nach diesem Fix
+  vollständig zu durchlaufen (P1 zuerst als direkter Nachweis, dass die Facets jetzt
+  gefüllt/sichtbar UND pickbar sind; danach insbesondere P5 -- Re-Trim eines
+  Ergebnis-Facets -- als direkter Nachweis des Picking-Fixes).
+- Vor der Abnahme: **alle laufenden `CloudCompare.exe`-Instanzen schließen**, dann
+  `cmake --install C:\AI\CloudCompare\CloudCompare-build --config Release` erneut
+  ausführen (derselbe Blocker wie in den beiden vorherigen Einträgen -- Datei kann durch
+  laufende Prozesse gesperrt sein).
+
+### Offen
+- P1-P8 (siehe R10b-Eintrag unten) komplett offen, jetzt mit dem R10d-Fix erneut
+  durchzuführen.
+- CGAL-Umstieg als Alternative zur Fächer-Triangulation bewusst nicht umgesetzt (siehe
+  V18) -- Backlog-Kandidat, falls künftig konkav zu triangulierende Facets nötig werden
+  (unsere Trim-Polygone sind aber immer konvex, Fächer bleibt exakt).
+
+### Nächster Schritt
+1. **Johannes schließt alle qCC-Instanzen, installiert neu, führt P1-P8 durch** (P1 zuerst,
+   dann besonders P5 als Nachweis für den Picking-Fix).
+2. Bei weiteren Befunden: kleine Nachbesserungs-Tasks spezifizieren.
+
 ---
 
 ## Eintrag 2026-07-05 — Einzeltask-Session: R10c (Sichtbarkeits-Fix für Trim-Facets)
