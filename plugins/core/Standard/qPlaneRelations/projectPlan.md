@@ -1,6 +1,6 @@
 # Projektplan: qPlaneRelations für CloudCompare
 
-Stand: 2026-07-04 (M1-Planung) · Ablageort im Repo: `plugins/core/Standard/qPlaneRelations/projectPlan.md`
+Stand: 2026-07-05 (R9k + R10-V0 implementiert, Build gruen, manuelle qCC-Validierung offen) · Ablageort im Repo: `plugins/core/Standard/qPlaneRelations/projectPlan.md`
 Übergreifende Arbeitsregeln und Build-Recipe: `AGENTS.md` im Repo-Root (gilt repo-weit).
 Schwesterprojekt: SeededPlanePlugin (eigene Doku im Repo-Root) — dessen bewährte Muster
 (CC-freie Kernklassen, Testsuite, Metadaten-Schema, Handoff-Disziplin) gelten hier als Vorbild.
@@ -665,7 +665,7 @@ bestätigt).
 - Space in einer fokussierten Spinbox toggelt NICHT.
 - ESC-Leiter und Button-Verhalten unverändert.
 
-### R9k — Expliziter Redraw nach Ergebnis-Änderungen + Klick-Diagnose (B9, B5-Diagnose)
+### R9k — Expliziter Redraw nach Ergebnis-Änderungen + Klick-Diagnose (B9, B5-Diagnose) — ✅ ERLEDIGT (2026-07-05, Build + 32/32 Tests gruen; manuelle qCC-Validierung steht aus)
 **Motivation:** Abnahmebefund B9 (nach "Update Corners" erscheint der Eckpunkt erst bei
 einer Viewport-Änderung) und der weiterhin offene B5 (Compute braucht zwei Klicks, in
 beiden Szenarien — die R9f-Fensteraktivierungs-Hypothese ist geschwächt; neue
@@ -699,7 +699,7 @@ Arbeitshypothese: gleiche Wurzel wie B9, erster Klick rechnet, zeichnet aber nic
   sofort.
 - Jeder Compute-/Update-Lauf erzeugt genau einen Konsolen-Logblock.
 
-### R10-V0 — Verifikationsexperiment ccFacet::Create() (kein Produktivcode)
+### R10-V0 — Verifikationsexperiment ccFacet::Create() (kein Produktivcode) — ✅ ERLEDIGT (2026-07-05, Ergebnis: "Plan A Facet bestaetigt", siehe R10-Vorentscheidungen unten)
 Entscheidungsgrundlage für R10 (Trimmen): Reicht `ccFacet::Create()` ein konvexes,
 planares Eingabe-Polygon unverändert als Kontur durch, oder verfälscht es die Eingabe
 (Re-Triangulation mit veränderter Kontur, Punktverlust, Umsortierung)? Separates
@@ -713,11 +713,42 @@ Mesh + Kontur-Polyline gruppiert") in den R10-Vorentscheidungen unten, mit Messw
 - Klick 1 = Zielfläche/Behalten-Seite, Klick 2 = Schneidfläche.
 - Checkbox "Trim both" (Default an).
 - Sofortiges Trimmen nach Klick 2 (kein separater Bestätigungsschritt).
-- Facet-Weg als Plan A (Halbebenen-Schnitte erhalten Konvexität) — siehe F6-F10-Fakt
-  "`ccFacet` aus fertigem Polygon" oben (relevant erst hier, nicht für R9).
 - Export-Pfad Richtung CAD (DXF-Polylines o. ä.).
 - RelationGraph-Persistenz, inkrementelle Updates.
 - Treppenerkennung (Ur-Vision qZADTools).
+
+**R10-Vorentscheidungen — ccFacet::Create()-Eingabetreue (R10-V0-Ergebnis, 2026-07-05):**
+**"Plan A Facet bestätigt."** Experiment: eigenständiges, nicht am Standardbuild/-install
+hängendes Target `qPlaneRelationsFacetExperiment` (Option
+`PLUGIN_STANDARD_QPLANE_RELATIONS_FACET_EXPERIMENT`, Default OFF, eigener Ordner
+`experiments/`, verlinkt nur `QCC_DB_LIB`; Muster: qMPlanes eigenständiges, ebenfalls
+qCC_db-gebundenes Test-Target `QMPLANE_PLUGIN_TESTS`). Bewusst getrennt von der CC-freien
+`qPlaneRelationsTests`-Suite (die bleibt Qt-/qCC_db-frei). Drei Szenarien, `main()` gibt
+Rohmesswerte aus (kein Pass/Fail-Framework — Entscheidungsgrundlage, kein Regressionstest):
+1. **Exaktes, unregelmäßiges, konvexes 5-Eck** in gekippter Ebene (Normale
+   `(-0.7071, 0, 0.7071)`, `d=0`; (u,v)-Koordinaten `(0,0), (2,0), (2.6,1.3), (1.0,2.2),
+   (-0.6,1.0)` in der orthonormalen Basis `U=(0.7071,0,0.7071)`, `V=(0,1,0)`, erwartete
+   Fläche 4.67 per Shoelace): Kontur hat exakt 5 Punkte, jeder Konturpunkt hat einen
+   Eingabepunkt im Abstand ≤ 1.7e-7 (Reihenfolge rotiert/gespiegelt, aber jede Punktmenge
+   deckungsgleich). Normalenabweichung 0.0198° (Float-Rauschen, kein Vorzeichenfehler).
+2. **Dieselben Punkte + feste ±1e-6-Störung pro Koordinate:** weiterhin 5 Konturpunkte,
+   Abstand zum jeweils nächsten Originalpunkt ≤ 1.3e-6 (Größenordnung der Störung selbst,
+   keine Verstärkung), `RMS ≈ 1.0e-6` (spiegelt die Störamplitude korrekt wider), Normale
+   praktisch unverändert (0.0198°).
+3. **Viereck → Dreieck (3 Punkte) durch simulierten Halbebenen-Schnitt:** `Create()`
+   funktioniert unverändert, liefert exakt 3 Konturpunkte (keine Degeneration, kein
+   Absturz), Normale weiterhin konsistent.
+**Nebenbefund (wichtig für R10-Implementierung):** `ccFacet::getSurface()` liefert in ALLEN
+drei Szenarien `0.0` — `m_surface` wird in `ccFacet.cpp` **nirgends** gesetzt (kein
+`setSurface()` im Header, kein Zuweisungsort im `.cpp`); der Getter ist toter Code, kein
+Bug im engeren Sinn, aber eine Falle für R10: Flächeninhalt muss weiterhin selbst berechnet
+werden (z. B. Shoelace über die bekannten (u,v)-Koordinaten, wie in diesem Experiment, oder
+per `RegionGrower::projectedBoundingBoxArea()`-artigem Muster aus dem Schwesterprojekt),
+NICHT über `ccFacet::getSurface()`.
+**Konsequenz für R10:** Facet-Weg (Plan A) bleibt Plan A. Ein Halbebenen-Schnittpolygon kann
+direkt und ohne Nacharbeit (Punktverlust/-verfälschung) als `ccFacet::Create()`-Eingabe
+verwendet werden, inklusive des Randfalls "Schnitt erzeugt ein Dreieck". Plan B (Mesh +
+gruppierte Kontur-Polyline) ist **nicht** nötig.
 
 ## 6. Arbeitsweise
 
