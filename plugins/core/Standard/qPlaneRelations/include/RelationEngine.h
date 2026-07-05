@@ -217,4 +217,21 @@ namespace RelationEngine
 	//! `kCornerDegenerateDetThreshold` catches in computeCornerPoints() too.
 	bool computeThreePlaneCorner(const PlanarSurface& a, const PlanarSurface& b, const PlanarSurface& c,
 	                             CCVector3d& outCorner);
+
+	//! R11c (B17): given a convex planar polygon `polygon` (lying in the plane normal.x=d) and a
+	//! point `point` expected to lie in the same plane (e.g. a three-plane corner point, which by
+	//! construction satisfies this plane's equation too), returns the convex hull of polygon+point
+	//! (R10a's convexHull2D() monotone chain) -- i.e. `polygon` unchanged in shape (though possibly
+	//! reordered/rewound) if `point` already lies inside/on its boundary, otherwise the smallest
+	//! convex expansion that includes it. `point` is projected onto the plane first (tolerates
+	//! small off-plane noise, same pattern as trimConvexPolygon()'s keepPoint/anchor handling).
+	//! Root cause this fixes (B17): trimConvexPolygon()'s "extend" branch only reaches as far as
+	//! the target polygon's OWN projected width along the cutting line -- a three-plane corner
+	//! point can lie beyond that width (its position is set by a THIRD plane the extend branch
+	//! doesn't know about), so a Close Corner chain of two trims per surface can complete
+	//! successfully without the resulting polygon actually touching the corner. Called after
+	//! Close Corner's chained trims, with the corner point itself.
+	std::vector<CCVector3d> expandConvexPolygonToPoint(const std::vector<CCVector3d>& polygon,
+	                                                   const CCVector3d& normal, double d,
+	                                                   const CCVector3d& point);
 }

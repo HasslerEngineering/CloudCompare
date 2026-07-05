@@ -2316,13 +2316,25 @@ void qPlaneRelations::performCloseCorner(const CornerAnchor& first, const Corner
 		}
 	}
 
+	// R11c (B17): the chained trims above stop at the polygon's OWN projected width along each
+	// cutting line -- the corner's position on that line is set by the THIRD plane, which the
+	// trim itself has no knowledge of, so `trim1`/`trim2`/`trim3`'s polygons can legitimately
+	// fall short of actually touching `corner`. expandConvexPolygonToPoint() closes that gap
+	// (a no-op if the trim already reached the corner, e.g. the "Trim all off" Dachsparren case
+	// where surface 1/2 already meet AT the untouched surface 3's plane).
+	const std::vector<CCVector3d> polygon1 = RelationEngine::expandConvexPolygonToPoint(trim1.polygon, surface1.normal, surface1.d, corner);
+	const std::vector<CCVector3d> polygon2 = RelationEngine::expandConvexPolygonToPoint(trim2.polygon, surface2.normal, surface2.d, corner);
+	const std::vector<CCVector3d> polygon3 = trimAll
+	    ? RelationEngine::expandConvexPolygonToPoint(trim3.polygon, surface3.normal, surface3.d, corner)
+	    : std::vector<CCVector3d>();
+
 	// Umsetzungspunkt 3c: result facets -- exactly Pick & Trim's own helper (ccFacet::Create()
 	// + ensureFacetPolygonMesh() + display propagation + sibling placement + provenance
 	// metadata), reused as-is.
-	ccHObject* newFirst = createTrimmedFacetEntity(first.entity, surface1, trim1.polygon, second.entity, toCCVector3d(first.point3D));
-	ccHObject* newSecond = createTrimmedFacetEntity(second.entity, surface2, trim2.polygon, first.entity, toCCVector3d(second.point3D));
+	ccHObject* newFirst = createTrimmedFacetEntity(first.entity, surface1, polygon1, second.entity, toCCVector3d(first.point3D));
+	ccHObject* newSecond = createTrimmedFacetEntity(second.entity, surface2, polygon2, first.entity, toCCVector3d(second.point3D));
 	ccHObject* newThird = trimAll
-	    ? createTrimmedFacetEntity(third.entity, surface3, trim3.polygon, first.entity, toCCVector3d(third.point3D))
+	    ? createTrimmedFacetEntity(third.entity, surface3, polygon3, first.entity, toCCVector3d(third.point3D))
 	    : nullptr;
 	if (!newFirst || !newSecond || (trimAll && !newThird))
 	{
@@ -2433,18 +2445,22 @@ void qPlaneRelations::performCloseCorner(const CornerAnchor& first, const Corner
 	};
 
 	// Pair (1,2): both sides always trimmed -- contact segment is the union of both trims'
-	// contact points (same pattern as performTrim()'s "Trim both" contact edge).
+	// contact points (same pattern as performTrim()'s "Trim both" contact edge) PLUS `corner`
+	// itself (R11c/B17: the raw contact points can fall short of it for the same reason the
+	// trimmed polygons can -- unionSegmentOnLine() extends to include it, no-op if it's already
+	// within the union).
 	{
-		const std::vector<CCVector3d> candidates = { trim1.contactStart, trim1.contactEnd, trim2.contactStart, trim2.contactEnd };
+		const std::vector<CCVector3d> candidates = { trim1.contactStart, trim1.contactEnd, trim2.contactStart, trim2.contactEnd, corner };
 		const std::pair<CCVector3d, CCVector3d> segment = unionSegmentOnLine(candidates);
 		makePairEdge(newFirst, surface1, newSecond, surface2, segment.first, segment.second);
 	}
 	// Pairs (1,3) and (2,3): with "Trim all" on, both sides contributed a contact segment
 	// (union, symmetric to pair (1,2)); with "Trim all" off, only the trimmed side (1 or 2)
 	// has one -- surface 3 itself wasn't trimmed, so its own contact segment doesn't exist
-	// (Umsetzungspunkt 3d: "Kontaktsegment der getrimmten Fläche verwenden").
+	// (Umsetzungspunkt 3d: "Kontaktsegment der getrimmten Fläche verwenden"). `corner` is added
+	// here too (R11c/B17), same reasoning as pair (1,2).
 	{
-		std::vector<CCVector3d> candidates = { trim1.contactStart, trim1.contactEnd };
+		std::vector<CCVector3d> candidates = { trim1.contactStart, trim1.contactEnd, corner };
 		if (trimAll)
 		{
 			candidates.push_back(trim3.contactStart);
@@ -2454,7 +2470,7 @@ void qPlaneRelations::performCloseCorner(const CornerAnchor& first, const Corner
 		makePairEdge(newFirst, surface1, effectiveThird, surface3, segment.first, segment.second);
 	}
 	{
-		std::vector<CCVector3d> candidates = { trim2.contactStart, trim2.contactEnd };
+		std::vector<CCVector3d> candidates = { trim2.contactStart, trim2.contactEnd, corner };
 		if (trimAll)
 		{
 			candidates.push_back(trim3.contactStart);

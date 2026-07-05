@@ -1015,4 +1015,52 @@ namespace RelationEngine
 		outCorner = (nB.cross(nC) * a.d + nC.cross(nA) * b.d + nA.cross(nB) * c.d) / det;
 		return true;
 	}
+
+	std::vector<CCVector3d> expandConvexPolygonToPoint(const std::vector<CCVector3d>& polygon,
+	                                                   const CCVector3d& normal, double d,
+	                                                   const CCVector3d& point)
+	{
+		if (polygon.size() < 3)
+		{
+			return polygon;
+		}
+
+		CCVector3d n = normal;
+		n.normalize();
+		CCVector3d u;
+		CCVector3d v;
+		buildPlaneFrame(n, u, v);
+		const CCVector3d origin = centroidOf(polygon);
+
+		auto to2D = [&](const CCVector3d& p) -> Vec2 {
+			const CCVector3d rel = p - origin;
+			return { rel.dot(u), rel.dot(v) };
+		};
+		auto to3D = [&](const Vec2& p) -> CCVector3d {
+			return origin + u * p.x + v * p.y;
+		};
+
+		// Project the point onto this plane -- tolerates small off-plane noise (a three-plane
+		// corner point lies on this plane by construction, but not necessarily to the last bit).
+		const double offset = n.dot(point) - d;
+		const CCVector3d pointOnPlane = point - n * offset;
+
+		std::vector<Vec2> hullInput;
+		hullInput.reserve(polygon.size() + 1);
+		for (const CCVector3d& p : polygon)
+		{
+			hullInput.push_back(to2D(p));
+		}
+		hullInput.push_back(to2D(pointOnPlane));
+
+		const std::vector<Vec2> hull = convexHull2D(hullInput);
+
+		std::vector<CCVector3d> result;
+		result.reserve(hull.size());
+		for (const Vec2& p : hull)
+		{
+			result.push_back(to3D(p));
+		}
+		return result;
+	}
 }

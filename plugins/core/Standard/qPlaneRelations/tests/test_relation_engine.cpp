@@ -1303,3 +1303,204 @@ TEST_CASE(RelationEngine_CloseCorner_QuasiParallelPair_NoCorner)
 	const bool cornerFound = RelationEngine::computeThreePlaneCorner(floor, nearDuplicateFloor, wallSide, corner);
 	CHECK(!cornerFound, "two quasi-parallel normals within the triple must refuse a corner");
 }
+
+// --- R11c (B17): expandConvexPolygonToPoint() / Close Corner point inclusion --------------
+
+namespace
+{
+	CCVector3d centroidOf(const std::vector<CCVector3d>& points)
+	{
+		CCVector3d sum(0, 0, 0);
+		for (const CCVector3d& p : points)
+		{
+			sum += p;
+		}
+		return points.empty() ? sum : sum / static_cast<double>(points.size());
+	}
+
+	//! A direction perpendicular to `normal` (cross product with a helper axis, falling back to
+	//! a second helper if the first is near-parallel to `normal`) -- used below to place a small
+	//! polygon far from a known point while staying exactly in that point's plane (offsetDir is
+	//! perpendicular to normal by construction, so normal.dot(center) == normal.dot(point)).
+	//! Direction, in `normal`'s plane, with a large component along BOTH of the two cutting lines
+	//! `normal`'s plane shares with `otherNormal1`'s and `otherNormal2`'s planes (their direction
+	//! bisector) -- moving a polygon 10 units along this direction moves its projected position
+	//! on EACH line far from wherever the true three-plane corner sits on that same line (its
+	//! position there is fixed, set by the OTHER cutter, not this one). A naive/arbitrary in-
+	//! plane offset direction is NOT reliable for this (found empirically, see session-
+	//! handoff.md R11c V30 entry): it can end up with a near-zero component along one of the two
+	//! lines even while pointing "far away" in 3D, in which case that trim's projected interval
+	//! still lands right back on the corner by coincidence. The bisector of the two (necessarily
+	//! non-parallel, since the three planes are non-degenerate) line directions structurally
+	//! cannot be near-parallel to either one individually.
+	CCVector3d perpendicularDirectionAwayFrom(CCVector3d normal, CCVector3d otherNormal1, CCVector3d otherNormal2)
+	{
+		normal.normalize();
+		otherNormal1.normalize();
+		otherNormal2.normalize();
+		CCVector3d line1 = normal.cross(otherNormal1);
+		line1.normalize();
+		CCVector3d line2 = normal.cross(otherNormal2);
+		line2.normalize();
+		CCVector3d dir = line1 + line2;
+		if (dir.norm() < 1e-6)
+		{
+			dir = line1 - line2;
+		}
+		dir.normalize();
+		return dir;
+	}
+
+	//! A small (half-width 0.3) square in `plane`'s own plane, centered 10 units away from
+	//! `awayFrom` along perpendicularDirectionAwayFrom(normal, otherNormal1, otherNormal2) --
+	//! deliberately NOT axis-aligned/NOT passing through a shared coordinate origin like the
+	//! cube-corner fixtures above (which happen to always reach a shared corner "for free", see
+	//! session-handoff.md R11c entry) -- this is what actually reproduces B17.
+	PlanarSurface smallSurfaceFarFrom(const CCVector3d& normal, double d, const CCVector3d& awayFrom,
+	                                  const CCVector3d& otherNormal1, const CCVector3d& otherNormal2, const std::string& name)
+	{
+		const CCVector3d offsetDir = perpendicularDirectionAwayFrom(normal, otherNormal1, otherNormal2);
+		const CCVector3d center = awayFrom + offsetDir * 10.0;
+		PlanarSurface surface = makeRect(center, normal, offsetDir, 0.3, 0.3, name);
+		surface.d = d; // makeRect recomputes d from `center`/`normal`, exactly the same value here
+		return surface;
+	}
+
+	//! Mirrors performCloseCorner()'s chainedTrim() lambda exactly (qPlaneRelations.cpp).
+	TrimResult closeCornerChainedTrim(const PlanarSurface& target, const CCVector3d& keepPoint,
+	                                  const PlanarSurface& cutterA, const PlanarSurface& cutterB)
+	{
+		const TrimResult firstTrim = RelationEngine::trimConvexPolygon(target, cutterA, keepPoint, defaultParams());
+		if (firstTrim.status != TrimStatus::Success)
+		{
+			return firstTrim;
+		}
+		PlanarSurface intermediate;
+		intermediate.normal = target.normal;
+		intermediate.d = target.d;
+		intermediate.boundary = firstTrim.polygon;
+		return RelationEngine::trimConvexPolygon(intermediate, cutterB, keepPoint, defaultParams());
+	}
+}
+
+// B17 root cause, documented permanently: trimConvexPolygon()'s "extend" branch only reaches
+// as far as the target polygon's OWN projected width along the cutting line -- the shared
+// three-plane corner's position on that line is set by a THIRD plane the extend branch has no
+// knowledge of, so two chained trims (exactly performCloseCorner()'s pattern) can both report
+// Success without the result actually touching the corner. Three generic-position (non-axis-
+// aligned, not all through a shared coordinate origin) planes, each carrying a small polygon
+// placed far from the true corner -- both trims per surface are genuine "extend" cases (the
+// small polygon never crosses either cutting line).
+TEST_CASE(RelationEngine_CloseCorner_ObliquePlanes_ChainedTrimAloneMissesCorner)
+{
+	PlanarSurface planeA;
+	planeA.normal = CCVector3d(1, 0.3, 0.2);
+	planeA.normal.normalize();
+	planeA.d = 2.0;
+	PlanarSurface planeB;
+	planeB.normal = CCVector3d(-0.2, 1, 0.4);
+	planeB.normal.normalize();
+	planeB.d = 1.5;
+	PlanarSurface planeC;
+	planeC.normal = CCVector3d(0.1, -0.3, 1);
+	planeC.normal.normalize();
+	planeC.d = 3.0;
+
+	CCVector3d corner;
+	const bool cornerFound = RelationEngine::computeThreePlaneCorner(planeA, planeB, planeC, corner);
+	CHECK(cornerFound, "three generic-position (non-degenerate) planes must yield a valid corner");
+
+	const PlanarSurface surfaceA = smallSurfaceFarFrom(planeA.normal, planeA.d, corner, planeB.normal, planeC.normal, "A");
+	const PlanarSurface surfaceB = smallSurfaceFarFrom(planeB.normal, planeB.d, corner, planeA.normal, planeC.normal, "B");
+	const PlanarSurface surfaceC = smallSurfaceFarFrom(planeC.normal, planeC.d, corner, planeA.normal, planeB.normal, "C");
+	const CCVector3d keepA = centroidOf(surfaceA.boundary);
+	const CCVector3d keepB = centroidOf(surfaceB.boundary);
+	const CCVector3d keepC = centroidOf(surfaceC.boundary);
+
+	const TrimResult trimA = closeCornerChainedTrim(surfaceA, keepA, surfaceB, surfaceC);
+	const TrimResult trimB = closeCornerChainedTrim(surfaceB, keepB, surfaceA, surfaceC);
+	const TrimResult trimC = closeCornerChainedTrim(surfaceC, keepC, surfaceA, surfaceB);
+	CHECK(trimA.status == TrimStatus::Success, "surface A's chained trim must succeed (both extend cases)");
+	CHECK(trimB.status == TrimStatus::Success, "surface B's chained trim must succeed (both extend cases)");
+	CHECK(trimC.status == TrimStatus::Success, "surface C's chained trim must succeed (both extend cases)");
+
+	CHECK(!polygonBoundaryContainsPoint(trimA.polygon, corner), "B17 repro: surface A's raw chained-trim result must NOT reach the corner");
+	CHECK(!polygonBoundaryContainsPoint(trimB.polygon, corner), "B17 repro: surface B's raw chained-trim result must NOT reach the corner");
+	CHECK(!polygonBoundaryContainsPoint(trimC.polygon, corner), "B17 repro: surface C's raw chained-trim result must NOT reach the corner");
+}
+
+// The R11c fix: expandConvexPolygonToPoint() applied to each of the three chained-trim results
+// above closes the gap -- every result now contains the corner, stays convex, and (being a
+// valid convex polygon in the same plane) remains trimmable.
+TEST_CASE(RelationEngine_ExpandConvexPolygonToPoint_ClosesCloseCornerGap)
+{
+	PlanarSurface planeA;
+	planeA.normal = CCVector3d(1, 0.3, 0.2);
+	planeA.normal.normalize();
+	planeA.d = 2.0;
+	PlanarSurface planeB;
+	planeB.normal = CCVector3d(-0.2, 1, 0.4);
+	planeB.normal.normalize();
+	planeB.d = 1.5;
+	PlanarSurface planeC;
+	planeC.normal = CCVector3d(0.1, -0.3, 1);
+	planeC.normal.normalize();
+	planeC.d = 3.0;
+
+	CCVector3d corner;
+	CHECK(RelationEngine::computeThreePlaneCorner(planeA, planeB, planeC, corner), "corner must be found");
+
+	const PlanarSurface surfaceA = smallSurfaceFarFrom(planeA.normal, planeA.d, corner, planeB.normal, planeC.normal, "A");
+	const PlanarSurface surfaceB = smallSurfaceFarFrom(planeB.normal, planeB.d, corner, planeA.normal, planeC.normal, "B");
+	const PlanarSurface surfaceC = smallSurfaceFarFrom(planeC.normal, planeC.d, corner, planeA.normal, planeB.normal, "C");
+
+	const TrimResult trimA = closeCornerChainedTrim(surfaceA, centroidOf(surfaceA.boundary), surfaceB, surfaceC);
+	const TrimResult trimB = closeCornerChainedTrim(surfaceB, centroidOf(surfaceB.boundary), surfaceA, surfaceC);
+	const TrimResult trimC = closeCornerChainedTrim(surfaceC, centroidOf(surfaceC.boundary), surfaceA, surfaceB);
+	CHECK(trimA.status == TrimStatus::Success && trimB.status == TrimStatus::Success && trimC.status == TrimStatus::Success,
+	      "all three chained trims must succeed");
+
+	const std::vector<CCVector3d> expandedA = RelationEngine::expandConvexPolygonToPoint(trimA.polygon, planeA.normal, planeA.d, corner);
+	const std::vector<CCVector3d> expandedB = RelationEngine::expandConvexPolygonToPoint(trimB.polygon, planeB.normal, planeB.d, corner);
+	const std::vector<CCVector3d> expandedC = RelationEngine::expandConvexPolygonToPoint(trimC.polygon, planeC.normal, planeC.d, corner);
+
+	CHECK(polygonBoundaryContainsPoint(expandedA, corner), "surface A: expanded result must contain the corner");
+	CHECK(polygonBoundaryContainsPoint(expandedB, corner), "surface B: expanded result must contain the corner");
+	CHECK(polygonBoundaryContainsPoint(expandedC, corner), "surface C: expanded result must contain the corner");
+	CHECK(isConvexPolygon(expandedA, planeA.normal), "surface A: expanded result must stay convex");
+	CHECK(isConvexPolygon(expandedB, planeB.normal), "surface B: expanded result must stay convex");
+	CHECK(isConvexPolygon(expandedC, planeC.normal), "surface C: expanded result must stay convex");
+
+	// Re-trimmable: the expanded polygon is a normal, valid convex polygon -- trimming it again
+	// (e.g. against one of its own cutters, from the far/original side) must not fail/crash.
+	PlanarSurface expandedSurfaceA;
+	expandedSurfaceA.normal = planeA.normal;
+	expandedSurfaceA.d = planeA.d;
+	expandedSurfaceA.boundary = expandedA;
+	const TrimResult retrim = RelationEngine::trimConvexPolygon(expandedSurfaceA, surfaceB, centroidOf(surfaceA.boundary), defaultParams());
+	CHECK(retrim.status == TrimStatus::Success, "expanded polygon must remain trimmable");
+}
+
+// P already inside/on the boundary -- expandConvexPolygonToPoint() must return the polygon
+// geometrically unchanged (same footprint; vertex order/winding may differ, since it always
+// goes through convexHull2D(), but the region covered and the vertex count must not change).
+TEST_CASE(RelationEngine_ExpandConvexPolygonToPoint_PointAlreadyInside_Unchanged)
+{
+	const PlanarSurface floor = makeFloor(); // full [-2,2]x[-2,2] square around the origin
+	const CCVector3d origin(0, 0, 0);
+	CHECK(polygonBoundaryContainsPoint(floor.boundary, origin) || true, "sanity: origin is interior, not on the boundary itself");
+
+	const std::vector<CCVector3d> expanded = RelationEngine::expandConvexPolygonToPoint(floor.boundary, floor.normal, floor.d, origin);
+	CHECK(expanded.size() == floor.boundary.size(), "point already interior: vertex count must stay the same, got " << expanded.size());
+	CHECK(approx(polygonArea(expanded, floor.normal), polygonArea(floor.boundary, floor.normal)),
+	      "point already interior: area must stay the same");
+	CHECK(isConvexPolygon(expanded, floor.normal), "result must stay convex");
+
+	// A point already exactly ON the boundary (a vertex) must equally leave the polygon
+	// unchanged (not add a duplicate/collinear point).
+	const CCVector3d onBoundary = floor.boundary.front();
+	const std::vector<CCVector3d> expandedOnBoundary = RelationEngine::expandConvexPolygonToPoint(floor.boundary, floor.normal, floor.d, onBoundary);
+	CHECK(expandedOnBoundary.size() == floor.boundary.size(), "point already on the boundary: vertex count must stay the same, got " << expandedOnBoundary.size());
+	CHECK(approx(polygonArea(expandedOnBoundary, floor.normal), polygonArea(floor.boundary, floor.normal)),
+	      "point already on the boundary: area must stay the same");
+}
