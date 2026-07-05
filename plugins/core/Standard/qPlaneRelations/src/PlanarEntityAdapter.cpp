@@ -4,6 +4,8 @@
 #include <ccPlane.h>
 #include <ccPolyline.h>
 
+#include <QStringList>
+
 #include <unordered_set>
 
 namespace PlanarEntityAdapter
@@ -110,6 +112,9 @@ namespace PlanarEntityAdapter
 		// R10f/B13: same key/namespace as qPlaneRelations.cpp's kMetaTrimSourceUniqueId --
 		// duplicated literal on purpose, same rationale as kMetaSuperseded above.
 		const char* kMetaTrimSourceUniqueId = "PlaneRelations.TrimSourceUniqueID";
+		// R11d/B18: same key/namespace as qPlaneRelations.cpp's kMetaTrimSourceChain --
+		// duplicated literal on purpose, same rationale as kMetaSuperseded above.
+		const char* kMetaTrimSourceChain = "PlaneRelations.TrimSourceChain";
 
 		void collectRecursive(ccHObject* entity,
 		                      std::unordered_set<ccHObject*>& seen,
@@ -169,6 +174,23 @@ namespace PlanarEntityAdapter
 			{
 				const unsigned oldUid = entity->getMetaData(kMetaTrimSourceUniqueId).toUInt();
 				redirects[oldUid] = entity->getUniqueID();
+			}
+			// R11d/B18: also redirect every ancestor UID in the full chain (not just the
+			// immediate one above) -- this is what keeps resolution working once an
+			// intermediate facet is DELETED rather than hidden (its own single-hop entry can
+			// no longer be contributed, but the facet that replaced it still lists it here).
+			if (entity->isA(CC_TYPES::FACET) && entity->hasMetaData(kMetaTrimSourceChain))
+			{
+				const QStringList chain = entity->getMetaData(kMetaTrimSourceChain).toStringList();
+				for (const QString& uidString : chain)
+				{
+					bool ok = false;
+					const unsigned uid = uidString.toUInt(&ok);
+					if (ok)
+					{
+						redirects[uid] = entity->getUniqueID();
+					}
+				}
 			}
 
 			for (unsigned i = 0; i < entity->getChildrenNumber(); ++i)

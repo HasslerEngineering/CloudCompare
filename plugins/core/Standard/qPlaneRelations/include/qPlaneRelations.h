@@ -204,11 +204,35 @@ private:
 
 	// --- R11a (B15): undo for interactive actions -----------------------------------------
 
+	//! R11d (B18): a geometry snapshot of a plugin-owned trim facet taken immediately before
+	//! it is DELETED (rather than hidden+Superseded, see supersedeSource()'s doc comment for
+	//! the delete-vs-hide rule) -- lets onUndoRequested() recreate it. A new UniqueID after
+	//! recreation is unavoidable (ccFacet::Create() assigns one, there is no public setter) --
+	//! documented consequence: any OTHER undo entry or edge that still references the old UID
+	//! resolves via PlanarEntityAdapter's redirect chain instead (this facet's own
+	//! trimSourceChain, once it is chained-from again) or fails closed (R11a's existing
+	//! "already gone, skip" path) -- never a dangling-pointer crash.
+	struct DeletedSourceSnapshot
+	{
+		QString name;
+		std::vector<CCVector3d> boundary;
+		CCVector3d normal;
+		double d = 0.0;
+		//! R11d: PlaneRelations.TrimSourceChain as it was on the deleted facet (ancestor
+		//! UniqueIDs, oldest first, as decimal strings) -- carried over verbatim onto the
+		//! recreated facet so chain-based redirect resolution (collectSupersessionRedirects())
+		//! keeps working across the delete/undo-recreate round-trip.
+		QStringList trimSourceChain;
+		//! Where to reattach the recreated facet (its parent's UniqueID at deletion time).
+		unsigned parentUid = 0;
+	};
+
 	//! R11a/V28: one reversible interactive action (Pick & Trim, Pick Pair edge, R11b Close
 	//! Corner). Stores UniqueIDs only, never raw pointers -- resolved on demand via
 	//! m_app->dbRootObject()->find(uid) at undo time (V28 finding: ccHObject::find() does
-	//! exactly this, recursively). Order of the two lists doesn't matter for undo (created
-	//! entities are removed, superseded sources are restored, independently of each other).
+	//! exactly this, recursively). Order of the lists doesn't matter for undo (created
+	//! entities are removed, superseded sources are restored, deleted sources are recreated,
+	//! independently of each other).
 	struct UndoEntry
 	{
 		QString description;
@@ -219,9 +243,35 @@ private:
 		//! at the moment it was picked, see R11a spec -- no separate "previous visibility"
 		//! bookkeeping needed here, unlike the Hide-checkboxes' merklisten).
 		std::vector<unsigned> supersededSourceUids;
+		//! R11d: sources this action DELETED (plugin-owned intermediate trim facets, see
+		//! supersedeSource()) -- recreated from their geometry snapshot on undo, under a new
+		//! UniqueID (see DeletedSourceSnapshot's doc comment).
+		std::vector<DeletedSourceSnapshot> deletedSourceSnapshots;
 	};
 	//! Pushes `entry` and refreshes the Undo button's enabled state.
 	void pushUndoEntry(UndoEntry entry);
+	//! R11d (B18): a trimmed `source` is never mutated in place, only ever replaced -- this
+	//! decides what happens to the REPLACED entity, and records the reversal into `undoEntry`.
+	//! Consolidates performTrim()'s and performCloseCorner()'s previously-duplicated
+	//! `supersede` lambdas (R9a precedent no longer applies once a caller must diverge in
+	//! behaviour, not just structure -- see session-handoff.md R11d entry).
+	//! - `source` is itself a plugin-owned trim facet (has PlaneRelations.TrimSourceUniqueID,
+	//!   i.e. it was created by an earlier Pick & Trim/Close Corner run): DELETED outright
+	//!   (purgeEntityFromTrackedState() then removeFromDB()) -- a snapshot of its geometry/
+	//!   chain is pushed to `undoEntry.deletedSourceSnapshots` first, so undo can recreate it.
+	//!   Otherwise every repeated re-trim of the same original surface would leave one more
+	//!   stale intermediate facet generation in the tree forever (B18).
+	//! - `source` is an "original" (a ccPlane, or a foreign ccFacet the plugin never created --
+	//!   no TrimSourceUniqueID metadata): hidden (composite-aware, collectVisibilityRelevantNodes())
+	//!   and tagged Superseded, never deleted (R10b Punkt 5 -- non-destructive to entities this
+	//!   plugin doesn't own). Its UID is pushed to `undoEntry.supersededSourceUids`.
+	void supersedeSource(ccHObject* source, UndoEntry& undoEntry);
+	//! R11d: recreates a deleted plugin-owned trim facet from `snapshot` (new ccFacet, new
+	//! UniqueID -- see DeletedSourceSnapshot's doc comment), reattached under the DB-tree
+	//! object with UniqueID `snapshot.parentUid` if it still exists, else under the DB root
+	//! (R11a "already gone" precedent -- never a crash, just a less precise reattachment
+	//! point). Returns nullptr (nothing created) if `snapshot` lacks a usable boundary.
+	ccHObject* restoreDeletedFacet(const DeletedSourceSnapshot& snapshot);
 	//! R11a Punkt 3: enabled iff the stack is non-empty AND no gesture is currently in
 	//! progress (m_hasAnchor) -- called after every push/pop and every m_hasAnchor change.
 	void updateUndoButtonState();

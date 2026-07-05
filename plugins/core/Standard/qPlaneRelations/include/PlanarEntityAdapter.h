@@ -41,13 +41,17 @@ namespace PlanarEntityAdapter
 	//! are removed by object pointer.
 	std::vector<CollectedEntity> collect(const ccHObject::Container& selection);
 
-	//! R10f (B13): a Pick & Trim result facet carries "PlaneRelations.TrimSourceUniqueID",
-	//! pointing at the (now hidden+Superseded, but never deleted) entity it replaced. This
-	//! walks the selection WITHOUT the Superseded filter collect() applies (a superseded
-	//! entity's own provenance metadata would otherwise be unreachable) and returns the map
-	//! supersededUniqueID -> replacingFacetUniqueID for every such facet found. Chains (a
-	//! facet that has itself since been re-trimmed and superseded) show up as separate
-	//! single-hop entries -- the caller resolves the full chain by following the map
-	//! iteratively (see qPlaneRelations.cpp::resolveEdgeRelation), not this function.
+	//! R10f (B13) / R11d (B18): a Pick & Trim result facet carries
+	//! "PlaneRelations.TrimSourceUniqueID" (immediate predecessor) and, since R11d,
+	//! "PlaneRelations.TrimSourceChain" (every ancestor UniqueID, oldest first) -- this walks
+	//! the selection WITHOUT the Superseded filter collect() applies (a superseded entity's own
+	//! provenance metadata would otherwise be unreachable) and returns the map
+	//! ancestorUniqueID -> currentFacetUniqueID for every ancestor of every such facet found
+	//! (both the single immediate hop AND, if present, every UID in its full chain). The chain
+	//! is what makes this survive an intermediate facet being DELETED rather than hidden
+	//! (R11d): even if that facet's own node no longer exists in the tree to contribute its
+	//! single-hop entry, whichever facet is CURRENTLY carrying the geometry still lists every
+	//! UID it was ever chained from. Facets pre-dating R11d have only the single-hop field --
+	//! still handled (one redirect entry, exactly as before).
 	std::unordered_map<unsigned, unsigned> collectSupersessionRedirects(const ccHObject::Container& selection);
 }

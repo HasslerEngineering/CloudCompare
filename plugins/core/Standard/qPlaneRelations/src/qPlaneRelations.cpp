@@ -73,6 +73,16 @@ namespace
 	const char* kMetaKeepPointX = "PlaneRelations.KeepPointX";
 	const char* kMetaKeepPointY = "PlaneRelations.KeepPointY";
 	const char* kMetaKeepPointZ = "PlaneRelations.KeepPointZ";
+	// R11d/B18: full provenance chain (ancestor UniqueIDs, oldest first, as decimal strings) --
+	// unlike kMetaTrimSourceUniqueId (one hop only), this survives an intermediate facet being
+	// DELETED rather than hidden: chain(new) = chain(old-source) + [UID(old-source)], so every
+	// UID a now-deleted facet ever stood in for is still directly reachable from whichever
+	// facet is CURRENTLY carrying the geometry, without needing that deleted facet's own node
+	// to still exist in the tree (see PlanarEntityAdapter::collectSupersessionRedirects() and
+	// session-handoff.md R11d entry, V25 finding this fixes). Legacy facets (pre-R11d) have
+	// only the single-hop field -- still read correctly (see resolveUniqueIdWithRedirects()'s
+	// iterative one-hop-at-a-time fallback), just less robust across a delete.
+	const char* kMetaTrimSourceChain = "PlaneRelations.TrimSourceChain";
 
 	// Corner-point metadata (R6).
 	const char* kMetaSourceC = "PlaneRelations.SourceC";
@@ -612,11 +622,23 @@ ccHObject* qPlaneRelations::createTrimmedFacetEntity(ccHObject* sourceEntity, co
 	facet->setVisible(true);
 	facet->lockVisibility(false);
 
+	// R11d/B18: chain(new) = chain(sourceEntity) + [UID(sourceEntity)] -- read sourceEntity's
+	// OWN chain first (empty if sourceEntity is an "original", i.e. not itself a previously
+	// plugin-created trim facet) so a chain of re-trims accumulates every ancestor, not just
+	// the immediate one.
+	QStringList trimSourceChain;
+	if (sourceEntity->hasMetaData(kMetaTrimSourceChain))
+	{
+		trimSourceChain = sourceEntity->getMetaData(kMetaTrimSourceChain).toStringList();
+	}
+	trimSourceChain.push_back(QString::number(sourceEntity->getUniqueID()));
+
 	QVariantMap metadata;
 	metadata[kMetaSchemaVersion] = kPlaneRelationsMetadataSchemaVersion;
 	metadata[kMetaSource] = QString(kSourceInteractive);
 	metadata[kMetaTrimSourceUniqueId] = sourceEntity->getUniqueID();
 	metadata[kMetaTrimCutterUniqueId] = cutterEntity->getUniqueID();
+	metadata[kMetaTrimSourceChain] = trimSourceChain;
 	metadata[kMetaKeepPointX] = keepPoint.x;
 	metadata[kMetaKeepPointY] = keepPoint.y;
 	metadata[kMetaKeepPointZ] = keepPoint.z;
@@ -640,6 +662,128 @@ ccHObject* qPlaneRelations::createTrimmedFacetEntity(ccHObject* sourceEntity, co
 	// visible/lock state is already correct (ccFacet's constructor sets it), so this display
 	// propagation is the actual and only fix needed.
 	if (ccGenericGLDisplay* display = sourceEntity->getDisplay())
+	{
+		facet->setDisplay_recursive(display);
+	}
+
+	return facet;
+}
+
+void qPlaneRelations::supersedeSource(ccHObject* source, UndoEntry& undoEntry)
+{
+	if (!source)
+	{
+		return;
+	}
+
+	// R11d/B18: plugin-owned trim facet (has its own TrimSourceUniqueID, i.e. it was itself
+	// created by an earlier Pick & Trim/Close Corner run) -- delete outright instead of piling
+	// up hidden intermediate generations. Snapshot first (name/boundary/plane/chain/parent),
+	// purge tracked raw-pointer state (R10h/V26), then remove.
+	if (source->isA(CC_TYPES::FACET) && source->hasMetaData(kMetaTrimSourceUniqueId))
+	{
+		PlanarSurface surface;
+		if (PlanarEntityAdapter::fromFacet(static_cast<ccFacet*>(source), surface) && surface.boundary.size() >= 3)
+		{
+			DeletedSourceSnapshot snapshot;
+			snapshot.name = source->getName();
+			snapshot.boundary = surface.boundary;
+			snapshot.normal = surface.normal;
+			snapshot.d = surface.d;
+			if (source->hasMetaData(kMetaTrimSourceChain))
+			{
+				snapshot.trimSourceChain = source->getMetaData(kMetaTrimSourceChain).toStringList();
+			}
+			else
+			{
+				// Legacy/degenerate case: no chain metadata at all, but it must have a
+				// TrimSourceUniqueID (that's the branch condition) -- fall back to a one-entry
+				// chain so the recreated facet is still redirect-resolvable.
+				snapshot.trimSourceChain = { QString::number(source->getMetaData(kMetaTrimSourceUniqueId).toUInt()) };
+			}
+			ccHObject* parent = source->getParent();
+			snapshot.parentUid = parent ? parent->getUniqueID() : 0;
+			undoEntry.deletedSourceSnapshots.push_back(std::move(snapshot));
+		}
+		purgeEntityFromTrackedState(source);
+		ccLog::Print(QString("[qPlaneRelations] supersedeSource(): '%1' is a plugin-owned trim facet -- deleted (not hidden).")
+		                 .arg(source->getName()));
+		if (m_app)
+		{
+			m_app->removeFromDB(source, true);
+		}
+		return;
+	}
+
+	// "Original" source (ccPlane, or a foreign ccFacet this plugin never created) -- never
+	// delete, hide (composite-aware) and tag Superseded instead (R10b Punkt 5 / R10h).
+	std::vector<ccHObject*> nodes;
+	collectVisibilityRelevantNodes(source, nodes);
+	for (ccHObject* node : nodes)
+	{
+		node->setVisible(false);
+	}
+	QVariantMap metadata;
+	metadata[kMetaSuperseded] = true;
+	source->setMetaData(metadata, true);
+	undoEntry.supersededSourceUids.push_back(source->getUniqueID());
+	ccLog::Print(QString("[qPlaneRelations] supersedeSource(): '%1' superseded (hidden, %2 visibility node(s)).")
+	                 .arg(source->getName()).arg(nodes.size()));
+}
+
+ccHObject* qPlaneRelations::restoreDeletedFacet(const DeletedSourceSnapshot& snapshot)
+{
+	if (!m_app || snapshot.boundary.size() < 3)
+	{
+		return nullptr;
+	}
+
+	ccPointCloud* cloud = new ccPointCloud();
+	if (!cloud->reserve(static_cast<unsigned>(snapshot.boundary.size())))
+	{
+		delete cloud;
+		return nullptr;
+	}
+	for (const CCVector3d& p : snapshot.boundary)
+	{
+		cloud->addPoint(toCCVector3(p));
+	}
+
+	const PointCoordinateType planeEquation[4] = {
+		static_cast<PointCoordinateType>(snapshot.normal.x),
+		static_cast<PointCoordinateType>(snapshot.normal.y),
+		static_cast<PointCoordinateType>(snapshot.normal.z),
+		static_cast<PointCoordinateType>(snapshot.d)
+	};
+	ccFacet* facet = ccFacet::Create(cloud, /*maxEdgeLength=*/0, /*transferOwnership=*/true, planeEquation);
+	if (!facet)
+	{
+		delete cloud;
+		return nullptr;
+	}
+	ensureFacetPolygonMesh(facet);
+
+	facet->setName(snapshot.name);
+	facet->setVisible(true);
+	facet->lockVisibility(false);
+
+	QVariantMap metadata;
+	metadata[kMetaSchemaVersion] = kPlaneRelationsMetadataSchemaVersion;
+	metadata[kMetaSource] = QString(kSourceInteractive);
+	metadata[kMetaTrimSourceChain] = snapshot.trimSourceChain;
+	if (!snapshot.trimSourceChain.isEmpty())
+	{
+		metadata[kMetaTrimSourceUniqueId] = snapshot.trimSourceChain.back().toUInt();
+	}
+	facet->setMetaData(metadata, true);
+
+	// R11d: reattach under the original parent if it still exists (R11a "already gone"
+	// precedent otherwise -- fall back to the DB root rather than fail/crash).
+	ccHObject* dbRoot = m_app->dbRootObject();
+	ccHObject* parent = (dbRoot && snapshot.parentUid != 0) ? dbRoot->find(snapshot.parentUid) : nullptr;
+	attachResultsRoot(facet, parent ? parent : dbRoot);
+
+	if (ccGenericGLDisplay* display = parent ? parent->getDisplay() : nullptr)
 	{
 		facet->setDisplay_recursive(display);
 	}
@@ -920,6 +1064,18 @@ void qPlaneRelations::onUndoRequested()
 		for (ccHObject* node : nodes)
 		{
 			node->setVisible(true);
+		}
+	}
+
+	// R11d (B18): sources this action DELETED (plugin-owned intermediate trim facets) are
+	// recreated from their geometry snapshot, under a new UniqueID (see
+	// DeletedSourceSnapshot's doc comment) -- never counted as "skipped" (unlike
+	// createdEntityUids/supersededSourceUids, there is nothing to look up first).
+	for (const DeletedSourceSnapshot& snapshot : entry.deletedSourceSnapshots)
+	{
+		if (!restoreDeletedFacet(snapshot))
+		{
+			++skipped;
 		}
 	}
 
@@ -2357,27 +2513,22 @@ void qPlaneRelations::performCloseCorner(const CornerAnchor& first, const Corner
 		return;
 	}
 
-	// R10b Punkt 5 / R10h: never delete a source -- hide it (composite-aware, R10g/R10h's
-	// collectVisibilityRelevantNodes()) and tag it Superseded. Duplicated from performTrim()'s
-	// own local `supersede` lambda rather than factored into a shared private method purely
-	// for these two callers (R9a precedent: don't refactor already-working code just because
-	// a second caller appears).
-	auto supersede = [](ccHObject* source) {
-		std::vector<ccHObject*> nodes;
-		collectVisibilityRelevantNodes(source, nodes);
-		for (ccHObject* node : nodes)
-		{
-			node->setVisible(false);
-		}
-		QVariantMap metadata;
-		metadata[kMetaSuperseded] = true;
-		source->setMetaData(metadata, true);
-	};
-	supersede(first.entity);
-	supersede(second.entity);
+	// R11c/B18: one combined undo entry for the whole Close Corner -- built now (before
+	// supersedeSource()) so its delete-vs-hide branch can record into it directly.
+	UndoEntry undoEntry;
+	undoEntry.description = trimAll
+	    ? tr("Close Corner ('%1'/'%2'/'%3')").arg(first.entity->getName(), second.entity->getName(), third.entity->getName())
+	    : tr("Close Corner ('%1'/'%2', '%3' untouched)").arg(first.entity->getName(), second.entity->getName(), third.entity->getName());
+
+	// R10b Punkt 5 / R10h / R11d (B18): a source is either an "original" (hidden + Superseded,
+	// never deleted) or a plugin-owned trim facet from an earlier run (deleted outright) --
+	// decided per source by supersedeSource() (consolidated shared helper, R11d -- previously
+	// duplicated from performTrim()'s own local `supersede` lambda).
+	supersedeSource(first.entity, undoEntry);
+	supersedeSource(second.entity, undoEntry);
 	if (trimAll)
 	{
-		supersede(third.entity);
+		supersedeSource(third.entity, undoEntry);
 	}
 
 	ccHObject* effectiveThird = trimAll ? newThird : third.entity;
@@ -2498,16 +2649,7 @@ void qPlaneRelations::performCloseCorner(const CornerAnchor& first, const Corner
 	// action's own -- a targeted per-action corner undo would require re-deriving the
 	// pre-action corner set, which the spec doesn't ask for; the corner stage simply
 	// recomputes cleanly the next time any corner-producing action runs).
-	UndoEntry undoEntry;
-	undoEntry.description = trimAll
-	    ? tr("Close Corner ('%1'/'%2'/'%3')").arg(first.entity->getName(), second.entity->getName(), third.entity->getName())
-	    : tr("Close Corner ('%1'/'%2', '%3' untouched)").arg(first.entity->getName(), second.entity->getName(), third.entity->getName());
 	undoEntry.createdEntityUids = createdEntityUids;
-	undoEntry.supersededSourceUids = { first.entity->getUniqueID(), second.entity->getUniqueID() };
-	if (trimAll)
-	{
-		undoEntry.supersededSourceUids.push_back(third.entity->getUniqueID());
-	}
 	pushUndoEntry(std::move(undoEntry));
 
 	if (m_dialog)
@@ -2607,33 +2749,20 @@ void qPlaneRelations::performTrim(ccHObject* targetEntity, const CCVector3& targ
 		return;
 	}
 
-	// R10b Punkt 5 / R10h (B12 root cause): never delete the source -- hide it and tag it
-	// Superseded instead. PlanarEntityAdapter::collect() (and therefore both the auto
-	// collection path and the Hide-checkboxes' candidate lists) now skips it entirely.
-	// R10h fix: this used to call source->setVisible(false) directly -- a no-op for a
-	// ccFacet source (see R10g's collectVisibilityRelevantNodes() doc comment: a facet's
-	// actually-drawn geometry lives in grandchildren with their own independent visibility).
-	// That's B12's actual root cause, per Johannes' live performTrim() log diagnosis: both
-	// trims computed correctly, but the OLD, larger facet stayed visible and visually
-	// covered the new, correctly smaller one. Now uses the same collectVisibilityRelevantNodes()
-	// subtree R10g already applies to "Hide planes" and the anchor highlight.
-	auto supersede = [](ccHObject* source) {
-		std::vector<ccHObject*> nodes;
-		collectVisibilityRelevantNodes(source, nodes);
-		for (ccHObject* node : nodes)
-		{
-			node->setVisible(false);
-		}
-		QVariantMap metadata;
-		metadata[kMetaSuperseded] = true;
-		source->setMetaData(metadata, true);
-		ccLog::Print(QString("[qPlaneRelations] performTrim(): source '%1' superseded (hidden, %2 visibility node(s)).")
-		                 .arg(source->getName()).arg(nodes.size()));
-	};
-	supersede(targetEntity);
+	// R11d/B18: one combined undo entry for the whole trim -- built now (before
+	// supersedeSource()) so its delete-vs-hide branch can record into it directly.
+	UndoEntry undoEntry;
+	undoEntry.description = trimBoth
+	    ? tr("trim of '%1'/'%2'").arg(targetEntity->getName(), cutterEntity->getName())
+	    : tr("trim of '%1'").arg(targetEntity->getName());
+
+	// R10b Punkt 5 / R10h (B12 root cause) / R11d (B18): a source is either an "original"
+	// (hidden + Superseded, never deleted) or a plugin-owned trim facet from an earlier run
+	// (deleted outright, see supersedeSource()'s doc comment) -- decided per source.
+	supersedeSource(targetEntity, undoEntry);
 	if (trimBoth)
 	{
-		supersede(cutterEntity);
+		supersedeSource(cutterEntity, undoEntry);
 	}
 
 	// Contact edge: the union of both trims' contact segments on the shared intersection line
@@ -2708,15 +2837,12 @@ void qPlaneRelations::performTrim(ccHObject* targetEntity, const CCVector3& targ
 	}
 
 	// R11a (B15): one undo entry per completed trim -- the created facet(s) and (if new) the
-	// contact edge are removed on undo; the superseded source(s) are un-hidden and
-	// un-tagged. If the contact edge already existed (edgeCreated == false, e.g. re-trimming
-	// one side of a pair that was already connected), it is NOT included -- undo must not
-	// remove an edge this particular trim didn't create.
+	// contact edge are removed on undo; the superseded/deleted source(s) (already recorded into
+	// `undoEntry` by supersedeSource() above) are un-hidden or recreated. If the contact edge
+	// already existed (edgeCreated == false, e.g. re-trimming one side of a pair that was
+	// already connected), it is NOT included -- undo must not remove an edge this particular
+	// trim didn't create.
 	{
-		UndoEntry undoEntry;
-		undoEntry.description = trimBoth
-		    ? tr("trim of '%1'/'%2'").arg(targetEntity->getName(), cutterEntity->getName())
-		    : tr("trim of '%1'").arg(targetEntity->getName());
 		undoEntry.createdEntityUids.push_back(uidTarget);
 		if (trimBoth)
 		{
@@ -2725,11 +2851,6 @@ void qPlaneRelations::performTrim(ccHObject* targetEntity, const CCVector3& targ
 		if (edgeCreated)
 		{
 			undoEntry.createdEntityUids.push_back(createdEdgeUid);
-		}
-		undoEntry.supersededSourceUids.push_back(targetEntity->getUniqueID());
-		if (trimBoth)
-		{
-			undoEntry.supersededSourceUids.push_back(cutterEntity->getUniqueID());
 		}
 		pushUndoEntry(std::move(undoEntry));
 	}
