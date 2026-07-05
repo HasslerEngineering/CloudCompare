@@ -1164,12 +1164,80 @@ Kanten + ein Eckpunkt, ein Undo nimmt alles zurück. "Trim all" aus, Klick 3 = D
 → Seitenflächen schließen an Dach UND aneinander, Dachfläche unangetastet. Fehlerfälle
 (parallele Ebenen, Doppel-Pick) ohne Szenenänderung.
 
+### R11c — Ecken-Schluss: Eckpunkt-Inklusion (B17)
+**Motivation (R11a/R11b-Abnahme, Johannes):** Close Corner schließt die Ecke nicht —
+Lücke bleibt; wiederholte Ausführung nähert sich dem Ideal nur asymptotisch an. Der
+Verlängern-Zweig von `trimConvexPolygon()` erreicht die Schnittlinie nur über die
+projizierte Breite des Polygons; der Eckpunkt liegt außerhalb des Kontaktsegments und
+wird nie erreicht.
+
+**Verifikation zuerst:**
+- V30 (Engine-Test, VOR dem Fix geschrieben, muss den Bug reproduzieren): Drei-Ebenen-
+  Szenario, bei dem der gemeinsame Eckpunkt P AUSSERHALB der projizierten Kontaktsegmente
+  liegt (schmale Rechtecke, deren Projektionen P nicht überdecken). Zwei verkettete Trims
+  pro Fläche wie in `performCloseCorner()` → nachweisen, dass P NICHT auf dem Ergebnisrand
+  liegt (erwarteter Fehlschlag = B17-Reproduktion). Test bleibt dauerhaft, nach dem Fix mit
+  umgekehrter Erwartung.
+
+**Umsetzung:**
+1. Neue Engine-Funktion `expandConvexPolygonToPoint()`: konvexes planares Polygon + Punkt
+   P in derselben Ebene (Toleranzprüfung) → konvexe Hülle aus Polygon + P (Monotone-Chain-
+   Baustein aus R10a, `convexHull2D()`, wiederverwendet). Liefert das Polygon unverändert,
+   wenn P bereits enthalten/auf dem Rand.
+2. `performCloseCorner()`: nach den zwei verketteten Trims je Fläche
+   `expandConvexPolygonToPoint(ergebnis, P)` — nur für die tatsächlich getrimmten Flächen
+   (Fläche 3 bei "Trim all" aus bleibt unangetastet). P liegt auf beiden Schnittlinien und
+   in der Ebene, Hülle bleibt in beiden Behalten-Halbebenen → konvex und gültig.
+3. Kontaktsegmente/Kanten: nach der Inklusion enden die Kontaktsegmente in P — die Kanten
+   der drei Paare müssen bis P reichen.
+4. Engine-Tests: V30-Szenario schließt jetzt (P auf dem Rand jedes getrimmten Polygons,
+   innerhalb Toleranz); Konvexität; Ergebnis erneut trimmbar; P bereits im Polygon →
+   unverändert.
+
+**Akzeptanz:** Tests grün (Bestand + neue). qCC: Raumecke, EIN Close-Corner-Lauf →
+sichtbar geschlossene Ecke (hineinzoomen), drei Kanten enden im Eckpunkt.
+
+### R11d — Zwischen-Facets löschen: Provenienzketten-Flattening (B18)
+Setzt den R10h-Backlog-Eintrag um (Voraussetzung: Provenienzketten-Flattening, V25-Befund).
+
+**Umsetzung:**
+1. Provenienz-Metadaten von Einzel-UID auf KETTE erweitern (`PlaneRelations.
+   TrimSourceChain`, serialisierte UID-Liste): `chain(neu) = chain(vorgänger) +
+   [UID(vorgänger)]`. Bestehendes Einzel-Feld für Alt-Facets weiterhin LESEN
+   (Rückwärtskompatibilität).
+2. `collectSupersessionRedirects()`: mappt jede UID der Kette auf das tragende Facet.
+3. Supersession-Pfade (`performTrim()` UND `performCloseCorner()`): Quelle ist
+   Plugin-eigenes Trim-Facet (Provenienz vorhanden) → `purgeEntityFromTrackedState()` dann
+   `removeFromDB()` (LÖSCHEN statt ausblenden). Quelle ist Original (ccPlane/Fremd-Facet)
+   → superseden + komposit-bewusst ausblenden wie bisher.
+4. Undo-Kompatibilität: Der Undo-Eintrag eines Trims, der ein Zwischen-Facet löscht,
+   speichert vor dem Löschen einen Geometrie-Schnappschuss (Konturpunkte, Ebenengleichung,
+   Name, Provenienzkette, Parent-UID); `onUndoRequested()` erzeugt das Facet daraus neu.
+5. Konsolidierung: die beiden duplizierten supersede-Pfade (performTrim/performCloseCorner)
+   in einen gemeinsamen Helper ziehen.
+
+**Akzeptanz:** qCC: Ketten-Trim (Plane → F1 → F2): F1 ist aus dem Tree GELÖSCHT, Original
+bleibt ausgeblendet erhalten; Kante gegen F1/Original wird weiterhin aufgelöst. 3× Close
+Corner hintereinander auf derselben Ecke: im Tree genau EIN Facet pro Fläche. Undo nach
+Ketten-Trim: F1 wird wiederhergestellt, F2 ist weg.
+
+### R11e — Kanten-Hygiene bei Wiederholung + Undo-Ecken (B18-Rest, B19)
+**Umsetzung:**
+1. Paar-Identität über Ketten: `hasExistingEdgeForPair()` normalisiert beide Seiten über
+   die Provenienzketten (R11d) auf die Wurzel-Quelle.
+2. Existierende Kante eines Paars wird bei erneutem Trim/Corner nicht dupliziert, sondern
+   ihre Geometrie auf das vereinigte Segment aktualisiert; Quell-UID-Metadaten auf die
+   aktuellen Nachfolger angehoben. Undo-Eintrag speichert für aktualisierte Kanten die
+   vorherige Geometrie + Metadaten.
+3. Undo-Ecken (B19): `UndoEntry` erhält die Root-UID; `onUndoRequested()` löscht nach dem
+   Zurücknehmen zusätzlich alle Source=="auto"-Eckpunkte unter diesem Root.
+
+**Akzeptanz:** qCC: 3× Close Corner auf derselben Ecke → genau drei Kanten, Kanten enden
+in P. Undo einer Corner-Operation → keine verwaisten Eckpunkte.
+
 ### Backlog
 - "Opaque facets"-Option (Facets ohne Stippling/Transparenz rendern) — kosmetisch,
   kein Blocker (Beobachtung aus der R10d-Abnahme).
-- Plugin-eigene Zwischen-Facets beim Re-Trim löschen statt nur ausblenden (Design-Wunsch
-  Johannes, R10h) — Voraussetzung: Provenienzketten-Flattening vor dem Löschen (V25-Befund
-  in session-handoff.md R10h-Eintrag), sonst brechen ältere Mehrfach-Hop-Kantenauflösungen.
 
 ## 6. Arbeitsweise
 

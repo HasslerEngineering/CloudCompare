@@ -7,6 +7,33 @@ Befunde-Abschnitte sind das wichtigste Signal für die Planungsebene.
 
 ---
 
+## Eintrag 2026-07-05 — Abnahmeergebnis R11a/R11b (Johannes) + Befunde B17/B18/B19, Kickoff R11c/R11d/R11e
+
+### Abnahmeergebnis R11a/R11b-Prüfliste (Johannes)
+P3 (Undo-Mechanik), P4, P5 bestanden.
+
+### Drei Befunde
+
+**B17 (aus P1/P2, kritisch):** Close Corner schließt die Ecke nicht — Lücke bleibt;
+wiederholte Ausführung nähert sich dem Ideal nur asymptotisch an. Root-Cause: Der
+Verlängern-Zweig von `trimConvexPolygon()` erreicht die Schnittlinie nur über die
+projizierte Breite des Polygons; der Eckpunkt liegt außerhalb des Kontaktsegments und
+wird nie erreicht. Behoben durch R11c (`expandConvexPolygonToPoint()`).
+
+**B18 (aus P1, Screenshots):** Wiederholte Corner-Läufe hinterlassen sichtbar gestapelte
+Facet-Generationen und akkumulierte Kanten — DB-Tree-Vermüllung. Nutzer-Entscheidung:
+Zwischen-Facets MÜSSEN gelöscht werden (Delete-Backlog aus R10h wird umgesetzt, inkl. der
+dort benannten Voraussetzung Provenienzketten-Flattening). Behoben durch R11d (Löschen)
+und R11e (Kanten-Hygiene bei Wiederholung).
+
+**B19 (aus P3):** Undo entfernt die bei der Aktion entstandenen Eckpunkte nicht. Behoben
+durch R11e (Undo-Ecken-Cleanup über Root-UID).
+
+### Nächster Schritt
+R11c → R11d → R11e gemäß Kickoff-Prompt, je ein Commit, Reihenfolge verbindlich.
+
+---
+
 ## Eintrag 2026-07-05 — Abnahmeergebnis R10h (Johannes) + Befunde B15/B16, Kickoff R11a/R11b
 
 ### Abnahmeergebnis R10h-Prüfliste (Johannes)
