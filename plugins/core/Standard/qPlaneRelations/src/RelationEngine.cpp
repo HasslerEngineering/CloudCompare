@@ -196,6 +196,59 @@ namespace
 	{
 		return (static_cast<uint64_t>(i) << 32) | static_cast<uint32_t>(j);
 	}
+
+	//! R10a: 2D convex hull (Andrew's monotone chain), CCW, first point not repeated at the
+	//! end. Orientation-agnostic input; used only to rebuild a convex polygon after adding
+	//! points in trimConvexPolygon()'s "extend" case, never to judge the *original* boundary's
+	//! winding (Sutherland-Hodgman clipping preserves that directly instead).
+	std::vector<Vec2> convexHull2D(std::vector<Vec2> points)
+	{
+		std::sort(points.begin(), points.end(), [](const Vec2& a, const Vec2& b) {
+			if (std::fabs(a.x - b.x) > kDegenerateEpsilon)
+			{
+				return a.x < b.x;
+			}
+			return a.y < b.y;
+		});
+		points.erase(std::unique(points.begin(), points.end(),
+		                        [](const Vec2& a, const Vec2& b) {
+			                        return std::fabs(a.x - b.x) < kDegenerateEpsilon
+			                               && std::fabs(a.y - b.y) < kDegenerateEpsilon;
+		                        }),
+		             points.end());
+
+		const int n = static_cast<int>(points.size());
+		if (n < 3)
+		{
+			return points;
+		}
+
+		auto crossOf = [](const Vec2& o, const Vec2& a, const Vec2& b) -> double {
+			return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+		};
+
+		std::vector<Vec2> hull(2 * n);
+		int k = 0;
+		for (int i = 0; i < n; ++i)
+		{
+			while (k >= 2 && crossOf(hull[k - 2], hull[k - 1], points[i]) <= 0)
+			{
+				--k;
+			}
+			hull[k++] = points[i];
+		}
+		const int lower = k + 1;
+		for (int i = n - 2; i >= 0; --i)
+		{
+			while (k >= lower && crossOf(hull[k - 2], hull[k - 1], points[i]) <= 0)
+			{
+				--k;
+			}
+			hull[k++] = points[i];
+		}
+		hull.resize(static_cast<size_t>(k - 1)); // last point == first point
+		return hull;
+	}
 }
 
 namespace RelationEngine
@@ -688,6 +741,253 @@ namespace RelationEngine
 
 		result.reason = ForcedEdgeReason::Success;
 		result.relation = relation;
+		return result;
+	}
+
+	TrimResult trimConvexPolygon(const PlanarSurface& target, const PlanarSurface& cutter,
+	                             const CCVector3d& keepPoint, const RelationParams& params)
+	{
+		TrimResult result;
+
+		if (target.boundary.size() < 3)
+		{
+			return result; // nothing to trim; reported as Parallel (default), see header doc
+		}
+
+		CCVector3d nTarget = target.normal;
+		CCVector3d nCutter = cutter.normal;
+		nTarget.normalize();
+		nCutter.normalize();
+
+		// Same quasi-parallel gate as computePairRelation()/computeForcedEdge() (deliberately
+		// duplicated rather than factored out, per the R9a precedent -- see projectPlan.md
+		// Abschnitt 3, "bewusst keine Refaktorierung").
+		const double cosTheta = std::min(1.0, std::fabs(nTarget.dot(nCutter)));
+		const double angleDeg = std::acos(cosTheta) * 180.0 / kPi;
+		if (angleDeg <= params.parallelAngleToleranceDeg)
+		{
+			result.status = TrimStatus::Parallel;
+			return result;
+		}
+
+		CCVector3d dir = nTarget.cross(nCutter);
+		if (dir.norm() < kDegenerateEpsilon)
+		{
+			result.status = TrimStatus::Parallel;
+			return result;
+		}
+		dir.normalize();
+
+		const double n12 = nTarget.dot(nCutter);
+		const double det = 1.0 - n12 * n12;
+		if (std::fabs(det) < kDegenerateEpsilon)
+		{
+			result.status = TrimStatus::Parallel;
+			return result;
+		}
+		const double d1 = target.d / target.normal.norm();
+		const double d2 = cutter.d / cutter.normal.norm();
+		const double alpha = (d1 - d2 * n12) / det;
+		const double beta = (d2 - d1 * n12) / det;
+		const CCVector3d linePoint = nTarget * alpha + nCutter * beta;
+
+		// In-plane 2D frame of the target surface (same pattern as computeSurfaceInterval()).
+		CCVector3d u;
+		CCVector3d v;
+		buildPlaneFrame(target.normal, u, v);
+		const CCVector3d origin = centroidOf(target.boundary);
+
+		auto to2D = [&](const CCVector3d& p) -> Vec2 {
+			const CCVector3d rel = p - origin;
+			return { rel.dot(u), rel.dot(v) };
+		};
+		auto to3D = [&](const Vec2& p) -> CCVector3d {
+			return origin + u * p.x + v * p.y;
+		};
+
+		// Project the line anchor onto the target plane (exact even if the 2x2 solve's anchor
+		// is slightly off-plane).
+		const double anchorOffset = target.normal.dot(linePoint) - target.d;
+		const CCVector3d anchorOnPlane = linePoint - target.normal * anchorOffset;
+		const Vec2 l0 = to2D(anchorOnPlane);
+		Vec2 dir2 = { dir.dot(u), dir.dot(v) };
+		const double dir2Norm = std::sqrt(dot2(dir2, dir2));
+		if (dir2Norm < kDegenerateEpsilon)
+		{
+			result.status = TrimStatus::Parallel;
+			return result;
+		}
+		dir2.x /= dir2Norm;
+		dir2.y /= dir2Norm;
+
+		auto signedSide = [&](const Vec2& p) -> double {
+			return cross2(dir2, { p.x - l0.x, p.y - l0.y });
+		};
+		auto tOf = [&](const Vec2& p) -> double {
+			return dot2(dir2, { p.x - l0.x, p.y - l0.y });
+		};
+		auto lineToPoint = [&](double t) -> Vec2 {
+			return { l0.x + t * dir2.x, l0.y + t * dir2.y };
+		};
+
+		// keepPoint's side decides which half-plane survives. Reuses kExtensionEpsilon (the
+		// existing "is this exactly on the boundary" tolerance, in the same real-world length
+		// units) for the "exactly on the line" ambiguous case.
+		const double keepOffset = target.normal.dot(keepPoint) - target.d;
+		const CCVector3d keepOnPlane = keepPoint - target.normal * keepOffset;
+		const Vec2 keep2D = to2D(keepOnPlane);
+		const double keepSide = signedSide(keep2D);
+		if (std::fabs(keepSide) < kExtensionEpsilon)
+		{
+			result.status = TrimStatus::AmbiguousSide;
+			return result;
+		}
+		const double keepSign = (keepSide > 0.0) ? 1.0 : -1.0;
+
+		std::vector<Vec2> polygon2D;
+		polygon2D.reserve(target.boundary.size());
+		for (const CCVector3d& p : target.boundary)
+		{
+			polygon2D.push_back(to2D(p));
+		}
+
+		double minSigned = std::numeric_limits<double>::max();
+		double maxSigned = std::numeric_limits<double>::lowest();
+		for (const Vec2& p : polygon2D)
+		{
+			const double s = signedSide(p) * keepSign;
+			minSigned = std::min(minSigned, s);
+			maxSigned = std::max(maxSigned, s);
+		}
+
+		std::vector<Vec2> resultPolygon2D;
+		std::vector<Vec2> contactPoints2D;
+
+		if (minSigned < -kExtensionEpsilon && maxSigned > kExtensionEpsilon)
+		{
+			// Case (a): the line crosses the polygon -- Sutherland-Hodgman clip against the
+			// keep half-plane (keepSign * signedSide(p) >= 0). Convex stays convex; the
+			// contact segment is exactly the new edge created on the line.
+			const size_t n = polygon2D.size();
+			for (size_t i = 0; i < n; ++i)
+			{
+				const Vec2& curr = polygon2D[i];
+				const Vec2& next = polygon2D[(i + 1) % n];
+				const double sCurr = signedSide(curr) * keepSign;
+				const double sNext = signedSide(next) * keepSign;
+				const bool currInside = sCurr >= -kExtensionEpsilon;
+				const bool nextInside = sNext >= -kExtensionEpsilon;
+
+				if (currInside)
+				{
+					resultPolygon2D.push_back(curr);
+				}
+				if (currInside != nextInside)
+				{
+					const double denom = sCurr - sNext;
+					if (std::fabs(denom) > kDegenerateEpsilon)
+					{
+						const double frac = sCurr / denom;
+						const Vec2 crossPoint = { curr.x + frac * (next.x - curr.x),
+						                         curr.y + frac * (next.y - curr.y) };
+						resultPolygon2D.push_back(crossPoint);
+						contactPoints2D.push_back(crossPoint);
+					}
+				}
+			}
+		}
+		else if (minSigned >= -kExtensionEpsilon)
+		{
+			// Case (b): the polygon lies entirely on the keep side, the line is beyond it --
+			// extend (see projectPlan.md R10-Vorentscheidungen "Verlaengern"). The two
+			// direction-extremal boundary points are projected onto the line; the new polygon
+			// is the convex hull of the original boundary plus those two projections.
+			double tMin = std::numeric_limits<double>::max();
+			double tMax = std::numeric_limits<double>::lowest();
+			for (const Vec2& p : polygon2D)
+			{
+				const double t = tOf(p);
+				tMin = std::min(tMin, t);
+				tMax = std::max(tMax, t);
+			}
+			const Vec2 projMin = lineToPoint(tMin);
+			const Vec2 projMax = lineToPoint(tMax);
+			contactPoints2D.push_back(projMin);
+			contactPoints2D.push_back(projMax);
+
+			std::vector<Vec2> hullInput = polygon2D;
+			hullInput.push_back(projMin);
+			hullInput.push_back(projMax);
+			resultPolygon2D = convexHull2D(hullInput);
+		}
+		else
+		{
+			// Case (c): the polygon lies entirely on the discard side -- refuse, never
+			// silently vanish the surface.
+			result.status = TrimStatus::WouldVanish;
+			return result;
+		}
+
+		// Drop near-duplicate consecutive/wrap-around vertices (numeric noise, e.g. the line
+		// grazing a single corner). A degenerate result (< 3 distinct vertices, or fewer than
+		// 2 contact points) is treated the same as TrimStatus::WouldVanish -- documented R10a
+		// simplification: nothing geometrically meaningful survives either way.
+		std::vector<Vec2> cleaned;
+		cleaned.reserve(resultPolygon2D.size());
+		for (const Vec2& p : resultPolygon2D)
+		{
+			if (cleaned.empty() || (p.x - cleaned.back().x) * (p.x - cleaned.back().x)
+			                           + (p.y - cleaned.back().y) * (p.y - cleaned.back().y)
+			                           > kExtensionEpsilon * kExtensionEpsilon)
+			{
+				cleaned.push_back(p);
+			}
+		}
+		if (cleaned.size() >= 2)
+		{
+			const double dx = cleaned.back().x - cleaned.front().x;
+			const double dy = cleaned.back().y - cleaned.front().y;
+			if (dx * dx + dy * dy <= kExtensionEpsilon * kExtensionEpsilon)
+			{
+				cleaned.pop_back();
+			}
+		}
+		if (cleaned.size() < 3 || contactPoints2D.size() < 2)
+		{
+			result.status = TrimStatus::WouldVanish;
+			return result;
+		}
+
+		result.status = TrimStatus::Success;
+		result.polygon.reserve(cleaned.size());
+		for (const Vec2& p : cleaned)
+		{
+			result.polygon.push_back(to3D(p));
+		}
+
+		// Contact segment ordered by line parameter (Start = smaller t, End = larger),
+		// consistent with the edgeStart/edgeEnd convention used elsewhere in this file.
+		double contactTMin = std::numeric_limits<double>::max();
+		double contactTMax = std::numeric_limits<double>::lowest();
+		Vec2 contactAtMin = contactPoints2D.front();
+		Vec2 contactAtMax = contactPoints2D.front();
+		for (const Vec2& p : contactPoints2D)
+		{
+			const double t = tOf(p);
+			if (t < contactTMin)
+			{
+				contactTMin = t;
+				contactAtMin = p;
+			}
+			if (t > contactTMax)
+			{
+				contactTMax = t;
+				contactAtMax = p;
+			}
+		}
+		result.contactStart = to3D(contactAtMin);
+		result.contactEnd = to3D(contactAtMax);
+
 		return result;
 	}
 }

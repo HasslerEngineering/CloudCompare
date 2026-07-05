@@ -112,6 +112,35 @@ struct CornerPoint
 	int edgeCount = 0;
 };
 
+//! R10a: outcome of trimConvexPolygon().
+enum class TrimStatus
+{
+	//! `polygon`/`contactStart`/`contactEnd` are valid.
+	Success,
+	//! The cutting line misses `target` entirely and `target` lies on the discard side --
+	//! trimming it would remove the whole surface. Refused, no result.
+	WouldVanish,
+	//! `target`/`cutter` are quasi-parallel (same gate as computePairRelation()/
+	//! computeForcedEdge(), i.e. params.parallelAngleToleranceDeg) -- no usable cutting line.
+	Parallel,
+	//! `keepPoint` lies on the cutting line itself (within tolerance) -- the caller cannot
+	//! tell which side to keep. Caller should ask the user to click more decisively.
+	AmbiguousSide
+};
+
+//! R10a: result of trimConvexPolygon(). Only `polygon`/`contactStart`/`contactEnd` are
+//! meaningful when `status == TrimStatus::Success`.
+struct TrimResult
+{
+	TrimStatus status = TrimStatus::Parallel;
+	//! Ordered, convex polygon in `target`'s plane (3D points).
+	std::vector<CCVector3d> polygon;
+	//! Contact segment on the cutting line, in `target`'s plane (Start = smaller line
+	//! parameter, End = larger).
+	CCVector3d contactStart;
+	CCVector3d contactEnd;
+};
+
 namespace RelationEngine
 {
 	//! Computes all pairwise relations between the given surfaces. R9h: pairs listed in
@@ -152,4 +181,28 @@ namespace RelationEngine
 	//! in computePairRelation()) -- the caller sets them.
 	ForcedEdgeResult computeForcedEdge(const PlanarSurface& a, const PlanarSurface& b,
 	                                   const RelationParams& params);
+
+	//! R10a (Pick & Trim): trims -- or extends -- a convex planar polygon (`target`) against
+	//! a cutting plane (`cutter`, only its normal/d are used), keeping the side that contains
+	//! `keepPoint` (a 3D point expected to lie in `target`'s plane, e.g. the click that picked
+	//! the target). Case split:
+	//! - The cutting line crosses `target`'s boundary: Sutherland-Hodgman clip against the
+	//!   keep half-plane (a single cutting edge, so convex stays convex). The contact segment
+	//!   is exactly the new edge created on the line.
+	//! - The line misses `target` and `target` lies entirely on the keep side (e.g. a wall
+	//!   that doesn't quite reach the floor plane yet): TrimStatus::Success, but the polygon
+	//!   is *extended* -- the two boundary points that are extremal along the line's own
+	//!   direction are projected onto the line, and the result is the convex hull of the
+	//!   original polygon plus those two projections. The contact segment spans the
+	//!   projection (see projectPlan.md R10-Vorentscheidungen "Verlaengern").
+	//! - The line misses `target` and `target` lies entirely on the discard side:
+	//!   TrimStatus::WouldVanish (refused, never silently deletes the surface).
+	//! - `target`/`cutter` are quasi-parallel: TrimStatus::Parallel.
+	//! - `keepPoint` is (within tolerance) exactly on the cutting line: TrimStatus::
+	//!   AmbiguousSide.
+	//! A resulting polygon collapsing to fewer than 3 distinct vertices (e.g. the line only
+	//!   grazes a single corner) is treated the same as TrimStatus::WouldVanish -- documented
+	//!   R10a simplification, see RelationEngine.cpp.
+	TrimResult trimConvexPolygon(const PlanarSurface& target, const PlanarSurface& cutter,
+	                             const CCVector3d& keepPoint, const RelationParams& params);
 }

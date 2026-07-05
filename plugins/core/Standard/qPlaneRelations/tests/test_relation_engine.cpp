@@ -86,6 +86,121 @@ namespace
 		}
 		return nullptr;
 	}
+
+	//! R10a: a planar polygon is convex iff, projected into its own plane, consecutive
+	//! turn directions never flip sign (collinear triples are skipped, not counted as either
+	//! direction).
+	bool isConvexPolygon(const std::vector<CCVector3d>& polygon, CCVector3d normal)
+	{
+		if (polygon.size() < 3)
+		{
+			return false;
+		}
+		normal.normalize();
+		CCVector3d u = (std::fabs(normal.x) < 0.9) ? CCVector3d(1, 0, 0) : CCVector3d(0, 1, 0);
+		u = u - normal * u.dot(normal);
+		u.normalize();
+		const CCVector3d v = normal.cross(u);
+
+		const size_t n = polygon.size();
+		int sign = 0;
+		for (size_t i = 0; i < n; ++i)
+		{
+			const CCVector3d& a = polygon[i];
+			const CCVector3d& b = polygon[(i + 1) % n];
+			const CCVector3d& c = polygon[(i + 2) % n];
+			const double ax = a.dot(u), ay = a.dot(v);
+			const double bx = b.dot(u), by = b.dot(v);
+			const double cx = c.dot(u), cy = c.dot(v);
+			const double cross = (bx - ax) * (cy - by) - (by - ay) * (cx - bx);
+			if (std::fabs(cross) < 1e-9)
+			{
+				continue;
+			}
+			const int s = (cross > 0.0) ? 1 : -1;
+			if (sign == 0)
+			{
+				sign = s;
+			}
+			else if (s != sign)
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
+	bool polygonContainsPointNear(const std::vector<CCVector3d>& polygon, const CCVector3d& p, double eps = kTolerance)
+	{
+		for (const CCVector3d& q : polygon)
+		{
+			if (approxVec(q, p, eps))
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	//! Whether `p` lies on the polygon's boundary (a vertex, or on one of its edges) -- used
+	//! where a convex-hull rebuild (trimConvexPolygon()'s "extend" case) may legitimately drop
+	//! a formerly-a-vertex point that has become collinear with two hull vertices (still fully
+	//! "retained" geometrically, just no longer a distinct corner).
+	bool polygonBoundaryContainsPoint(const std::vector<CCVector3d>& polygon, const CCVector3d& p, double eps = kTolerance)
+	{
+		const size_t n = polygon.size();
+		for (size_t i = 0; i < n; ++i)
+		{
+			const CCVector3d& a = polygon[i];
+			const CCVector3d& b = polygon[(i + 1) % n];
+			const CCVector3d ab = b - a;
+			const double abLengthSq = ab.dot(ab);
+			if (abLengthSq < eps * eps)
+			{
+				continue;
+			}
+			double t = (p - a).dot(ab) / abLengthSq;
+			t = std::max(0.0, std::min(1.0, t));
+			const CCVector3d closest = a + ab * t;
+			if ((p - closest).norm() <= eps)
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	//! Shoelace area of a planar polygon, projected into the plane defined by `normal`.
+	double polygonArea(const std::vector<CCVector3d>& polygon, CCVector3d normal)
+	{
+		normal.normalize();
+		CCVector3d u = (std::fabs(normal.x) < 0.9) ? CCVector3d(1, 0, 0) : CCVector3d(0, 1, 0);
+		u = u - normal * u.dot(normal);
+		u.normalize();
+		const CCVector3d v = normal.cross(u);
+
+		double sum = 0.0;
+		const size_t n = polygon.size();
+		for (size_t i = 0; i < n; ++i)
+		{
+			const CCVector3d& a = polygon[i];
+			const CCVector3d& b = polygon[(i + 1) % n];
+			sum += a.dot(u) * b.dot(v) - b.dot(u) * a.dot(v);
+		}
+		return std::fabs(sum) * 0.5;
+	}
+
+	//! R10a: a vertical cutting plane whose in-plane normal (within the z=0 target plane) is
+	//! `inPlaneNormal`, passing through `pointOnLine` (z=0). Used to build cutters for the
+	//! z=0-plane fixtures below.
+	PlanarSurface makeVerticalCutter(CCVector3d inPlaneNormal, const CCVector3d& pointOnLine)
+	{
+		inPlaneNormal.normalize();
+		PlanarSurface cutter;
+		cutter.normal = inPlaneNormal;
+		cutter.d = inPlaneNormal.dot(pointOnLine);
+		return cutter;
+	}
 }
 
 // Spec test case 4 (written first on purpose): the intersection line runs through the
@@ -888,4 +1003,178 @@ TEST_CASE(RelationEngine_R9h_ManualPair_QuasiParallel_NoUsableRelation)
 	const ForcedEdgeResult forced = RelationEngine::computeForcedEdge(floor, ceiling, defaultParams());
 	CHECK(forced.reason == ForcedEdgeReason::Parallel, "quasi-parallel manual pair must report reason Parallel");
 	CHECK(!forced.relation.hasEdge, "no usable edge for computeCornerPoints() to consume");
+}
+
+// --- R10a: trimConvexPolygon() ---------------------------------------------------------
+
+// Rectangle x,y in [-2,2]x[-1,1] (z=0), cutter is the vertical plane x=0 -- the line crosses
+// the rectangle through the middle of two opposite edges, giving a 4-gon on either side.
+TEST_CASE(RelationEngine_TrimConvexPolygon_MidCross_KeepPositiveSide)
+{
+	const PlanarSurface target = makeRect(CCVector3d(0, 0, 0), CCVector3d(0, 0, 1), CCVector3d(1, 0, 0), 2.0, 1.0);
+	const PlanarSurface cutter = makeVerticalCutter(CCVector3d(1, 0, 0), CCVector3d(0, 0, 0));
+
+	const TrimResult result = RelationEngine::trimConvexPolygon(target, cutter, CCVector3d(1, 0, 0), defaultParams());
+	CHECK(result.status == TrimStatus::Success, "crossing line must succeed");
+	CHECK(result.polygon.size() == 4, "keep-positive-x half is a 4-gon, got " << result.polygon.size());
+	CHECK(isConvexPolygon(result.polygon, target.normal), "result must be convex");
+	CHECK(polygonContainsPointNear(result.polygon, CCVector3d(0, -1, 0)), "clipped corner (0,-1) present");
+	CHECK(polygonContainsPointNear(result.polygon, CCVector3d(0, 1, 0)), "clipped corner (0,1) present");
+	CHECK(polygonContainsPointNear(result.polygon, CCVector3d(2, -1, 0)), "original corner (2,-1) kept");
+	CHECK(polygonContainsPointNear(result.polygon, CCVector3d(2, 1, 0)), "original corner (2,1) kept");
+	CHECK(approx(polygonArea(result.polygon, target.normal), 4.0), "half of the 4x2 rectangle, got " << polygonArea(result.polygon, target.normal));
+
+	const bool startAtMinus1 = approxVec(result.contactStart, CCVector3d(0, -1, 0)) || approxVec(result.contactEnd, CCVector3d(0, -1, 0));
+	const bool endAtPlus1 = approxVec(result.contactStart, CCVector3d(0, 1, 0)) || approxVec(result.contactEnd, CCVector3d(0, 1, 0));
+	CHECK(startAtMinus1 && endAtPlus1, "contact segment spans exactly the cut edge (0,-1)-(0,1)");
+}
+
+// Same fixture, opposite keep side -- mirrors the previous test.
+TEST_CASE(RelationEngine_TrimConvexPolygon_MidCross_KeepNegativeSide)
+{
+	const PlanarSurface target = makeRect(CCVector3d(0, 0, 0), CCVector3d(0, 0, 1), CCVector3d(1, 0, 0), 2.0, 1.0);
+	const PlanarSurface cutter = makeVerticalCutter(CCVector3d(1, 0, 0), CCVector3d(0, 0, 0));
+
+	const TrimResult result = RelationEngine::trimConvexPolygon(target, cutter, CCVector3d(-1, 0, 0), defaultParams());
+	CHECK(result.status == TrimStatus::Success, "crossing line must succeed");
+	CHECK(result.polygon.size() == 4, "keep-negative-x half is a 4-gon, got " << result.polygon.size());
+	CHECK(isConvexPolygon(result.polygon, target.normal), "result must be convex");
+	CHECK(polygonContainsPointNear(result.polygon, CCVector3d(-2, -1, 0)), "original corner (-2,-1) kept");
+	CHECK(polygonContainsPointNear(result.polygon, CCVector3d(-2, 1, 0)), "original corner (-2,1) kept");
+	CHECK(approx(polygonArea(result.polygon, target.normal), 4.0), "half of the 4x2 rectangle, got " << polygonArea(result.polygon, target.normal));
+}
+
+// Rectangle x,y in [-2,2]x[-1,1], cutter is the diagonal plane x-y=2 (line through (1,-1) and
+// (2,0), i.e. it clips one corner off asymmetrically). Keeping the larger side yields a 5-gon;
+// keeping the smaller side (the clipped-off corner) yields a triangle -- both sides tested
+// against the same fixture, and the triangle case also stands in for "quad degenerates to a
+// triangle" (R10-V0 edge case reproduced at the trimConvexPolygon level).
+TEST_CASE(RelationEngine_TrimConvexPolygon_DiagonalCross_KeepLargerSide_Pentagon)
+{
+	const PlanarSurface target = makeRect(CCVector3d(0, 0, 0), CCVector3d(0, 0, 1), CCVector3d(1, 0, 0), 2.0, 1.0);
+	const PlanarSurface cutter = makeVerticalCutter(CCVector3d(1, -1, 0), CCVector3d(1, -1, 0));
+
+	const TrimResult result = RelationEngine::trimConvexPolygon(target, cutter, CCVector3d(0, 0, 0), defaultParams());
+	CHECK(result.status == TrimStatus::Success, "diagonal crossing must succeed");
+	CHECK(result.polygon.size() == 5, "larger side is a 5-gon, got " << result.polygon.size());
+	CHECK(isConvexPolygon(result.polygon, target.normal), "result must be convex");
+	CHECK(polygonContainsPointNear(result.polygon, CCVector3d(-2, -1, 0)), "corner (-2,-1) kept");
+	CHECK(polygonContainsPointNear(result.polygon, CCVector3d(-2, 1, 0)), "corner (-2,1) kept");
+	CHECK(polygonContainsPointNear(result.polygon, CCVector3d(2, 1, 0)), "corner (2,1) kept");
+	CHECK(polygonContainsPointNear(result.polygon, CCVector3d(1, -1, 0)), "crossing point (1,-1) on the line");
+	CHECK(polygonContainsPointNear(result.polygon, CCVector3d(2, 0, 0)), "crossing point (2,0) on the line");
+
+	const bool startPresent = approxVec(result.contactStart, CCVector3d(1, -1, 0)) || approxVec(result.contactEnd, CCVector3d(1, -1, 0));
+	const bool endPresent = approxVec(result.contactStart, CCVector3d(2, 0, 0)) || approxVec(result.contactEnd, CCVector3d(2, 0, 0));
+	CHECK(startPresent && endPresent, "contact segment is exactly the (1,-1)-(2,0) crossing chord");
+}
+
+TEST_CASE(RelationEngine_TrimConvexPolygon_DiagonalCross_KeepSmallerSide_Triangle)
+{
+	const PlanarSurface target = makeRect(CCVector3d(0, 0, 0), CCVector3d(0, 0, 1), CCVector3d(1, 0, 0), 2.0, 1.0);
+	const PlanarSurface cutter = makeVerticalCutter(CCVector3d(1, -1, 0), CCVector3d(1, -1, 0));
+
+	const TrimResult result = RelationEngine::trimConvexPolygon(target, cutter, CCVector3d(1.8, -0.9, 0), defaultParams());
+	CHECK(result.status == TrimStatus::Success, "diagonal crossing must succeed");
+	CHECK(result.polygon.size() == 3, "clipped-off corner is a triangle, got " << result.polygon.size());
+	CHECK(isConvexPolygon(result.polygon, target.normal), "a triangle is trivially convex");
+	CHECK(polygonContainsPointNear(result.polygon, CCVector3d(2, -1, 0)), "original corner (2,-1) is the tip of the triangle");
+	CHECK(polygonContainsPointNear(result.polygon, CCVector3d(1, -1, 0)), "crossing point (1,-1)");
+	CHECK(polygonContainsPointNear(result.polygon, CCVector3d(2, 0, 0)), "crossing point (2,0)");
+	CHECK(approx(polygonArea(result.polygon, target.normal), 0.5), "right triangle with legs 1 and 1, got " << polygonArea(result.polygon, target.normal));
+}
+
+// Rectangle x,y in [0,2]x[-1,1] (z=0), cutter plane x=-1 lies entirely outside the polygon on
+// the keep side -- trimConvexPolygon() must extend, not clip, the polygon out to the line.
+TEST_CASE(RelationEngine_TrimConvexPolygon_LineOutsideKeepSide_Extends)
+{
+	const PlanarSurface target = makeRect(CCVector3d(1, 0, 0), CCVector3d(0, 0, 1), CCVector3d(1, 0, 0), 1.0, 1.0);
+	const PlanarSurface cutter = makeVerticalCutter(CCVector3d(1, 0, 0), CCVector3d(-1, 0, 0));
+
+	const TrimResult result = RelationEngine::trimConvexPolygon(target, cutter, CCVector3d(1, 0, 0), defaultParams());
+	CHECK(result.status == TrimStatus::Success, "extension case must still succeed");
+	CHECK(isConvexPolygon(result.polygon, target.normal), "extended polygon must stay convex");
+	// All four original corners must still be geometrically retained -- extension never
+	// drops geometry, though (0,-1)/(0,1) become collinear with the new hull vertices and so
+	// are no longer distinct corners themselves (still exactly on the resulting boundary).
+	CHECK(polygonBoundaryContainsPoint(result.polygon, CCVector3d(0, -1, 0)), "original corner (0,-1) retained (on the new boundary)");
+	CHECK(polygonBoundaryContainsPoint(result.polygon, CCVector3d(0, 1, 0)), "original corner (0,1) retained (on the new boundary)");
+	CHECK(polygonContainsPointNear(result.polygon, CCVector3d(2, -1, 0)), "original corner (2,-1) retained");
+	CHECK(polygonContainsPointNear(result.polygon, CCVector3d(2, 1, 0)), "original corner (2,1) retained");
+	CHECK(polygonContainsPointNear(result.polygon, CCVector3d(-1, -1, 0)), "extended to touch the line at (-1,-1)");
+	CHECK(polygonContainsPointNear(result.polygon, CCVector3d(-1, 1, 0)), "extended to touch the line at (-1,1)");
+	CHECK(approxVec(result.contactStart, CCVector3d(-1, -1, 0)) || approxVec(result.contactEnd, CCVector3d(-1, -1, 0)), "contact segment endpoint at (-1,-1)");
+	CHECK(approxVec(result.contactStart, CCVector3d(-1, 1, 0)) || approxVec(result.contactEnd, CCVector3d(-1, 1, 0)), "contact segment endpoint at (-1,1), width = original polygon's projected extent (2)");
+}
+
+// Same fixture, but keepPoint on the far side of the line from the polygon -- the whole
+// polygon lies on the discard side, so trimming must refuse rather than silently vanish it.
+TEST_CASE(RelationEngine_TrimConvexPolygon_LineOutsideDiscardSide_WouldVanish)
+{
+	const PlanarSurface target = makeRect(CCVector3d(1, 0, 0), CCVector3d(0, 0, 1), CCVector3d(1, 0, 0), 1.0, 1.0);
+	const PlanarSurface cutter = makeVerticalCutter(CCVector3d(1, 0, 0), CCVector3d(-1, 0, 0));
+
+	const TrimResult result = RelationEngine::trimConvexPolygon(target, cutter, CCVector3d(-5, 0, 0), defaultParams());
+	CHECK(result.status == TrimStatus::WouldVanish, "polygon entirely on the discard side must refuse");
+	CHECK(result.polygon.empty(), "no polygon produced for WouldVanish");
+}
+
+TEST_CASE(RelationEngine_TrimConvexPolygon_QuasiParallelPlanes_Parallel)
+{
+	const PlanarSurface target = makeFloor();
+	PlanarSurface cutter = target;
+	cutter.d = target.d + 0.3; // same normal, offset plane -- quasi-parallel (angle 0)
+
+	const TrimResult result = RelationEngine::trimConvexPolygon(target, cutter, CCVector3d(0, 0, 0), defaultParams());
+	CHECK(result.status == TrimStatus::Parallel, "coincident-normal planes must report Parallel");
+}
+
+TEST_CASE(RelationEngine_TrimConvexPolygon_KeepPointOnLine_AmbiguousSide)
+{
+	const PlanarSurface target = makeRect(CCVector3d(0, 0, 0), CCVector3d(0, 0, 1), CCVector3d(1, 0, 0), 2.0, 1.0);
+	const PlanarSurface cutter = makeVerticalCutter(CCVector3d(1, 0, 0), CCVector3d(0, 0, 0));
+
+	const TrimResult result = RelationEngine::trimConvexPolygon(target, cutter, CCVector3d(0, 0.4, 0), defaultParams());
+	CHECK(result.status == TrimStatus::AmbiguousSide, "a keepPoint exactly on the cutting line must be reported as ambiguous");
+}
+
+// Re-trimming an already-trimmed (5-gon) result must work and stay convex -- this is exactly
+// the "trim a previously trimmed ccFacet result at a third plane" workflow from R10b.
+TEST_CASE(RelationEngine_TrimConvexPolygon_RetrimPreviousResult_StaysConvex)
+{
+	const PlanarSurface target = makeRect(CCVector3d(0, 0, 0), CCVector3d(0, 0, 1), CCVector3d(1, 0, 0), 2.0, 1.0);
+	const PlanarSurface firstCutter = makeVerticalCutter(CCVector3d(1, -1, 0), CCVector3d(1, -1, 0));
+	const TrimResult firstTrim = RelationEngine::trimConvexPolygon(target, firstCutter, CCVector3d(0, 0, 0), defaultParams());
+	CHECK(firstTrim.status == TrimStatus::Success && firstTrim.polygon.size() == 5, "sanity: first trim reproduces the 5-gon");
+
+	PlanarSurface pentagon;
+	pentagon.normal = target.normal;
+	pentagon.d = target.d;
+	pentagon.boundary = firstTrim.polygon;
+
+	// Second cut: the horizontal plane y=0, keeping the upper half.
+	const PlanarSurface secondCutter = makeVerticalCutter(CCVector3d(0, 1, 0), CCVector3d(0, 0, 0));
+	const TrimResult secondTrim = RelationEngine::trimConvexPolygon(pentagon, secondCutter, CCVector3d(0, 1, 0), defaultParams());
+	CHECK(secondTrim.status == TrimStatus::Success, "re-trimming a trim result must succeed");
+	CHECK(isConvexPolygon(secondTrim.polygon, pentagon.normal), "re-trimmed result must stay convex");
+	CHECK(polygonContainsPointNear(secondTrim.polygon, CCVector3d(-2, 1, 0)), "upper-left corner of the pentagon retained");
+	CHECK(polygonContainsPointNear(secondTrim.polygon, CCVector3d(2, 1, 0)), "upper-right corner of the pentagon retained");
+}
+
+// Rectangle x,y in [0,2]x[0,2] (z=0), diagonal cutter x+y=1 clips exactly one corner off,
+// degenerating the quadrilateral to a triangle (R10-V0's ccFacet degeneracy edge case,
+// reproduced here at the trimConvexPolygon geometry level).
+TEST_CASE(RelationEngine_TrimConvexPolygon_QuadDegeneratesToTriangle)
+{
+	const PlanarSurface target = makeRect(CCVector3d(1, 1, 0), CCVector3d(0, 0, 1), CCVector3d(1, 0, 0), 1.0, 1.0);
+	const PlanarSurface cutter = makeVerticalCutter(CCVector3d(1, 1, 0), CCVector3d(1, 0, 0));
+
+	const TrimResult result = RelationEngine::trimConvexPolygon(target, cutter, CCVector3d(0.2, 0.2, 0), defaultParams());
+	CHECK(result.status == TrimStatus::Success, "corner clip must succeed");
+	CHECK(result.polygon.size() == 3, "clipping one corner off a quad yields a triangle, got " << result.polygon.size());
+	CHECK(isConvexPolygon(result.polygon, target.normal), "triangle is trivially convex");
+	CHECK(polygonContainsPointNear(result.polygon, CCVector3d(0, 0, 0)), "original corner (0,0) is the tip");
+	CHECK(polygonContainsPointNear(result.polygon, CCVector3d(1, 0, 0)), "crossing point (1,0) on the bottom edge");
+	CHECK(polygonContainsPointNear(result.polygon, CCVector3d(0, 1, 0)), "crossing point (0,1) on the left edge");
+	CHECK(approx(polygonArea(result.polygon, target.normal), 0.5), "right triangle with legs 1 and 1, got " << polygonArea(result.polygon, target.normal));
 }
