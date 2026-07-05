@@ -110,7 +110,6 @@ qPlaneRelations::qPlaneRelations(QObject* parent)
 	, m_action(nullptr)
 	, m_dialog(nullptr)
 	, m_resultsRoot(nullptr)
-	, m_computeRequestCounter(0)
 {
 }
 
@@ -183,12 +182,6 @@ void qPlaneRelations::doAction()
 
 void qPlaneRelations::onComputeRequested()
 {
-	// R9k/B5 diagnosis (see the m_computeRequestCounter doc comment in the header): logged
-	// unconditionally, before the m_dialog null-check, so a "missing" log entry for a physical
-	// click unambiguously means the click never reached this slot at all.
-	++m_computeRequestCounter;
-	ccLog::Print(QString("[PlaneRelations] onComputeRequested() entry #%1").arg(m_computeRequestCounter));
-
 	if (!m_dialog)
 	{
 		return;
@@ -797,9 +790,7 @@ void qPlaneRelations::computeAndBuildResults(const RelationParams& params)
 	                 .arg(relations.size())
 	                 .arg(edgeCount)
 	                 .arg(cornerCount));
-	// R9k/B5 diagnosis: pairs with the onComputeRequested() entry log -- together they show
-	// whether a given physical click both reached the slot AND ran to completion.
-	ccLog::Print(QString("[PlaneRelations] computeAndBuildResults() done: %1 relations, %2 edges, %3 corners, root %4.")
+	ccLog::Print(QString("[qPlaneRelations] computeAndBuildResults() done: %1 relations, %2 edges, %3 corners, root %4.")
 	                 .arg(relations.size())
 	                 .arg(edgeCount)
 	                 .arg(cornerCount)

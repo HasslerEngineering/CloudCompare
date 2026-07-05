@@ -216,12 +216,4 @@ private:
 	//! The most recently created results root, if any. R8: comfort cache only -- replacement
 	//! decisions are made via findExistingResultsRoot(), never via this pointer directly.
 	ccHObject* m_resultsRoot;
-
-	//! R9k/B5 diagnosis: running counter logged on every onComputeRequested() entry, purely
-	//! diagnostic (see projectPlan.md R9k) -- lets Johannes tell from the qCC console whether a
-	//! single physical click on "Compute Relations" reached the slot at all (counter advances)
-	//! or was swallowed at the window/event level before ever calling this slot (counter does
-	//! not advance). Deliberately left in this commit; removed or demoted to a debug level in a
-	//! follow-up task once the diagnosis is confirmed.
-	int m_computeRequestCounter;
 };
