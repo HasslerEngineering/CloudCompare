@@ -56,6 +56,12 @@ public:
 	//! time, like relationParams().
 	bool trimBothSides() const;
 
+	//! R11b (B16): same idea as setPickPairActive(), for the "Close Corner" button.
+	void setCloseCornerActive(bool active);
+	//! R11b: state of the "Trim all" checkbox (default checked) -- read at Close Corner's
+	//! third-click resolve time, like trimBothSides().
+	bool trimAllSurfaces() const;
+
 	//! R9e: forces the checkbox back to unchecked without emitting hidePointCloudsToggled
 	//! (used when qPlaneRelations restores cloud visibility on its own, e.g. mode teardown).
 	void setHidePointCloudsChecked(bool checked);
@@ -82,6 +88,9 @@ signals:
 	//! Clicking this while Pick Pair is active switches modes (mutual exclusion); the Space
 	//! shortcut stays exclusively bound to pickPairButtonClicked().
 	void pickTrimButtonClicked();
+	//! R11b (B16): same two-stage-click semantics, for "Close Corner" (three clicks). Space
+	//! stays exclusively bound to Pick Pair.
+	void closeCornerButtonClicked();
 	//! R9: fired from closeEvent(), before the dialog actually closes.
 	void aboutToCloseWhileActive();
 	//! R9e: "Hide point clouds" checkbox toggled by the user.
@@ -128,10 +137,12 @@ private:
 	QCheckBox* m_hidePointCloudsCheck;
 	QCheckBox* m_hidePlanesCheck;
 	QCheckBox* m_trimBothCheck;
+	QCheckBox* m_trimAllCheck;
 	QPushButton* m_computeButton;
 	QPushButton* m_updateCornersButton;
 	QPushButton* m_pickPairButton;
 	QPushButton* m_pickTrimButton;
+	QPushButton* m_closeCornerButton;
 	QPushButton* m_undoButton;
 	QTableWidget* m_table;
 	QLabel* m_statusLabel;

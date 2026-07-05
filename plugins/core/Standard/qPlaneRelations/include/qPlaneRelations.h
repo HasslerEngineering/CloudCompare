@@ -56,6 +56,10 @@ protected slots:
 	//! R10b: same two-stage semantics as onPickPairButtonClicked(), for "Pick & Trim". Switches
 	//! away from Pick Pair if that is currently active instead.
 	void onPickTrimButtonClicked();
+	//! R11b (B16): same two-stage semantics, for "Close Corner" (three clicks instead of
+	//! two -- see handleCloseCornerPick()). Switches away from Pick Pair/Pick & Trim if
+	//! either is currently active instead.
+	void onCloseCornerButtonClicked();
 	//! R9: the dialog was closed while the interactive mode was active -- full teardown.
 	void onDialogClosingWhileActive();
 
@@ -85,6 +89,20 @@ protected slots:
 	void onUndoRequested();
 
 private:
+	//! R10b/R11b: which of the three interactive gestures is active while
+	//! m_interactiveModeActive is true (V13: single shared mode/anchor/overlay state
+	//! machine, not a separate parallel member set per gesture). Declared first in the
+	//! private section so every member declaration below it (which uses this type as a
+	//! parameter, e.g. startInteractiveMode()) can see it -- unlike member function BODIES,
+	//! plain member declarations don't get the "complete-class" deferred-lookup treatment.
+	enum class InteractiveGesture
+	{
+		PickPair,
+		PickTrim,
+		//! R11b (B16): three-click "Close Corner" -- see m_cornerAnchors.
+		CloseCorner
+	};
+
 	void doAction();
 	//! Collects the current selection, runs the RelationEngine and (re-)builds the
 	//! "Plane Relations" results (Replace-Semantik: the previous run's "auto" entities are
@@ -152,6 +170,37 @@ private:
 	//! applied).
 	void performTrim(ccHObject* targetEntity, const CCVector3& targetKeepPoint,
 	                 ccHObject* cutterEntity, const CCVector3& cutterKeepPoint, bool trimBoth);
+
+	// --- R11b (B16): "Close Corner" (three-click gesture) ---------------------------------
+
+	//! R11b/V29: one clicked-and-kept surface of an in-progress Close Corner gesture. A
+	//! small, separate list rather than generalizing m_anchorEntity/m_hasAnchor to N anchors
+	//! (V29 finding, session-handoff.md): Pick Pair/Pick & Trim's existing two-click code is
+	//! left completely untouched (lower regression risk on already-validated code, R9a/R10a
+	//! precedent for "don't refactor working code"), and m_anchorPoint3D is still reused
+	//! as-is for the rubber band's fixed end (always the MOST RECENT anchor, which is
+	//! exactly what R11b's spec asks for -- "Gummiband mindestens vom letzten Anker zur
+	//! Maus").
+	struct CornerAnchor
+	{
+		ccHObject* entity = nullptr;
+		CCVector3 point3D;
+	};
+	//! R11b: dispatched from onItemPicked() when m_gesture == CloseCorner, instead of the
+	//! two-click Pick Pair/Pick & Trim logic in the rest of that function.
+	void handleCloseCornerPick(const ccPickingListener::PickedItem& pickedItem);
+	//! R11b: resolves the gesture once all three surfaces are picked (Umsetzungspunkt 3).
+	//! Atomic: on any failure (degenerate triple, a trim reporting non-Success), no entity
+	//! is created/changed and a status message explains why. On success: builds the (up to
+	//! three) trimmed facets, the (up to three) contact edges for pairs that don't already
+	//! have one, and the corner point via the existing rebuildCornersFromExistingEdges()
+	//! corner stage -- then pushes ONE combined undo entry for the whole operation.
+	void performCloseCorner(const CornerAnchor& first, const CornerAnchor& second,
+	                        const CornerAnchor& third, bool trimAll);
+
+	//! R11b: anchors collected so far in an in-progress Close Corner gesture (0-3 entries;
+	//! resolved and cleared again once the third click completes the gesture).
+	std::vector<CornerAnchor> m_cornerAnchors;
 
 	// --- R11a (B15): undo for interactive actions -----------------------------------------
 
@@ -227,12 +276,14 @@ private:
 	// (F6-F10 facts) for the verified mechanism. Only INTERACT_SIG_MOUSE_MOVED is added on
 	// top of the current interaction mode, for the rubber-band overlay between clicks.
 
-	//! R10b: `trimMode` selects which of the two gestures click 2 resolves into (Pick Pair's
-	//! computeForcedEdge() vs. Pick & Trim's performTrim()) -- everything else (anchor,
-	//! highlight, rubber-band, ESC ladder, picking-hub listener) is the single shared state
-	//! machine (V13: verified structure, no duplicated picking/overlay logic for the second
-	//! mode).
-	void startInteractiveMode(bool trimMode);
+	//! R10b/R11b: `gesture` selects which action click 2 (Pick Pair/Pick & Trim) or click 3
+	//! (R11b Close Corner) resolves into -- everything else (anchor(s), highlight,
+	//! rubber-band, ESC ladder, picking-hub listener) is the single shared state machine
+	//! (V13: verified structure, no duplicated picking/overlay logic per mode; R11b/V29
+	//! extends the same finding to a third, three-click gesture -- see
+	//! session-handoff.md V29 for the "why a parallel m_cornerAnchors list, not a
+	//! generalized N-anchor list" decision).
+	void startInteractiveMode(InteractiveGesture gesture);
 	//! Full teardown: restores the interaction mode, removes the picking-hub listener and
 	//! the event filter. Also clears any pending gesture first (see cancelCurrentGesture()).
 	void stopInteractiveMode();
@@ -270,10 +321,7 @@ private:
 	void restorePlanarCandidates();
 
 	bool m_interactiveModeActive;
-	//! R10b: which gesture is active while m_interactiveModeActive is true -- false = Pick
-	//! Pair, true = Pick & Trim (V13: single shared mode/anchor/overlay state machine, not a
-	//! second parallel set of members).
-	bool m_isTrimMode;
+	InteractiveGesture m_gesture;
 	ccGLWindowInterface* m_interactiveWindow;
 	ccGLWindowInterface::INTERACTION_FLAGS m_previousInteractionMode;
 	QPointer<QWidget> m_escapeFilterWidget;

@@ -205,4 +205,16 @@ namespace RelationEngine
 	//!   R10a simplification, see RelationEngine.cpp.
 	TrimResult trimConvexPolygon(const PlanarSurface& target, const PlanarSurface& cutter,
 	                             const CCVector3d& keepPoint, const RelationParams& params);
+
+	//! R11b (Close Corner): standalone three-plane intersection point, using exactly the
+	//! same determinant gate and Cramer's-rule position formula as computeCornerPoints()'s
+	//! Stage 1 -- but without its topological (Gate 2)/distance (Gate 3)/shadowing (Gate 4)
+	//! gates, which all require an already-computed relation graph (real edges) that don't
+	//! exist yet at Close Corner's pre-trim degeneracy-check point. Returns false (leaving
+	//! `outCorner` untouched) if any two of the three normals are quasi-parallel (same
+	//! `params.parallelAngleToleranceDeg`-driven degeneracy the trim/edge code already uses)
+	//! or all three normals are coplanar (det near zero) -- both are exactly what
+	//! `kCornerDegenerateDetThreshold` catches in computeCornerPoints() too.
+	bool computeThreePlaneCorner(const PlanarSurface& a, const PlanarSurface& b, const PlanarSurface& c,
+	                             CCVector3d& outCorner);
 }

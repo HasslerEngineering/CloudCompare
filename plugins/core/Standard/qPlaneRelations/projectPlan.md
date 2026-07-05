@@ -1099,7 +1099,23 @@ Undo: exakt umgekehrte Reihenfolge, Endzustand wie vor beiden Trims. Pick-Pair-K
 Undo: Kante weg. Undo bei zwischenzeitlich manuell gelöschtem Facet: Statushinweis, kein
 Absturz, Rest wird zurückgenommen.
 
-### R11b — Modus "Close Corner" (drei Flächen, Ecke schließen, B16)
+### R11b — Modus "Close Corner" (drei Flächen, Ecke schließen, B16) — ✅ ERLEDIGT (2026-07-05, Build gruen, 45/45 Tests gruen; manuelle qCC-Validierung offen)
+
+**Ergebnis (Kurzfassung, Details im Handoff):** V29 entschied sich für eine separate,
+kleine `m_cornerAnchors`-Liste statt einer generalisierten N-Anker-Verallgemeinerung des
+bestehenden Zwei-Klick-Automaten (geringeres Regressionsrisiko am validierten Code); das
+Gummiband wird über den bestehenden Einzelpunkt-Mechanismus auf den jeweils letzten
+Anker aktualisiert (kein neues Overlay nötig), volle Dreiecks-Visualisierung bewusst NICHT
+umgesetzt (bräuchte neue Overlay-Mechanik, Befund dokumentiert statt erzwungen; Highlight
+aller geklickten Flächen deckt die Fortschrittsanzeige stattdessen ab). Neue,
+eigenständige Engine-Funktion `computeThreePlaneCorner()` für die Vor-Trim-
+Degeneriertheitsprüfung (gleiche Determinanten-/Cramer-Formel wie `computeCornerPoints()`s
+Stufe 1, ohne dessen kantengraphabhängige Gates). `m_isTrimMode` durch ein
+`InteractiveGesture`-Enum (PickPair/PickTrim/CloseCorner) ersetzt, `onItemPicked()`
+verzweigt bei CloseCorner sofort in einen eigenen Handler. Ein kombinierter Undo-Eintrag
+pro Corner-Operation (Facetten + Kanten, bewusst ohne Eckpunkt-Entity -- siehe Handoff-
+Begründung).
+
 **Verifikation zuerst:**
 - V29: am bestehenden Zustandsautomaten nachweisen, wie die Zwei-Klick-Geste auf drei
   Klicks erweiterbar ist (Anker-Liste statt Einzel-Anker? Overlay-/Gummiband-Handling je

@@ -108,6 +108,133 @@ R11b (Close Corner) gemäß Kickoff-Prompt.
 
 ---
 
+## Eintrag 2026-07-05 — Einzeltask-Session: R11b (Modus "Close Corner", B16)
+
+### V29 (Zustandsautomat-Erweiterung, vor der Umsetzung)
+Der bestehende Zwei-Klick-Automat (`m_hasAnchor`, `m_anchorEntity`, `m_anchorPoint3D`,
+Overlay-Entities, ESC-Leiter, PickingHub-Listener) ist bereits modusunabhängig (V13,
+R10b) -- die einzige modusspezifische Stelle war bisher `m_isTrimMode` an genau zwei
+Auswertungspunkten in `onItemPicked()`. Für ein drittes, DREI-Klick-Gestenmodus wurden
+zwei Optionen abgewogen: (a) `m_anchorEntity`/`m_hasAnchor` auf eine generische
+N-Anker-Liste verallgemeinern, oder (b) eine separate, kleine Liste NUR für Close Corner
+einführen, während die bereits validierten Zwei-Klick-Pfade unangetastet bleiben.
+**Entscheidung: (b).** Begründung:
+- Geringeres Regressionsrisiko am bereits durch R9-R10h validierten Code (R9a/R10a-Präzedenzfall
+  "nicht refaktorieren, was funktioniert").
+- `m_anchorPoint3D` lässt sich unverändert weiterverwenden: das Gummiband soll laut Spec
+  "mindestens vom letzten Anker zur Maus" reichen -- exakt das, was der bestehende
+  Einzelpunkt-Mechanismus (`updateOverlay()`, projiziert IMMER nur den einen gespeicherten
+  3D-Punkt) ohnehin tut, wenn man ihn bei jedem neuen Corner-Klick auf den LETZTEN Klick
+  aktualisiert. Keine neue Overlay-Mechanik nötig.
+- Volle Dreiecks-Visualisierung (alle drei Kanten des entstehenden Dreiecks) WÄRE mit der
+  bestehenden Mechanik nicht ohne echten Mehraufwand machbar (bräuchte mind. zwei
+  zusätzliche Polylines/eine Dreieckskontur samt Reprojektion pro Frame) -- daher bewusst
+  NICHT umgesetzt (Spec-Vorgabe: "nur, falls ohne neue Mechanik machbar, Befund
+  dokumentieren, nicht erzwingen"). Umgesetzt: Gummiband vom letzten Anker zur Maus (Pflicht
+  erfüllt) plus Highlight ALLER bereits geklickten Flächen (`setPlanarHighlight()`, R10g) --
+  das macht den Fortschritt der Geste optisch vollständig nachvollziehbar, auch ohne
+  Dreieckskontur.
+- Neue Struktur: `qPlaneRelations::CornerAnchor { ccHObject* entity; CCVector3 point3D; }`,
+  `std::vector<CornerAnchor> m_cornerAnchors` (0-3 Einträge). `m_gesture` (neues
+  `enum class InteractiveGesture { PickPair, PickTrim, CloseCorner }`, ersetzt das alte
+  `bool m_isTrimMode` 1:1 an allen bisherigen Stellen) steuert, welcher Pfad
+  `onItemPicked()` nimmt: bei `CloseCorner` wird sofort in einen eigenen Handler
+  (`handleCloseCornerPick()`) verzweigt, der Rest von `onItemPicked()` (Zwei-Klick-Pfad)
+  bleibt strukturell unverändert.
+
+### Umsetzung
+1. Dialog: neuer Button "Close Corner (Esc)" + Checkbox "Trim all" (Default an), gleiches
+   Muster wie Pick & Trim/"Trim both". Gegenseitiger Ausschluss über dieselbe
+   Drei-Wege-`m_gesture`-Prüfung in allen drei Button-Handlern
+   (`onPickPairButtonClicked()`/`onPickTrimButtonClicked()`/`onCloseCornerButtonClicked()`).
+   Space bleibt exklusiv an `pickPairButtonClicked()` gebunden (unverändert).
+2. `handleCloseCornerPick()`: Doppel-Pick derselben Entity zählt nicht als Klick
+   (Statushinweis, Geste läuft weiter). Jede neue, valide Fläche wird gehighlightet
+   (eigene Farbe, unterscheidbar von Pick-Pair/Trim-Farben A/B) und an `m_cornerAnchors`
+   angehängt; `m_anchorPoint3D`/`m_hasAnchor` werden auf den jeweils LETZTEN Klick gesetzt
+   (Gummiband-Ziel, s. V29). Nach dem dritten Klick sofortiger Aufruf von
+   `performCloseCorner()`, danach unconditional `cancelCurrentGesture()` (räumt alle drei
+   Highlights + `m_cornerAnchors` + Overlay ab, unabhängig von Erfolg/Fehlschlag --
+   identisches Muster zu Pick Pair/Pick & Trim).
+3. `performCloseCorner()`: Degeneriertheits-Vorprüfung über die neue
+   `RelationEngine::computeThreePlaneCorner()` (s. u.); danach für Fläche 1/2 (immer) und
+   Fläche 3 (nur `trimAll`) je zwei verkettete `trimConvexPolygon()`-Aufrufe aus der
+   ORIGINAL-Geometrie (nicht der bereits getrimmten anderer Flächen) gegen die beiden
+   jeweils anderen Ebenen; jeder Nicht-Success-Status bricht die GESAMTE Operation ab
+   (nichts erzeugt). Bei Erfolg: Ergebnis-Facets über `createTrimmedFacetEntity()`
+   (identisch Pick & Trim), Supersession über dieselbe komposit-bewusste
+   `collectVisibilityRelevantNodes()`-Logik wie `performTrim()`s `supersede`-Lambda
+   (dupliziert, R9a-Präzedenzfall). Kontaktkanten für alle drei Paare, die noch keine
+   haben (`hasExistingEdgeForPair()` inkl. R10f-Redirects über die normale
+   Auflösungskette), Kontaktsegment via `unionSegmentOnLine()` -- bei `trimAll` aus enthält
+   das Segment für Paare mit Fläche 3 nur den Kontaktanteil der GETRIMMTEN Fläche (1 oder
+   2), da Fläche 3 selbst nicht angefasst wird. Eckpunkt über
+   `rebuildCornersFromExistingEdges()` (derselbe Kern wie "Update Corners", Source="auto",
+   kein Sonder-Eckpunkt). EIN kombinierter Undo-Eintrag für die gesamte Operation
+   (Facetten + neue Kanten -- bewusst OHNE die Eckpunkt-Entity, da diese pro Aufruf ALLE
+   Auto-Ecken unter dem Root neu berechnet/ersetzt, nicht nur die aus dieser einen Aktion --
+   ein präziser Undo dafür bräuchte den kompletten Vor-Aktion-Eckenzustand, den die Spec
+   nicht verlangt; die Ecken korrigieren sich beim nächsten Corner-Lauf ohnehin von selbst).
+4. Neue Engine-Funktion `RelationEngine::computeThreePlaneCorner()` (CC-frei,
+   `RelationEngine.h/.cpp`): eigenständige Drei-Ebenen-Schnittpunkt-Berechnung, exakt
+   dieselbe Determinanten-/Cramer-Formel wie `computeCornerPoints()`s Stufe-1-Gate, aber
+   OHNE dessen topologisches/Abstands-/Schattierungs-Gate (die brauchen einen bereits
+   existierenden Relations-/Kantengraphen, den es beim Vor-Trim-Check noch nicht gibt).
+   Neue Engine-Tests (CC-frei, `test_relation_engine.cpp`):
+   `RelationEngine_CloseCorner_ThreeOrthogonalPlanes_AllContainSharedCorner` (R5-Fixtures
+   Boden/wallSide/wallOther wiederverwendet, alle drei je zweimal verkettet getrimmt,
+   Ergebnis konvex + enthält den gemeinsamen Eckpunkt auf dem Rand) und
+   `RelationEngine_CloseCorner_QuasiParallelPair_NoCorner` (zwei identische Normalen im
+   Tripel → Determinante exakt 0 → sauberer Abbruch).
+
+### Erledigt
+- **R11b:** `computeThreePlaneCorner()` (Engine) + 2 neue Engine-Tests; Dialog-Button/
+  Checkbox; `InteractiveGesture`-Enum (ersetzt `m_isTrimMode`); `CornerAnchor`/
+  `m_cornerAnchors`; `handleCloseCornerPick()`/`performCloseCorner()`. Build grün,
+  45/45 Engine-Tests grün (43 Bestand + 2 neue).
+
+### Automatisch validiert
+- `qPlaneRelations`-Release-Target grün gebaut.
+- `qPlaneRelationsTests.exe`: 45/45 grün.
+
+### Nicht automatisch validiert
+- Komplette manuelle qCC-Validierung von R11a UND R11b steht aus -- Prüfliste unten.
+
+### Kompakte qCC-Prüfliste für Johannes (R11a + R11b)
+
+Vorher: alle laufenden `CloudCompare.exe`-Instanzen schließen, dann
+`cmake --install C:\AI\CloudCompare\CloudCompare-build --config Release` ausführen.
+
+**P1 (kritischster Punkt):** Raumecke schließen (Wand/Wand/Boden), "Trim all" an → alle
+drei Flächen terminieren an der Ecke, geschlossenes Bild, drei Kanten + ein Eckpunkt;
+Undo stellt alle drei Quellen wieder sichtbar her, alle drei neuen Facetten + alle neuen
+Kanten verschwinden.
+
+**P2:** Dachsparren-Ecke ("Trim all" aus, Klick 3 = Dachfläche): Seitenflächen schließen
+an Dach UND aneinander, Dachfläche selbst bleibt unangetastet (nicht superseded, nicht
+getrimmt).
+
+**P3 (Undo-Kette):** Trim (Pick & Trim), Corner-Close (Close Corner), Pick-Pair-Kante --
+in dieser Reihenfolge erzeugen, dann dreimal Undo (Ctrl+Z oder Button) in umgekehrter
+Reihenfolge → Endzustand exakt wie vor allen drei Aktionen (alle Quellen wieder sichtbar,
+keine neuen Facetten/Kanten übrig).
+
+**P4 (Fehlerfälle):** dritter Klick auf eine bereits geklickte Fläche (Statushinweis,
+Klick zählt nicht, Geste läuft weiter); drei (quasi-)parallele/coplanare Flächen →
+Meldung, keine Szenenänderung.
+
+**P5 (Regression):** Pick & Trim einzeln (Trim both an/aus), Pick Pair, Update Corners
+(inkl. R10f-Redirects nach einem Trim), beide Hide-Checkboxen, Space-Toggle, ESC-Leiter
+(Stage 1: Geste abbrechen: alle bisherigen Corner-Anker highlights verschwinden; Stage 2:
+Modus verlassen).
+
+### Nächster Schritt
+1. **Johannes führt P1-P5 durch** (nach Schließen aller qCC-Instanzen + Neuinstallation),
+   meldet Befunde zurück.
+2. Bei Befunden: kleine Nachbesserungs-Tasks spezifizieren.
+
+---
+
 ## Eintrag 2026-07-05 — Einzeltask-Session: R10h (B12 GEKLÄRT — Supersession-Hide-Lücke)
 
 ### B12: GEKLÄRT (Live-Diagnose Johannes, performTrim()-Logzeilen aus R10e)

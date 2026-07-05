@@ -1230,3 +1230,76 @@ TEST_CASE(RelationEngine_TrimConvexPolygon_V20_WindingAndNormalIndependence)
 	std::reverse(cwNegativeNormal.boundary.begin(), cwNegativeNormal.boundary.end());
 	checkClips(cwNegativeNormal, "CW winding, -normal");
 }
+
+// --- R11b/V29: three-plane "close corner" chained trims ---------------------------------
+
+// Room-corner fixture (R5 cube-corner pattern, reused): floor (z=0), wallSide (y=0 plane,
+// x in [-1,1]) and wallOther (x=0 plane, y in [-1,1]) meet exactly at the origin, mutually
+// orthogonal. Each surface, trimmed TWICE in a row against the other two planes (its own
+// original geometry, one cutter after another -- exactly Close Corner's Umsetzungspunkt
+// 3b), must end up containing the shared corner point on its boundary and stay convex.
+TEST_CASE(RelationEngine_CloseCorner_ThreeOrthogonalPlanes_AllContainSharedCorner)
+{
+	const PlanarSurface floor = makeFloor();
+	const PlanarSurface wallSide = makeWallSide();
+	const PlanarSurface wallOther = makeWallOther(-1.0, 1.0);
+
+	CCVector3d corner;
+	const bool cornerFound = RelationEngine::computeThreePlaneCorner(floor, wallSide, wallOther, corner);
+	CHECK(cornerFound, "three mutually orthogonal planes must yield a valid corner");
+	CHECK(approxVec(corner, CCVector3d(0, 0, 0)),
+	      "corner must be at the origin, got (" << corner.x << "," << corner.y << "," << corner.z << ")");
+
+	auto retrimmed = [&](const PlanarSurface& target, const PlanarSurface& firstCutter, const CCVector3d& firstKeep,
+	                     const PlanarSurface& secondCutter, const CCVector3d& secondKeep) -> std::vector<CCVector3d> {
+		const TrimResult trim1 = RelationEngine::trimConvexPolygon(target, firstCutter, firstKeep, defaultParams());
+		CHECK(trim1.status == TrimStatus::Success, "first trim must succeed");
+		PlanarSurface intermediate;
+		intermediate.normal = target.normal;
+		intermediate.d = target.d;
+		intermediate.boundary = trim1.polygon;
+		const TrimResult trim2 = RelationEngine::trimConvexPolygon(intermediate, secondCutter, secondKeep, defaultParams());
+		CHECK(trim2.status == TrimStatus::Success, "second (chained) trim must succeed");
+		return trim2.polygon;
+	};
+
+	// Floor: trim against wallSide (keep y>0), then wallOther (keep x>0) -- both genuine
+	// crossings (floor's boundary straddles both cutting lines).
+	{
+		const std::vector<CCVector3d> result = retrimmed(floor, wallSide, CCVector3d(0, 1, 0), wallOther, CCVector3d(1, 0, 0));
+		CHECK(isConvexPolygon(result, floor.normal), "floor: final result must stay convex");
+		CHECK(polygonBoundaryContainsPoint(result, corner), "floor: final result must contain the shared corner");
+	}
+
+	// wallSide: trim against floor (keep z>0 -- boundary/extend case, wallSide already
+	// stands exactly on the floor plane, harmless no-op-ish extension), then wallOther
+	// (keep x>0, genuine crossing).
+	{
+		const std::vector<CCVector3d> result = retrimmed(wallSide, floor, CCVector3d(0, 0, 1), wallOther, CCVector3d(1, 0, 0));
+		CHECK(isConvexPolygon(result, wallSide.normal), "wallSide: final result must stay convex");
+		CHECK(polygonBoundaryContainsPoint(result, corner), "wallSide: final result must contain the shared corner");
+	}
+
+	// wallOther: trim against floor (keep z>0, boundary/extend), then wallSide (keep y>0,
+	// genuine crossing).
+	{
+		const std::vector<CCVector3d> result = retrimmed(wallOther, floor, CCVector3d(0, 0, 1), wallSide, CCVector3d(0, 1, 0));
+		CHECK(isConvexPolygon(result, wallOther.normal), "wallOther: final result must stay convex");
+		CHECK(polygonBoundaryContainsPoint(result, corner), "wallOther: final result must contain the shared corner");
+	}
+}
+
+// Quasi-parallel pair within the triple -- computeThreePlaneCorner() must cleanly refuse
+// (Gate 1: two identical normals make the determinant exactly zero, same threshold
+// computeCornerPoints() Stage 1 uses).
+TEST_CASE(RelationEngine_CloseCorner_QuasiParallelPair_NoCorner)
+{
+	const PlanarSurface floor = makeFloor();
+	PlanarSurface nearDuplicateFloor = floor;
+	nearDuplicateFloor.d = floor.d + 0.3; // same normal, offset -- quasi-parallel (angle 0)
+	const PlanarSurface wallSide = makeWallSide();
+
+	CCVector3d corner;
+	const bool cornerFound = RelationEngine::computeThreePlaneCorner(floor, nearDuplicateFloor, wallSide, corner);
+	CHECK(!cornerFound, "two quasi-parallel normals within the triple must refuse a corner");
+}

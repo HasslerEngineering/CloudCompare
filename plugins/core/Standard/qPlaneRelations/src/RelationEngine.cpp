@@ -990,4 +990,29 @@ namespace RelationEngine
 
 		return result;
 	}
+
+	bool computeThreePlaneCorner(const PlanarSurface& a, const PlanarSurface& b, const PlanarSurface& c,
+	                             CCVector3d& outCorner)
+	{
+		CCVector3d nA = a.normal;
+		CCVector3d nB = b.normal;
+		CCVector3d nC = c.normal;
+		nA.normalize();
+		nB.normalize();
+		nC.normalize();
+
+		// Same Gate 1 as computeCornerPoints() Stage 1: catches both two quasi-parallel
+		// normals within the triple (linearly dependent rows) and three merely coplanar
+		// normals (e.g. three planes sharing a common line, "book pages") in one threshold.
+		const double det = nA.dot(nB.cross(nC));
+		if (std::fabs(det) < kCornerDegenerateDetThreshold)
+		{
+			return false;
+		}
+
+		// Three-plane intersection point (Cramer's rule via cross products), same equation
+		// convention as PlanarSurface::d (normal . x = d) and computeCornerPoints() Stage 1.
+		outCorner = (nB.cross(nC) * a.d + nC.cross(nA) * b.d + nA.cross(nB) * c.d) / det;
+		return true;
+	}
 }
