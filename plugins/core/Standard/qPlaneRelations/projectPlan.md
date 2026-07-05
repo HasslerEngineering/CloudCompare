@@ -972,35 +972,20 @@ siehe V17). Build grün, 42/42 Engine-Tests grün (Engine unberührt). Manuelle 
 P4 "erfüllt by design" (WouldVanish interaktiv strukturell unerreichbar) — siehe Handoff.
 Drei neue Befunde B12-B14, adressiert durch R10e/R10f/R10g unten.**
 
-### R10e — Klassifikations-Bug beim Trimmen von Facet-Polygonen (B12)
-**Verifikation zuerst:**
-- V20 (Engine-Test, VOR jedem Fix): identisches Rechteck-Szenario mit kreuzender Linie
-  zweimal in `trimConvexPolygon()` geben — einmal CCW-, einmal CW-Winding, je zusätzlich
-  eine Variante mit invertierter Ebenen-Normale (4 Varianten). Erwartung: mindestens eine
-  Variante landet fälschlich im Verlängern-Zweig statt zu clippen. Falls ALLE Varianten
-  korrekt clippen: Hypothese widerlegt → stoppen, Adapter-Pfad (V22) untersuchen, Befund
-  liefern, bevor etwas geändert wird.
-- V21: am Code nachweisen, wie Fall a/b/c klassifiziert wird (Vorzeichen der
-  Vertex-Abstände? Schnittpunktzählung? Keep-Punkt-Bezug?) und wo Winding/Normalenrichtung
-  in die 2D-Projektion/Klassifikation eingeht.
-- V22: nachweisen, welchen Umlaufsinn/welche Normalenrichtung
-  `PlanarEntityAdapter::fromFacet()` (Kontur aus `ccFacet::Create()`) im Vergleich zu
-  `fromPlane()` liefert — erklärt, warum nur Facets betroffen sind.
+### R10e — Klassifikations-Bug beim Trimmen von Facet-Polygonen (B12) — ✅ ERLEDIGT (2026-07-05, Hypothese widerlegt, siehe Handoff; kein Engine-/Adapter-Fix, Diagnose-Log stattdessen; Build gruen, 43/43 Tests gruen)
 
-**Umsetzung (gemäß Befund, erwartete Richtung):**
-1. Kanonisierung am ENGINE-Eingang: `trimConvexPolygon()` normalisiert das Eingabepolygon
-   auf konsistente Orientierung (Winding in der 2D-Projektion prüfen via Signed Area, ggf.
-   umkehren) VOR Klassifikation/Clipping. Kein Adapter-Fix als Hauptlösung — die Engine
-   muss für jeden Aufrufer robust sein.
-2. Ausgabepolygon in konsistenter, dokumentierter Orientierung liefern, damit Ketten-Trims
-   stabil bleiben.
-3. V20-Tests (alle vier Varianten) dauerhaft in der Suite; zusätzlich Ketten-Test:
-   Rechteck → Clip → Ergebnis (Facet-typisch gewunden) → erneuter Clip → wird tatsächlich
-   kleiner.
-
-**Akzeptanz:** alle Bestandstests + neue grün; die vorher fehlschlagende V20-Variante
-clippt jetzt korrekt. qCC: Ergebnis-Facet per Pick & Trim an kreuzender Fläche wird
-sichtbar KLEINER (P5-Nachweis).
+**Ergebnis (Kurzfassung, Details im Handoff):** V20 (vier Winding-/Normalen-Varianten direkt
+in `trimConvexPolygon()`) UND V22/V22b (echter `ccFacet::Create()`-Roundtrip, auch verkettet
+über zwei Trims) clippen alle korrekt -- die Klassifikations-/Winding-Hypothese ist damit
+sowohl analytisch (Klassifikation ist eine ordnungsunabhängige Mengenoperation, ein
+gemeinsames Normalen-/d-Vorzeichen-Flip kürzt sich heraus) als auch empirisch widerlegt.
+Gemäß Spec keine Änderung an Engine/Adapter vorgenommen. Stattdessen ein dauerhaftes
+Diagnose-Log in `performTrim()` (Boundary-Größen, Trim-Status, Ergebnisgröße) für die
+nächste reale B12-Reproduktion in qCC -- B12 selbst bleibt offen, aber nicht mehr spekulativ.
+V20/V21/V22 wie im ursprünglichen Kickoff-Prompt durchgeführt (siehe Handoff für Details);
+V21 floss in die "Ergebnis"-Begründung oben ein (Klassifikation als ordnungsunabhängige
+Mengenoperation über Vertex-Abstände, kein Schnittpunktzählungs- oder Keep-Punkt-Bezug, der
+von Winding abhinge).
 
 ### R10f — Kanten-Provenienz nach Supersession (B13)
 **Verifikation zuerst:**

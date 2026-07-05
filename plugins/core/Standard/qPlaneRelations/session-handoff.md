@@ -7,6 +7,92 @@ Befunde-Abschnitte sind das wichtigste Signal für die Planungsebene.
 
 ---
 
+## Eintrag 2026-07-05 — Einzeltask-Session: R10e (Klassifikations-Hypothese B12 widerlegt)
+
+### V20 (Engine-Test, direkt in trimConvexPolygon())
+`RelationEngine_TrimConvexPolygon_V20_WindingAndNormalIndependence`
+(`tests/test_relation_engine.cpp`): dasselbe MidCross-Rechteck-Szenario (genuine kreuzende
+Cutter-Ebene, erwartet Success + 4-Eck + Fläche 4.0) gegen vier Varianten desselben
+Punktesatzes gefahren -- CCW-Winding/+Normale, CW-Winding/+Normale, CCW-Winding/-Normale
+(Normale UND d gemeinsam invertiert, bleibt dieselbe Ebene), CW-Winding/-Normale. **Alle
+vier Varianten clippen korrekt (43/43 Tests grün).** Analytisch nachvollzogen (siehe
+Code-Kommentar am Test): Die Klassifikation (`minSigned`/`maxSigned` über alle Vertices)
+ist eine reine Mengenoperation über Punkte, unabhängig von deren Array-Reihenfolge; ein
+gemeinsames Vorzeichen-Flip von Normale+d spiegelt das gesamte 2D-Bezugssystem
+(`buildPlaneFrame`) symmetrisch, kürzt sich in `s = signedSide(p) * keepSign` heraus.
+**Hypothese "Klassifikations-/Winding-Bug in trimConvexPolygon() selbst" bereits auf
+Formelebene widerlegt, jetzt auch empirisch bestätigt.**
+
+### V22/V22b (Adapter-Pfad, `qPlaneRelationsFacetExperiment`)
+Da V20 die Engine selbst freispricht, wurde geprüft, ob der **tatsächliche
+`ccFacet::Create()`-Roundtrip** (wie ihn `createTrimmedFacetEntity()`/`fromFacet()` in der
+Praxis durchlaufen) etwas anderes liefert als ein direkt konstruierter Testfall --
+`ccFacet::createInternalRepresentation()` rekonstruiert die Kontur-Punkte über eine
+INTERN von `Yk.projectPointsOn2DPlane()` berechnete 2D-Basis (`m_center`, `X`, `Y`), die
+das explizit übergebene `planeEquation` NICHT für diese Rekonstruktion heranzieht (nur für
+`m_planeEquation` selbst) -- ein potenzieller Diskrepanzpunkt, der in V20 nicht abgedeckt war.
+- **V22** (`runV22FacetRetrimReproduction()`, neu in `experiments/facet_experiment.cpp`):
+  Rechteck x,y in [-2,2]x[-1,1] mit explizitem `planeEquation=(0,0,1,0)` (wie in
+  `createTrimmedFacetEntity()`) durch `ccFacet::Create()` geschickt, Kontur zurückgelesen
+  (`fromFacet()`-Logik inline nachgebaut), gegen denselben MidCross-Cutter erneut
+  getrimmt. **Ergebnis: Success, Fläche 4.0 -- korrekt geklippt.**
+- **V22b** (`runV22bChainedFacetRetrimReproduction()`): realistischere Verkettung --
+  Rechteck → erster Trim (Diagonal-Cutter, 5-Eck) → Roundtrip durch `ccFacet::Create()`
+  (identisch zu `createTrimmedFacetEntity()`) → zweiter Trim an einem echten kreuzenden
+  Cutter (y=0, obere Hälfte behalten). **Ergebnis: Success, 4-Eck, alle Punkte y>=0 --
+  korrekter, sichtbarer Shrink.** Genau der B12-Workflow ("Ergebnis-Facet erneut
+  kreuzend trimmen"), headless nachgebaut, funktioniert einwandfrei.
+- Neue CMake-Verdrahtung für die Reproduktion: `experiments/CMakeLists.txt` kompiliert jetzt
+  zusätzlich `../src/RelationEngine.cpp` mit ins Experiment (CC-frei, gleiches Muster wie
+  `tests/CMakeLists.txt`), damit das Experiment `trimConvexPolygon()` direkt aufrufen kann,
+  ohne die qCC_db-freie Testsuite zu verletzen.
+
+### Fazit: B12-Hypothese "Klassifikationsbug beim Trimmen von Facet-Polygonen" widerlegt
+Weder die Engine selbst (V20) noch der reale `ccFacet::Create()`-Roundtrip (V22/V22b, auch
+verkettet) reproduzieren den gemeldeten Fehler. Gemäß Kickoff-Spec ("Falls ALLE Varianten
+korrekt clippen: Hypothese widerlegt → stoppen") wurde **keine Änderung an
+`trimConvexPolygon()` oder `PlanarEntityAdapter` vorgenommen** -- eine Kanonisierungs-
+"Lösung" hätte hier keinen realen Defekt behoben, nur Code-Rauschen erzeugt.
+
+**Statt Blindflug:** ein dauerhafter Diagnose-Log in `performTrim()`
+(`qPlaneRelations.cpp`, Präfix `"[qPlaneRelations]"`) protokolliert bei jedem Pick & Trim
+den Boundary-Punktezahl von Ziel/Cutter, den Trim-Status und die resultierende
+Polygongröße -- damit der nächste reale B12-Repro-Versuch in qCC direkt zeigt, ob (a) die
+tatsächlich eingelesene Zielkontur überhaupt so viele Punkte hat wie sichtbar, (b) der
+Status wirklich `Success` ist, und (c) die Ausgabegröße kleiner als die Eingabegröße ist
+(ein unveränderter Output bei "Success" wäre der eigentliche Hinweis, dass die Engine den
+Extend-statt-Clip-Zweig nimmt -- was headless nicht reproduzierbar war, könnte an einer
+Eigenheit der REALEN Szene liegen: Maßstab/Einheiten, tatsächliche Nicht-Konvexität der
+Kontur durch Toleranz-Rauschen, ein falsch aufgelöstes Picking-Ziel/-`keepPoint`, oder
+etwas Session-lokales). **B12 bleibt offen, aber nicht mehr blind** -- die Diagnose-Zeile
+ist die vorgesehene nächste Datenquelle, keine weitere Spekulation vor dem nächsten
+qCC-Repro-Versuch.
+
+### Erledigt
+- **R10e:** V20 (Test, dauerhaft in der Suite), V22/V22b (Experiment-Erweiterung, dauerhaft),
+  Diagnose-Log in `performTrim()`. Kein Engine-/Adapter-Code geändert (Befund: kein
+  Defekt dort gefunden). Build grün, 43/43 Tests grün.
+
+### Automatisch validiert
+- `qPlaneRelations`-Release-Target grün gebaut (inkl. Diagnose-Log).
+- `qPlaneRelationsTests.exe`: 43/43 grün (42 Bestand + 1 neuer V20-Test).
+- `qPlaneRelationsFacetExperiment.exe`: headless ausgeführt, V22/V22b-Ausgabe wie oben
+  dokumentiert (beide Male korrekter Shrink, kein Bug reproduziert).
+
+### Nicht automatisch validiert / offen
+- B12 selbst bleibt ungeklärt -- die nächste qCC-Sitzung muss den Pick-&-Trim-Vorgang, der
+  B12 auslöste, wiederholen und die neue `[qPlaneRelations] performTrim(): ...`-Logzeile
+  aus der Konsole mitschicken/zurückmelden. Ohne diese Live-Daten ist eine weitere
+  Diagnose reine Spekulation.
+
+### Nächster Schritt
+1. R10f (Kanten-Provenienz nach Supersession, B13) wie im Kickoff spezifiziert.
+2. R10g (Hide planes für Komposit-Entities, B14) danach.
+3. B12: bei Gelegenheit der nächsten qCC-Sitzung die Diagnose-Zeile aus einer echten
+   Re-Trim-Reproduktion einsammeln, dann gezielt weiterverfolgen -- nicht vorher raten.
+
+---
+
 ## Eintrag 2026-07-05 — Abnahmeergebnis R10d (Johannes) + Befunde B12-B14, Kickoff R10e-R10g
 
 ### Abnahmeergebnis R10d-Prüfliste (Johannes)

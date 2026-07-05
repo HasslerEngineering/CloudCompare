@@ -1840,9 +1840,25 @@ void qPlaneRelations::performTrim(ccHObject* targetEntity, const CCVector3& targ
 
 	const RelationParams params = m_dialog ? m_dialog->relationParams() : RelationParams();
 
+	// R10e/V20-V22 diagnostic (B12 investigation): headless reproductions (winding-/normal-
+	// sign variants directly into trimConvexPolygon(), and a real ccFacet::Create() round-trip,
+	// chained or not) all clip correctly -- the hypothesis "classification bug in
+	// trimConvexPolygon()/the ccFacet contour round-trip" is disproven at that level (see
+	// session-handoff.md R10e entry). This log line is kept in production so the next live qCC
+	// repro of B12 ("re-trimmed facet never gets smaller") can be diagnosed from the actual
+	// input instead of guessing further: if the target's boundary vertex count going in here
+	// doesn't match what's visibly displayed, or the resulting polygon size equals the input
+	// (extend, not clip), that's visible directly in this line.
+	ccLog::Print(QString("[qPlaneRelations] performTrim(): target '%1' (%2 boundary points) vs. cutter '%3' (%4 boundary points), trimBoth=%5")
+	    .arg(targetEntity->getName()).arg(targetSurface.boundary.size())
+	    .arg(cutterEntity->getName()).arg(cutterSurface.boundary.size())
+	    .arg(trimBoth ? "true" : "false"));
+
 	// Both trims (if "Trim both") are computed from the ORIGINAL, untouched geometry of both
 	// entities -- order-independent, see projectPlan.md R10b Punkt 3b.
 	const TrimResult targetTrim = RelationEngine::trimConvexPolygon(targetSurface, cutterSurface, toCCVector3d(targetKeepPoint), params);
+	ccLog::Print(QString("[qPlaneRelations] performTrim(): target trim status=%1, result polygon has %2 point(s) (input had %3)")
+	    .arg(static_cast<int>(targetTrim.status)).arg(targetTrim.polygon.size()).arg(targetSurface.boundary.size()));
 	if (targetTrim.status != TrimStatus::Success)
 	{
 		if (m_dialog)

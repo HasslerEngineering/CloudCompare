@@ -2,6 +2,7 @@
 
 #include "../include/RelationEngine.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace
@@ -1177,4 +1178,55 @@ TEST_CASE(RelationEngine_TrimConvexPolygon_QuadDegeneratesToTriangle)
 	CHECK(polygonContainsPointNear(result.polygon, CCVector3d(1, 0, 0)), "crossing point (1,0) on the bottom edge");
 	CHECK(polygonContainsPointNear(result.polygon, CCVector3d(0, 1, 0)), "crossing point (0,1) on the left edge");
 	CHECK(approx(polygonArea(result.polygon, target.normal), 0.5), "right triangle with legs 1 and 1, got " << polygonArea(result.polygon, target.normal));
+}
+
+// --- R10e/V20: winding- and normal-direction independence (B12 investigation) -----------
+
+// B12 (session-handoff.md, R10d-Abnahme): a previously-trimmed ccFacet re-trimmed at a
+// crossing cutter never gets smaller. Working hypothesis: trimConvexPolygon()'s
+// classification (crossing vs. entirely-one-side) depends on the target boundary's winding
+// order and/or the target normal's sign -- both of which a facet round-tripped through
+// ccFacet::Create() (own internal hull-extraction axes, see V22) may not preserve the same
+// way a bare ccPlane does. Same MidCross fixture as
+// RelationEngine_TrimConvexPolygon_MidCross_KeepPositiveSide (genuinely crossing cutter,
+// unambiguous expected result: Success, 4-gon, area 4.0), run against four boundary/normal
+// variants. If ALL four still clip correctly, the hypothesis is disproven at the engine
+// level -- see session-handoff.md V20 result for the actual outcome and, if disproven, the
+// V22 adapter-path finding instead.
+TEST_CASE(RelationEngine_TrimConvexPolygon_V20_WindingAndNormalIndependence)
+{
+	const PlanarSurface cutter = makeVerticalCutter(CCVector3d(1, 0, 0), CCVector3d(0, 0, 0));
+	const CCVector3d keepPoint(1, 0, 0);
+
+	auto checkClips = [&](const PlanarSurface& target, const char* label) {
+		const TrimResult result = RelationEngine::trimConvexPolygon(target, cutter, keepPoint, defaultParams());
+		CHECK(result.status == TrimStatus::Success, label << ": crossing line must succeed");
+		if (result.status == TrimStatus::Success)
+		{
+			CHECK(approx(polygonArea(result.polygon, target.normal), 4.0),
+			      label << ": must actually clip to half the area (4.0), got " << polygonArea(result.polygon, target.normal)
+			            << " (status Success but not clipped would indicate the classification wrongly took the 'extend' branch)");
+		}
+	};
+
+	// Variant 1: CCW winding (as makeRect() produces it), normal as computed.
+	PlanarSurface ccwPositiveNormal = makeRect(CCVector3d(0, 0, 0), CCVector3d(0, 0, 1), CCVector3d(1, 0, 0), 2.0, 1.0);
+	checkClips(ccwPositiveNormal, "CCW winding, +normal");
+
+	// Variant 2: CW winding (reversed vertex order), same normal.
+	PlanarSurface cwPositiveNormal = ccwPositiveNormal;
+	std::reverse(cwPositiveNormal.boundary.begin(), cwPositiveNormal.boundary.end());
+	checkClips(cwPositiveNormal, "CW winding, +normal");
+
+	// Variant 3: CCW winding, inverted normal (same plane: N.x=d and (-N).x=(-d) are
+	// identical constraints).
+	PlanarSurface ccwNegativeNormal = ccwPositiveNormal;
+	ccwNegativeNormal.normal = -ccwPositiveNormal.normal;
+	ccwNegativeNormal.d = -ccwPositiveNormal.d;
+	checkClips(ccwNegativeNormal, "CCW winding, -normal");
+
+	// Variant 4: CW winding, inverted normal.
+	PlanarSurface cwNegativeNormal = ccwNegativeNormal;
+	std::reverse(cwNegativeNormal.boundary.begin(), cwNegativeNormal.boundary.end());
+	checkClips(cwNegativeNormal, "CW winding, -normal");
 }
