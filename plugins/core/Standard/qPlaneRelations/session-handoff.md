@@ -7,7 +7,162 @@ Befunde-Abschnitte sind das wichtigste Signal für die Planungsebene.
 
 ---
 
-## Eintrag 2026-07-05 — Batch-Session: Schritt 0 + R9l + R10a + R10b
+## Eintrag 2026-07-05 — Batch-Session: Schritt 0 + R9l + R10a + R10b (Fortsetzung, Abschluss)
+
+### Erledigt
+- **R9l:** Eintritts-Zähler-Log (`onComputeRequested() entry #N`) samt
+  `m_computeRequestCounter` und Doku-Kommentar entfernt. Ergebnis-Zusammenfassung
+  (`computeAndBuildResults() done: ...`) bleibt als regulärer Log ohne
+  `"[PlaneRelations]"`-Diagnose-Präfix (jetzt `"[qPlaneRelations]"`, konsistent mit den
+  übrigen Logs der Klasse). Build grün, 32/32 Tests grün. Commit `1eff61bb`.
+- **R10a (`RelationEngine::trimConvexPolygon()`, CC-frei):** Neue Funktion + `TrimStatus`/
+  `TrimResult` in `RelationEngine.h`. Fallunterscheidung exakt nach Spec (Clip via
+  Sutherland-Hodgman gegen eine Halbebene; Verlängern via Projektion der
+  linienrichtungs-extremalen Punkte + 2D-Konvexhülle/Monotone-Chain; WouldVanish;
+  Parallel; AmbiguousSide). 10 neue Tests (Mid-Cross beide Seiten, Diagonal-Cross
+  Pentagon/Dreieck, Verlängern, WouldVanish, Parallel, AmbiguousSide, Retrim, Quad→Dreieck),
+  alle 32 Bestandstests unverändert grün (42/42 gesamt). Negativ-Nachweis: AmbiguousSide-Gate
+  probeweise deaktiviert (`if (false && ...)`) → genau der zugehörige Test schlägt fehl
+  (41/42) → zurückgestellt, wieder 42/42, dann committet. Commit `6e53cb5e`.
+- **R10b (Interaktiver Modus "Pick & Trim"):** V13 zuerst verifiziert (siehe Befunde).
+  Neuer Button "Pick & Trim (Esc)" + Checkbox "Trim both" (Default an), gegenseitiger
+  Ausschluss mit Pick Pair (Aktivieren des einen beendet den anderen sauber via
+  `stopInteractiveMode()` + `startInteractiveMode(trimMode)`), Space bleibt exklusiv Pick
+  Pair. Gemeinsamer Zustandsautomat (`m_isTrimMode`-Flag) für Anker/Highlight/Gummiband/
+  ESC-Leiter/PickingHub-Listener -- `onItemPicked()` verzweigt nur beim Gesten-Abschluss
+  (Klick 2) zwischen `computeForcedEdge()` (Pick Pair) und der neuen `performTrim()` (Pick &
+  Trim). `performTrim()`: beide Trims aus den Original-Geometrien (Reihenfolge-unabhängig),
+  atomarer Abbruch bei jedem Nicht-Success-Status (keine Szenenänderung), `ccFacet::Create()`
+  je getrimmter Fläche (Plan A, R10-V0, expliziter `planeEquation`-Parameter statt Refit),
+  Platzierung als Geschwister der Quelle (`attachResultsRoot()` wiederverwendet), Quelle
+  `setVisible(false)` + `PlaneRelations.Superseded=true` (nie gelöscht). Kontaktkante:
+  vereinigtes Segment beider Trims (`unionSegmentOnLine()`), nur wenn für das Paar (nach
+  UniqueID, in beide Richtungen) noch keine existiert. Superseded-Handling:
+  `PlanarEntityAdapter::collect()` überspringt Superseded-Entities (ein Fix an einer
+  einzigen Stelle deckt automatisch sowohl "Compute Relations"/"Update Corners" als auch
+  beide Hide-Checkboxen ab, da alle denselben `collect()`-Pfad nutzen); zusätzlich
+  `restorePlanarCandidates()` überspringt beim Wiederherstellen Einträge, die inzwischen
+  Superseded sind (Schutz gegen den in der Spec benannten Checkbox-Konflikt, siehe Befunde).
+  Build grün, 42/42 Tests grün (Engine unverändert). Commit `4585d4a7`.
+
+### Automatisch validiert
+- Nach R9l/R10a/R10b jeweils `qPlaneRelations`-Release-Target grün gebaut.
+- `qPlaneRelationsTests.exe`: 42/42 grün nach jedem der drei Tasks (32 Bestand + 10 neue
+  R10a-Tests).
+- R10a-Negativ-Nachweis erbracht (siehe oben).
+
+### Nicht automatisch validiert / Blocker
+- **`cmake --install` in dieser Session fehlgeschlagen** (`Permission denied` beim Kopieren
+  von `qPlaneRelations.dll`) -- zwei `CloudCompare.exe`-Prozesse liefen zum Zeitpunkt des
+  Installationsversuchs (PIDs 26008/37256), die die DLL gesperrt hielten. Kein Code-Fehler.
+  **Johannes muss vor der manuellen Abnahme alle laufenden qCC-Instanzen schließen und dann
+  `cmake --install C:\AI\CloudCompare\CloudCompare-build --config Release` erneut
+  ausführen.**
+- Komplette manuelle qCC-Validierung von R10a/R10b steht aus -- siehe Prüfliste P1-P8 unten.
+  Insbesondere P1 (Wand/Boden, Trim both) und P4 (Fehlklick-Schutz) sind die fachlich
+  kritischsten Nachweise.
+
+### Befunde
+
+**V13 (Pick-Pair-Zustandsautomat, Struktur für den zweiten Modus):** Der bestehende
+Zustandsautomat (`m_interactiveModeActive`, `m_hasAnchor`, `m_anchorEntity`,
+`m_anchorPoint3D`, Overlay-Entities, `m_escapeFilterWidget`, `m_interactiveWindow`,
+`m_previousInteractionMode`) ist bereits vollständig modusunabhängig: Anker/Highlight/
+Gummiband/ESC-Leiter/PickingHub-Listener kennen den fachlichen Zweck der Geste nicht, nur
+`onItemPicked()`s Erfolgspfad (Klick 2) enthält modus-spezifische Logik. Ein zweites,
+paralleles Membersatz-Set hätte reine Duplikation bedeutet. Gewählt: **ein einziges
+`bool m_isTrimMode`-Flag**, das `startInteractiveMode(bool trimMode)` setzt und das
+`onItemPicked()` erst ganz am Ende (Gesten-Auflösung) abfragt -- exakt die in der Aufgabe
+vorgeschlagene "gemeinsamer Listener mit Modus-Flag"-Struktur. Zusätzlicher Bonus: der
+Anker-Klick-Punkt (`m_anchorPoint3D`, ohnehin für das Gummiband gespeichert) ist für Pick &
+Trim bereits exakt der benötigte Behalten-Punkt der Zielfläche -- kein zusätzlicher
+Zustand nötig.
+
+**R10a-Numerik-Entscheidungen (dokumentiert, nicht erneut herzuleiten):**
+- Quasi-parallel-Gate: identisch zu `computePairRelation()`/`computeForcedEdge()`
+  (`params.parallelAngleToleranceDeg` auf den gefalteten Normalenwinkel) -- das ist die in
+  der Spec gemeinte "bestehende Degeneriertheits-Schwelle", keine neue Konstante.
+  Bewusst dupliziert statt refaktoriert (R9a-Präzedenzfall: validierten Code nicht
+  anfassen).
+- AmbiguousSide-Gate und Crossing-Erkennung (Fall a vs. b vs. c) nutzen beide
+  `kExtensionEpsilon` (bereits vorhandene "liegt exakt auf der Grenze"-Toleranz aus R5/R7,
+  1e-9 in realen Längeneinheiten) -- keine neue Toleranzkonstante eingeführt.
+- Verlängern (Fall b): die zwei linienrichtungs-extremalen Polygonpunkte werden über ihren
+  Linienparameter-**Wert** (nicht über einen bestimmten Vertex-Index) bestimmt --
+  Gleichstände (z. B. eine Kante exakt parallel zur Schnittlinie) sind dadurch
+  unproblematisch, da die projizierte Position nur vom t-Wert abhängt, nicht davon, welcher
+  gebundene Vertex ihn geliefert hat. Neue Punkte werden per 2D-Konvexhülle (Andrew
+  Monotone Chain) mit dem Ursprungspolygon vereinigt; kollineare Punkte (z. B. ein
+  Originalpunkt, der nach der Verlängerung auf der neuen Kante liegt) werden dabei
+  automatisch aus der Vertexliste entfernt -- geometrisch weiterhin "enthalten" (auf der
+  Kante), nur kein eigener Eckpunkt mehr (mit `polygonBoundaryContainsPoint()` statt
+  `polygonContainsPointNear()` in den betroffenen Tests geprüft).
+- Degenerierte Ergebnisse (< 3 verbleibende Vertices nach Duplikat-Bereinigung, oder < 2
+  Kontaktpunkte) werden auf `WouldVanish` abgebildet -- dokumentierte Vereinfachung, kein
+  eigener Statuscode für "geometrisch nichts Sinnvolles übrig".
+- `ccFacet::Create()` erhält den expliziten `planeEquation`-Parameter (Quellflächen-Normale/
+  -d) statt eines Refits -- das Polygon liegt bereits exakt in dieser Ebene (Plan A,
+  R10-V0), ein Refit wäre unnötiges Rauschen. `transferOwnership=true` (qFacets-Muster,
+  `qFacets.cpp:540`) statt `false` wie im R10-V0-Experiment -- Produktivcode muss die Cloud
+  nicht selbst verwalten.
+
+**R10b Superseded/Hide-Checkbox-Konflikt (Spec-Punkt 5, geprüft):** Ein Konflikt ist
+denkbar, wenn eine Fläche VOR dem Trim bereits über "Hide planes" ausgeblendet und in
+`m_hiddenPlanesPreviousVisibility` gemerkt wurde (mit `previousVisibility=true`) und DANACH
+getrimmt/superseded wird -- ein bloßes Herausfiltern in `collect()` hätte das bereits
+gemerkte Listenelement nicht betroffen, und ein späteres Abwählen der Checkbox hätte die
+Quelle fälschlich wieder sichtbar gemacht. Behoben durch einen zusätzlichen Guard direkt in
+`restorePlanarCandidates()` (überspringt Einträge, deren Entity inzwischen
+`Superseded==true` trägt), nicht nur durch den `collect()`-Filter allein. `hideObstructingClouds()`/
+`restoreObstructingClouds()` (Punktwolken) brauchen keinen analogen Guard -- nur Flächen/
+Facets werden je superseded, nie Punktwolken.
+
+### Offen
+- Manuelle qCC-Abnahme von R9l/R10a/R10b komplett offen -- Prüfliste P1-P8 unten.
+- Kosmetik-Backlog aus früheren Sessions (Statuszeilen-Umlaute, Gummiband-Strichelung,
+  Makro-UIX) weiterhin zurückgestellt, unverändert durch diese Session.
+
+### Kompakte qCC-Prüfliste für Johannes (R9l/R10a/R10b)
+
+Vorher: **alle laufenden `CloudCompare.exe`-Instanzen schließen** (siehe Blocker oben),
+dann `cmake --install C:\AI\CloudCompare\CloudCompare-build --config Release` ausführen
+(`PLUGIN_STANDARD_QPLANE_RELATIONS=ON` muss gesetzt sein).
+
+**P1 (kritischster Punkt):** Wand/Boden-Szenario, "Trim both" an -- beide Flächen
+terminieren an der Linie, Behalten-Seiten entsprechen den Markern, sofort sichtbar ohne
+Zoom.
+
+**P2:** Dachsparren-Fall -- "Trim both" aus, Seitenfläche→Dachfläche: Dachfläche
+unangetastet, mehrere Seitenflächen nacheinander an derselben Dachfläche trimmen.
+
+**P3:** Verlängern -- zwei Flächen mit Lücke (Linie außerhalb beider): beide wachsen bis
+zur Linie.
+
+**P4:** Fehlklick-Schutz -- Behalten-Marker so setzen, dass die Fläche komplett
+verschwinden würde: Meldung, keine Änderung.
+
+**P5:** Ergebnis-Facet erneut an dritter Fläche trimmen.
+
+**P6:** Nach Trims "Compute Relations" + "Update Corners": alte Quellen bleiben draußen
+(Superseded), Facets nehmen teil, Kanten aus Trims fließen in die Ecken ein.
+
+**P7:** Hide-Checkboxen: Trim-ausgeblendete Quellen kehren durch Checkbox-Toggles NICHT
+zurück.
+
+**P8:** Regression: Pick Pair, Space-Toggle, ESC-Leiter, R9d-Schutz, Redraw-Verhalten
+(R9k).
+
+### Nächster Schritt
+1. **Johannes führt P1-P8 durch** (nach Schließen aller qCC-Instanzen + Neuinstallation),
+   meldet Befunde zurück.
+2. Bei Befunden: kleine Nachbesserungs-Tasks spezifizieren, nicht rückwirkend R9l/R10a/R10b
+   umschreiben.
+3. Danach: nächste Schritte laut `projectPlan.md` Abschnitt 5 "Später" (Export Richtung CAD,
+   RelationGraph-Persistenz, Treppenerkennung) -- noch nicht spezifiziert.
+
+---
+
+## Eintrag 2026-07-05 — Batch-Session: Schritt 0 + R9k + R10-V0
 
 ### Abnahmeergebnis R9k-Prüfliste (Johannes, Ausgangslage dieser Session)
 **P1-P4 bestanden.** B9 behoben (Eckpunkt erscheint nach "Update Corners" sofort, ohne

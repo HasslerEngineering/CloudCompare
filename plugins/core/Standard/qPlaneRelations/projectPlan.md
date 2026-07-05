@@ -1,6 +1,6 @@
 # Projektplan: qPlaneRelations für CloudCompare
 
-Stand: 2026-07-05 (R9k abgenommen, R10-V0 implementiert, R9l/R10a/R10b spezifiziert) · Ablageort im Repo: `plugins/core/Standard/qPlaneRelations/projectPlan.md`
+Stand: 2026-07-05 (R9k abgenommen, R9l/R10a/R10b implementiert und build-/testgrün, manuelle qCC-Validierung offen) · Ablageort im Repo: `plugins/core/Standard/qPlaneRelations/projectPlan.md`
 Übergreifende Arbeitsregeln und Build-Recipe: `AGENTS.md` im Repo-Root (gilt repo-weit).
 Schwesterprojekt: SeededPlanePlugin (eigene Doku im Repo-Root) — dessen bewährte Muster
 (CC-freie Kernklassen, Testsuite, Metadaten-Schema, Handoff-Disziplin) gelten hier als Vorbild.
@@ -708,7 +708,7 @@ Arbeitshypothese: gleiche Wurzel wie B9, erster Klick rechnet, zeichnet aber nic
   sofort.
 - Jeder Compute-/Update-Lauf erzeugt genau einen Konsolen-Logblock.
 
-### R9l — Diagnose-Logging zurückbauen
+### R9l — Diagnose-Logging zurückbauen — ✅ ERLEDIGT (2026-07-05, Build gruen, 32/32 Tests gruen)
 **Motivation:** B5 ist mit der R9k-Abnahme (2026-07-05) geschlossen (siehe R9k oben) — das
 für die Diagnose eingebaute Logging ist damit überflüssig.
 
@@ -786,7 +786,7 @@ direkt und ohne Nacharbeit (Punktverlust/-verfälschung) als `ccFacet::Create()`
 verwendet werden, inklusive des Randfalls "Schnitt erzeugt ein Dreieck". Plan B (Mesh +
 gruppierte Kontur-Polyline) ist **nicht** nötig.
 
-### R10a — Trimm-/Verlängerungsgeometrie in der RelationEngine (CC-frei)
+### R10a — Trimm-/Verlängerungsgeometrie in der RelationEngine (CC-frei) — ✅ ERLEDIGT (2026-07-05, 42/42 Tests gruen, Negativ-Nachweis erbracht)
 **Fachlicher Kern von R10.** Neue, eigenständig testbare Engine-Funktionalität; KEINE
 qCC_db-Abhängigkeit (Testsuite bleibt CC-frei).
 
@@ -829,7 +829,7 @@ qCC_db-Abhängigkeit (Testsuite bleibt CC-frei).
 
 **Akzeptanz:** Alle Bestandstests (32) + neue Tests grün.
 
-### R10b — Interaktiver Modus "Pick & Trim"
+### R10b — Interaktiver Modus "Pick & Trim" — ✅ ERLEDIGT (2026-07-05, Build gruen, 42/42 Tests gruen; manuelle qCC-Validierung P1-P8 ausstehend)
 **Verifikation zuerst:**
 - V13: Nachweisen, wie der bestehende Pick-Pair-Zustandsautomat (Anker, Highlight,
   Gummiband, ESC-Leiter, PickingHub-Listener) strukturiert ist und wie ein zweiter Modus
