@@ -27,7 +27,142 @@ Zwei Befunde:
   dafür die Klick-Diagnose ein (Logblock pro Slot-Eintritt), damit die nächste Abnahme
   zwischen "Slot erreicht, Redraw fehlte" und "echtes Klick-Schlucken" unterscheiden kann.
 
-*(Dieser Eintrag wird im Laufe der Session um die R9k-/R10-V0-Abschnitte ergänzt.)*
+### Erledigt (R9k + R10-V0)
+- **R9k:** V11/V12 zuerst verifiziert (siehe Befunde unten). Neuer zentraler
+  Abschluss-Helper `refreshResultsView()` (`m_app->redrawAll(false)`), aufgerufen am Ende
+  von `computeAndBuildResults()` UND `rebuildCornersFromExistingEdges()`, unabhängig davon,
+  ob der Results-Root neu erzeugt oder wiederverwendet wurde. Diagnose-Logging (Präfix
+  `"[PlaneRelations]"`, bewusst im Commit): laufender Zähler beim Eintritt in
+  `onComputeRequested()` (geloggt VOR dem `m_dialog`-Nullcheck) und Ergebniszahlen
+  (Relationen, Kanten, Ecken, Root neu/wiederverwendet) am Ende von
+  `computeAndBuildResults()`. Commit `2040ba18`.
+- **R10-V0:** Eigenständiges Experimental-Target `qPlaneRelationsFacetExperiment`
+  (Option `PLUGIN_STANDARD_QPLANE_RELATIONS_FACET_EXPERIMENT`, Default OFF, eigener
+  Ordner `experiments/`, verlinkt nur `QCC_DB_LIB`), drei Szenarien gegen
+  `ccFacet::Create()` gefahren. Ergebnis: **"Plan A Facet bestätigt"**, siehe
+  `projectPlan.md` Abschnitt "R10-Vorentscheidungen" für die Messwerte. Commit `9c0fce08`.
+
+### Automatisch validiert
+- `qPlaneRelations`-Release-Target nach R9k grün gebaut.
+- `qPlaneRelationsTests.exe` nach R9k erneut ausgeführt (Regressionscheck, R9k berührt die
+  `RelationEngine` nicht): weiterhin **32/32 grün**.
+- `qPlaneRelationsFacetExperiment`-Target manuell gebaut und ausgeführt (Konsolenausgabe
+  ausgewertet, siehe Befunde unten und `projectPlan.md`).
+
+### Nicht automatisch validiert
+- **Komplette manuelle qCC-Validierung von R9k steht aus** — siehe Prüfliste P1-P4 unten.
+  R10-V0 selbst braucht keine qCC-Validierung (reines Verifikationsexperiment, kein
+  Produktivcode, Ergebnis bereits in `projectPlan.md` festgehalten).
+- Kein `cmake --install` in dieser Session ausgeführt; Johannes muss vor der P1-P4-Abnahme
+  installieren (Build-Flag `PLUGIN_STANDARD_QPLANE_RELATIONS=ON` genügt für die Abnahme;
+  `PLUGIN_STANDARD_QPLANE_RELATIONS_FACET_EXPERIMENT` ist für die normale Nutzung
+  irrelevant und muss nicht gesetzt sein).
+
+### Befunde
+
+**V11 (Code-Nachweis, wer zeichnet nach `computeAndBuildResults()`/
+`rebuildCornersFromExistingEdges()` neu?):**
+- `attachResultsRoot()` ruft `m_app->addToDB(root)` mit **allen Default-Parametern**, darunter
+  `autoRedraw = true` (`ccMainAppInterface.h:107`) — dieser Pfad zeichnet also neu, aber
+  **ausschließlich**, wenn `attachResultsRoot()` überhaupt aufgerufen wird.
+- `computeAndBuildResults()` ruft `attachResultsRoot()` nur `if (isNewRoot)` — also nur beim
+  allerersten Lauf für einen gegebenen Scope (gemeinsamer Eltern-Knoten). Jeder Folgelauf
+  (Root existiert bereits) hängt neue Kanten/Eckpunkte nur per `root->addChild(edge)` bzw.
+  `root->addChild(cornerEntity)` an, **ohne** je `m_app->addToDB()` für die einzelnen
+  Kind-Entities aufzurufen (anders als z. B. SeededPlanePlugin, das jedes neue Kind einzeln
+  mit `addToDB(..., false,false,false,false)` einhängt) und ohne sonst irgendein Redraw.
+- `rebuildCornersFromExistingEdges()` (Update Corners) arbeitet **per Definition immer** auf
+  einem bereits existierenden Root (früher `return 0` via `if (!root)` in
+  `onUpdateCornersRequested()`, falls keiner gefunden wird) — dieser Pfad hat also **nie**
+  ein Redraw ausgelöst, exakt der B9-Befund.
+- `removeFromDB(child, true)` (Entfernen alter "auto"-Kinder vor dem Neuaufbau) wurde
+  geprüft: kein Seiteneffekt-Redraw ersichtlich (reine Baum-/Speicher-Operation in diesem
+  Aufrufmuster) — die Hypothese "removeFromDB zeichnet evtl. als Seiteneffekt" ist damit
+  widerlegt, nicht bestätigt.
+- **Fazit:** Die Hypothesen aus der Spec waren beide korrekt: "nur der isNewRoot-addToDB-Pfad
+  zeichnet" und "Root-Wiederverwendung/Update Corners zeichnen nicht" stimmen exakt mit dem
+  Code überein.
+
+**V12 (Repo-übliches Refresh-Muster):**
+`m_app->redrawAll(false)` ist in **derselben Klasse** bereits das etablierte Muster für einen
+Refresh nach einer programmatischen Szenen-Änderung — `hideObstructingClouds()`,
+`restoreObstructingClouds()`, `hidePlanarCandidates()`, `restorePlanarCandidates()` (alle
+R9e/R9g) rufen es bereits genauso auf. Kein Rätselraten nötig, kein neues Muster eingeführt;
+`refreshResultsView()` übernimmt exakt denselben Aufruf.
+
+**R10-V0-Ergebnis (Kurzfassung, Messwerte in `projectPlan.md`):**
+- Szenario 1 (exaktes konvexes 5-Eck, gekippte Ebene): Kontur behält alle 5 Punkte, jeder
+  Konturpunkt liegt ≤ 1.7e-7 vom nächsten Eingabepunkt entfernt (Reihenfolge rotiert/
+  gespiegelt, Punktmenge deckungsgleich). Normalenabweichung 0.0198° (Float-Rauschen).
+- Szenario 2 (±1e-6 Rauschen): Abweichung zum nächsten Originalpunkt bleibt in der
+  Größenordnung der Störung selbst (≤ 1.3e-6, keine Verstärkung); `RMS ≈ 1.0e-6` spiegelt
+  die Störamplitude korrekt.
+- Szenario 3 (Viereck → Dreieck): `Create()` liefert unverändert 3 Konturpunkte, kein
+  Absturz, keine Sonderbehandlung nötig.
+- **Nebenbefund:** `ccFacet::getSurface()` liefert in allen drei Szenarien `0.0` —
+  `m_surface` wird in `ccFacet.cpp` an keiner Stelle gesetzt (kein Setter im Header, kein
+  Zuweisungsort im `.cpp`). Toter Code, keine Regression, aber eine Falle für R10: Fläche
+  muss selbst berechnet werden (z. B. Shoelace über bekannte (u,v)-Koordinaten), nicht über
+  diesen Getter.
+- **Entscheidung: "Plan A Facet bestätigt."** Ein Halbebenen-Schnittpolygon kann direkt als
+  `ccFacet::Create()`-Eingabe dienen, inklusive des Dreiecks-Randfalls. Plan B (Mesh +
+  gruppierte Kontur-Polyline) ist nicht nötig.
+
+### Offen
+- **Komplette manuelle qCC-Abnahme von R9k** — Prüfliste P1-P4 unten, höchste Priorität
+  (insbesondere P1/P2 als direkter Nachweis, dass B9 behoben ist, und P3 als Diagnose für
+  den weiterhin unklaren B5-Fall).
+- R10 (Trimmen) selbst bleibt geparkt/unspezifiziert — R10-V0 liefert nur die
+  Entscheidungsgrundlage (Facet-Weg bestätigt), keine Umsetzung.
+- Diagnose-Logging (Präfix `"[PlaneRelations]"`) ist bewusst noch im Code — wird nach
+  bestandener P3-Abnahme in einem kleinen Folge-Task entfernt oder auf Debug-Level gestellt
+  (nicht in dieser Session, siehe Doc-Kommentar an `m_computeRequestCounter`).
+
+### Kompakte qCC-Prüfliste für Johannes
+
+Vorher: `cmake --install C:\AI\CloudCompare\CloudCompare-build --config Release` ausführen
+(`PLUGIN_STANDARD_QPLANE_RELATIONS=ON` muss beim Configure gesetzt sein).
+
+**P1 (kritischster Punkt):** Nur-manuell-Workflow wie zuletzt (drei Flächen, Pick Pair
+dreimal für die drei Kantenpaare, dann "Update Corners") → der Eckpunkt muss **SOFORT**
+erscheinen, ohne Zoom oder sonstige Viewport-Änderung.
+
+**P2:** "Compute Relations" zweimal hintereinander klicken (ohne Selektion zu ändern) →
+beide Läufe sind sofort sichtbar (auch der zweite, der den Root wiederverwendet); in der
+qCC-Konsole erscheint pro Klick genau **ein** Logblock (eine `[PlaneRelations]
+onComputeRequested() entry #N`-Zeile plus eine `[PlaneRelations] computeAndBuildResults()
+done: ...`-Zeile, `N` steigt bei jedem Klick um genau 1).
+
+**P3 (B5-Diagnose, bitte das Ergebnis exakt rückmelden):** Beide B5-Szenarien einzeln
+reproduzieren — (A) Dialog frisch öffnen, direkt "Compute Relations" klicken; (B) zuvor kurz
+in die 3D-Ansicht klicken/Fokus auf das GL-Fenster legen, dann "Compute Relations" klicken.
+In JEDEM der beiden Szenarien: **genau einmal** klicken (nicht zweimal!) und die
+qCC-Konsole prüfen:
+- **Fall A — der `[PlaneRelations] onComputeRequested() entry #N`-Logblock erscheint sofort
+  beim ersten Klick:** B5 war das Redraw-Problem und ist mit R9k miterledigt (Ergebnis
+  sollte jetzt auch direkt sichtbar sein, ohne zweiten Klick).
+- **Fall B — kein Logblock nach dem ersten Klick, erst nach einem zweiten:** echtes
+  Klick-Schlucken auf Fensterebene, unabhängig vom Redraw-Fix. Bitte exakt zurückmelden, in
+  welchem der beiden Szenarien (A, B oder beide) das auftritt — dann folgt gezieltes
+  Fenster-/Fokus-Debugging, keine weitere Spekulation vorab.
+
+**P4 (Regression):**
+- R9d-Replace-Schutz: interaktive Kanten überleben einen "Compute Relations"-Lauf
+  unverändert.
+- "Update Corners" lässt Kanten unangetastet (nur Eckpunkte werden ersetzt).
+- Beide Hide-Checkboxen ("Hide point clouds", "Hide planes") funktionieren wie zuvor.
+- Space-Toggle (R9i) startet/beendet den Pick-Pair-Modus weiterhin korrekt.
+- ESC-Leiter (Geste abbrechen vs. Modus beenden) weiterhin korrekt.
+
+### Nächster Schritt
+1. **Johannes führt P1-P4 durch**, meldet insbesondere das P3-Ergebnis (Fall A oder Fall B,
+   und in welchem der beiden Szenarien) möglichst präzise zurück.
+2. Bei Fall A (häufigster erwarteter Ausgang): kleiner Folge-Task, der das
+   Diagnose-Logging wieder entfernt/auf Debug-Level stellt.
+3. Bei Fall B: neuer, gezielter Task für Fenster-/Fokus-Debugging auf Basis der exakten
+   Rückmeldung, keine Spekulation vorab.
+4. Danach: R10 (Trimmen) auf Basis der jetzt getroffenen R10-Vorentscheidung
+   ("Plan A Facet bestätigt") neu spezifizieren — noch nicht begonnen.
 
 ---
 
