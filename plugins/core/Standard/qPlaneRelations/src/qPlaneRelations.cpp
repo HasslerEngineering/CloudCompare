@@ -390,6 +390,7 @@ void qPlaneRelations::doAction()
 		connect(m_dialog, &PlaneRelationsDialog::hidePointCloudsToggled, this, &qPlaneRelations::onHidePointCloudsToggled);
 		connect(m_dialog, &PlaneRelationsDialog::hidePlanesToggled, this, &qPlaneRelations::onHidePlanesToggled);
 		connect(m_dialog, &PlaneRelationsDialog::updateCornersRequested, this, &qPlaneRelations::onUpdateCornersRequested);
+		connect(m_dialog, &PlaneRelationsDialog::undoRequested, this, &qPlaneRelations::onUndoRequested);
 	}
 
 	// R9c: opening the dialog is passive -- no computation, no deletion of existing
@@ -800,6 +801,136 @@ void qPlaneRelations::refreshResultsView() const
 	if (m_app)
 	{
 		m_app->redrawAll(false);
+	}
+}
+
+// --- R11a (B15): undo for interactive actions ---------------------------------------------
+
+void qPlaneRelations::pushUndoEntry(UndoEntry entry)
+{
+	m_undoStack.push_back(std::move(entry));
+	updateUndoButtonState();
+}
+
+void qPlaneRelations::updateUndoButtonState()
+{
+	if (m_dialog)
+	{
+		// R11a Punkt 3: no undo while a gesture is in progress -- an anchor is set, but the
+		// action itself hasn't happened yet, so there's nothing new on the stack to worry
+		// about; disabling here is purely to avoid a confusing mid-gesture interaction.
+		m_dialog->setUndoEnabled(!m_undoStack.empty() && !m_hasAnchor);
+	}
+}
+
+namespace
+{
+	//! R11a/R10h: `candidate` is `root` itself, or a descendant of it (walks up via
+	//! getParent()). Used to find hide-tracking entries that reference a soon-to-be-removed
+	//! entity's composite children (mesh/contour), not just the entity itself.
+	bool isSelfOrDescendantOf(ccHObject* candidate, ccHObject* root)
+	{
+		for (ccHObject* node = candidate; node != nullptr; node = node->getParent())
+		{
+			if (node == root)
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+}
+
+void qPlaneRelations::purgeEntityFromTrackedState(ccHObject* entity)
+{
+	if (!entity)
+	{
+		return;
+	}
+
+	// V26 inventory (session-handoff.md R10h entry), applied: every raw ccHObject* this class
+	// holds that could reference `entity` or one of its composite children.
+	m_hiddenPlanesPreviousVisibility.erase(
+	    std::remove_if(m_hiddenPlanesPreviousVisibility.begin(), m_hiddenPlanesPreviousVisibility.end(),
+	                   [entity](const HiddenPlaneEntry& e) {
+	                       return isSelfOrDescendantOf(e.node, entity) || e.guard == entity;
+	                   }),
+	    m_hiddenPlanesPreviousVisibility.end());
+
+	m_hiddenCloudsPreviousVisibility.erase(
+	    std::remove_if(m_hiddenCloudsPreviousVisibility.begin(), m_hiddenCloudsPreviousVisibility.end(),
+	                   [entity](const std::pair<ccHObject*, bool>& e) {
+	                       return isSelfOrDescendantOf(e.first, entity);
+	                   }),
+	    m_hiddenCloudsPreviousVisibility.end());
+
+	// Defensive only: per the R11a spec, `entity` can never legitimately be the current
+	// anchor here (click 2 always resolves/ends the gesture via cancelCurrentGesture()
+	// before performTrim()/a future performCloseCorner() runs, and undo itself is disabled
+	// while a gesture is in progress) -- but guard against a dangling m_anchorEntity anyway.
+	if (m_anchorEntity && isSelfOrDescendantOf(m_anchorEntity, entity))
+	{
+		m_anchorEntity = nullptr;
+		m_hasAnchor = false;
+	}
+}
+
+void qPlaneRelations::onUndoRequested()
+{
+	if (m_undoStack.empty() || m_hasAnchor || !m_app)
+	{
+		return;
+	}
+
+	UndoEntry entry = m_undoStack.back();
+	m_undoStack.pop_back();
+	updateUndoButtonState();
+
+	ccHObject* dbRoot = m_app->dbRootObject();
+
+	int skipped = 0;
+	for (unsigned uid : entry.createdEntityUids)
+	{
+		ccHObject* created = dbRoot ? dbRoot->find(uid) : nullptr;
+		if (!created)
+		{
+			++skipped; // V28: already gone (user deleted it manually) -- nothing to undo here
+			continue;
+		}
+		purgeEntityFromTrackedState(created);
+		m_app->removeFromDB(created, true);
+	}
+
+	for (unsigned uid : entry.supersededSourceUids)
+	{
+		ccHObject* source = dbRoot ? dbRoot->find(uid) : nullptr;
+		if (!source)
+		{
+			++skipped;
+			continue;
+		}
+		source->removeMetaData(kMetaSuperseded);
+		// R11a spec: a superseded source was always visible at the moment it was picked --
+		// unconditionally restore to visible, via the same R10g/R10h composite-node helper
+		// (collectVisibilityRelevantNodes()) used to hide it in the first place.
+		std::vector<ccHObject*> nodes;
+		collectVisibilityRelevantNodes(source, nodes);
+		for (ccHObject* node : nodes)
+		{
+			node->setVisible(true);
+		}
+	}
+
+	refreshResultsView();
+
+	QString message = tr("Undo: %1 reverted.").arg(entry.description);
+	if (skipped > 0)
+	{
+		message += tr(" (%1 object(s) already gone, skipped.)").arg(skipped);
+	}
+	if (m_dialog)
+	{
+		m_dialog->setStatusMessage(message);
 	}
 }
 
@@ -1265,6 +1396,7 @@ void qPlaneRelations::startInteractiveMode(bool trimMode)
 	m_anchorEntity = nullptr;
 	m_isTrimMode = trimMode;
 	m_interactiveModeActive = true;
+	updateUndoButtonState();
 
 	if (m_dialog)
 	{
@@ -1524,6 +1656,7 @@ void qPlaneRelations::cancelCurrentGesture()
 	}
 	m_anchorEntity = nullptr;
 	m_hasAnchor = false;
+	updateUndoButtonState();
 	showOverlay(false);
 	if (m_interactiveWindow)
 	{
@@ -1536,6 +1669,7 @@ void qPlaneRelations::setAnchor(ccHObject* entity, const CCVector3& point3D)
 	m_anchorEntity = entity;
 	m_anchorPoint3D = point3D;
 	m_hasAnchor = true;
+	updateUndoButtonState();
 	setPlanarHighlight(entity, ccColor::Rgb(255, 200, 0)); // Farbe A
 }
 
@@ -1743,6 +1877,10 @@ void qPlaneRelations::onDialogClosingWhileActive()
 		m_dialog->setHidePointCloudsChecked(false);
 		m_dialog->setHidePlanesChecked(false);
 	}
+	// R11a Punkt 3: the undo stack is scoped to one dialog session, same lifecycle as the
+	// Hide-checkboxes' remembered state above -- cleared on every dialog close.
+	m_undoStack.clear();
+	updateUndoButtonState();
 }
 
 void qPlaneRelations::onInteractiveMouseMoved(int x, int y, Qt::MouseButtons buttons)
@@ -1910,6 +2048,13 @@ void qPlaneRelations::onItemPicked(const ccPickingListener::PickedItem& pickedIt
 		if (edge && interactiveGroup)
 		{
 			interactiveGroup->addChild(edge);
+
+			// R11a (B15): a Pick Pair edge creates nothing else and supersedes no source --
+			// undo is simply "remove this edge".
+			UndoEntry undoEntry;
+			undoEntry.description = tr("Pick Pair edge '%1'").arg(edge->getName());
+			undoEntry.createdEntityUids = { edge->getUniqueID() };
+			pushUndoEntry(std::move(undoEntry));
 		}
 
 		if (m_dialog)
@@ -2075,6 +2220,7 @@ void qPlaneRelations::performTrim(ccHObject* targetEntity, const CCVector3& targ
 	}
 
 	bool edgeCreated = false;
+	unsigned createdEdgeUid = 0;
 	if (!hasExistingEdgeForPair(root, uidTarget, uidCutter))
 	{
 		PlaneRelation relation;
@@ -2109,7 +2255,35 @@ void qPlaneRelations::performTrim(ccHObject* targetEntity, const CCVector3& targ
 		{
 			interactiveGroup->addChild(edge);
 			edgeCreated = true;
+			createdEdgeUid = edge->getUniqueID();
 		}
+	}
+
+	// R11a (B15): one undo entry per completed trim -- the created facet(s) and (if new) the
+	// contact edge are removed on undo; the superseded source(s) are un-hidden and
+	// un-tagged. If the contact edge already existed (edgeCreated == false, e.g. re-trimming
+	// one side of a pair that was already connected), it is NOT included -- undo must not
+	// remove an edge this particular trim didn't create.
+	{
+		UndoEntry undoEntry;
+		undoEntry.description = trimBoth
+		    ? tr("trim of '%1'/'%2'").arg(targetEntity->getName(), cutterEntity->getName())
+		    : tr("trim of '%1'").arg(targetEntity->getName());
+		undoEntry.createdEntityUids.push_back(uidTarget);
+		if (trimBoth)
+		{
+			undoEntry.createdEntityUids.push_back(uidCutter);
+		}
+		if (edgeCreated)
+		{
+			undoEntry.createdEntityUids.push_back(createdEdgeUid);
+		}
+		undoEntry.supersededSourceUids.push_back(targetEntity->getUniqueID());
+		if (trimBoth)
+		{
+			undoEntry.supersededSourceUids.push_back(cutterEntity->getUniqueID());
+		}
+		pushUndoEntry(std::move(undoEntry));
 	}
 
 	refreshResultsView();

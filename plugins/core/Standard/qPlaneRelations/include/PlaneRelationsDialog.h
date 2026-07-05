@@ -65,6 +65,11 @@ public:
 	//! e.g. dialog close).
 	void setHidePlanesChecked(bool checked);
 
+	//! R11a (B15): enables/disables both the "Undo" button and the Ctrl+Z shortcut's effect
+	//! (the shortcut slot itself checks this rather than disabling the QShortcut, matching
+	//! the Space/Pick-Pair pattern).
+	void setUndoEnabled(bool enabled);
+
 signals:
 	void computeRequested();
 	//! R9h: "Update Corners" button clicked.
@@ -85,6 +90,9 @@ signals:
 	//! interactive mode's lifecycle (stays in effect through ESC/mode-end -- only an
 	//! explicit uncheck or closing the dialog restores visibility, see B6/R9g spec).
 	void hidePlanesToggled(bool checked);
+	//! R11a (B15): "Undo" button clicked, or Ctrl+Z pressed (same code path, see
+	//! onUndoShortcutActivated()).
+	void undoRequested();
 
 protected:
 	//! R9: the dialog may be closed while the interactive mode is active -- make sure the
@@ -103,6 +111,12 @@ private slots:
 	//! session-handoff.md for why an application-scoped QShortcut was chosen over an
 	//! eventFilter on the GL widget.
 	void onSpaceShortcutActivated();
+	//! R11a/V27: application-wide Ctrl+Z (confirmed unused elsewhere in qCC/libs, see
+	//! session-handoff.md V27 -- free to bind, no shortcut collision to avoid). Same
+	//! focus/visibility guards as onSpaceShortcutActivated(); additionally checks
+	//! m_undoButton->isEnabled() (set via setUndoEnabled()) so the shortcut and the button
+	//! always agree on whether Undo is currently possible.
+	void onUndoShortcutActivated();
 
 private:
 	QDoubleSpinBox* m_proximityGateSpin;
@@ -118,6 +132,7 @@ private:
 	QPushButton* m_updateCornersButton;
 	QPushButton* m_pickPairButton;
 	QPushButton* m_pickTrimButton;
+	QPushButton* m_undoButton;
 	QTableWidget* m_table;
 	QLabel* m_statusLabel;
 };

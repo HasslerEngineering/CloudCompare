@@ -79,6 +79,11 @@ protected slots:
 	//! lifecycle (see PlaneRelationsDialog::hidePlanesToggled doc comment).
 	void onHidePlanesToggled(bool checked);
 
+	//! R11a (B15): "Undo"/Ctrl+Z -- reverts the most recent interactive action (Pick & Trim,
+	//! Pick Pair edge). No-op (button/shortcut both disabled, see updateUndoButtonState())
+	//! while the stack is empty or a gesture is in progress.
+	void onUndoRequested();
+
 private:
 	void doAction();
 	//! Collects the current selection, runs the RelationEngine and (re-)builds the
@@ -147,6 +152,41 @@ private:
 	//! applied).
 	void performTrim(ccHObject* targetEntity, const CCVector3& targetKeepPoint,
 	                 ccHObject* cutterEntity, const CCVector3& cutterKeepPoint, bool trimBoth);
+
+	// --- R11a (B15): undo for interactive actions -----------------------------------------
+
+	//! R11a/V28: one reversible interactive action (Pick & Trim, Pick Pair edge, R11b Close
+	//! Corner). Stores UniqueIDs only, never raw pointers -- resolved on demand via
+	//! m_app->dbRootObject()->find(uid) at undo time (V28 finding: ccHObject::find() does
+	//! exactly this, recursively). Order of the two lists doesn't matter for undo (created
+	//! entities are removed, superseded sources are restored, independently of each other).
+	struct UndoEntry
+	{
+		QString description;
+		//! Entities this action created (facets, contact/Pick-Pair edges) -- removed on undo.
+		std::vector<unsigned> createdEntityUids;
+		//! Entities this action superseded (hidden + Superseded-tagged) -- tag cleared and
+		//! visibility unconditionally restored to true on undo (a source was always visible
+		//! at the moment it was picked, see R11a spec -- no separate "previous visibility"
+		//! bookkeeping needed here, unlike the Hide-checkboxes' merklisten).
+		std::vector<unsigned> supersededSourceUids;
+	};
+	//! Pushes `entry` and refreshes the Undo button's enabled state.
+	void pushUndoEntry(UndoEntry entry);
+	//! R11a Punkt 3: enabled iff the stack is non-empty AND no gesture is currently in
+	//! progress (m_hasAnchor) -- called after every push/pop and every m_hasAnchor change.
+	void updateUndoButtonState();
+	//! R10h/V26-derived: before an entity is actually removed (by undo, or any future caller),
+	//! purges every raw ccHObject* this class holds that refers to `entity` or one of its
+	//! descendants -- m_hiddenPlanesPreviousVisibility (node AND guard fields),
+	//! m_hiddenCloudsPreviousVisibility, and (defensively; see R11a spec Punkt 2a) the current
+	//! anchor/corner-anchor state. Without this, a later restore/highlight call would
+	//! dereference a dangling pointer.
+	void purgeEntityFromTrackedState(ccHObject* entity);
+
+	//! R11a: LIFO stack of reversible interactive actions. Unbounded depth (entries are a
+	//! handful of unsigned ints each) -- cleared on dialog close (onDialogClosingWhileActive()).
+	std::vector<UndoEntry> m_undoStack;
 
 	//! R8: lowest common ancestor of `entities` in the DB tree (walks each entity's
 	//! getParent() chain up to the DB root and intersects them from the root side).

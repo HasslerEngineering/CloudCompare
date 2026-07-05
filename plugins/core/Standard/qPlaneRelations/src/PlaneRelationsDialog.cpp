@@ -76,6 +76,7 @@ PlaneRelationsDialog::PlaneRelationsDialog(QWidget* parent)
 	, m_updateCornersButton(new QPushButton(tr("Update Corners"), this))
 	, m_pickPairButton(new QPushButton(tr("Pick Pair (Esc)"), this))
 	, m_pickTrimButton(new QPushButton(tr("Pick & Trim (Esc)"), this))
+	, m_undoButton(new QPushButton(tr("Undo (Ctrl+Z)"), this))
 	, m_table(new QTableWidget(this))
 	, m_statusLabel(new QLabel(this))
 {
@@ -83,6 +84,8 @@ PlaneRelationsDialog::PlaneRelationsDialog(QWidget* parent)
 	m_extendEdgesCheck->setChecked(true);
 	// R10b: "Trim both" default ON per projectPlan.md R10-Vorentscheidungen.
 	m_trimBothCheck->setChecked(true);
+	// R11a: nothing to undo yet when the dialog first opens.
+	m_undoButton->setEnabled(false);
 
 	QFormLayout* paramLayout = new QFormLayout();
 	paramLayout->addRow(tr("Proximity gate"), m_proximityGateSpin);
@@ -98,6 +101,7 @@ PlaneRelationsDialog::PlaneRelationsDialog(QWidget* parent)
 	buttonLayout->addWidget(m_trimBothCheck);
 	buttonLayout->addWidget(m_hidePointCloudsCheck);
 	buttonLayout->addWidget(m_hidePlanesCheck);
+	buttonLayout->addWidget(m_undoButton);
 	buttonLayout->addStretch();
 	buttonLayout->addWidget(m_updateCornersButton);
 	buttonLayout->addWidget(m_computeButton);
@@ -123,6 +127,7 @@ PlaneRelationsDialog::PlaneRelationsDialog(QWidget* parent)
 	connect(m_pickTrimButton, &QPushButton::clicked, this, &PlaneRelationsDialog::pickTrimButtonClicked);
 	connect(m_hidePointCloudsCheck, &QCheckBox::toggled, this, &PlaneRelationsDialog::hidePointCloudsToggled);
 	connect(m_hidePlanesCheck, &QCheckBox::toggled, this, &PlaneRelationsDialog::hidePlanesToggled);
+	connect(m_undoButton, &QPushButton::clicked, this, &PlaneRelationsDialog::undoRequested);
 
 	// R9i/B8: Space toggles Pick Pair mode, application-wide (Qt::ApplicationShortcut) so it
 	// fires whether the GL view or this dialog currently has OS focus -- see V9/V10 in
@@ -131,6 +136,12 @@ PlaneRelationsDialog::PlaneRelationsDialog(QWidget* parent)
 	QShortcut* pickPairSpaceShortcut = new QShortcut(QKeySequence(Qt::Key_Space), this);
 	pickPairSpaceShortcut->setContext(Qt::ApplicationShortcut);
 	connect(pickPairSpaceShortcut, &QShortcut::activated, this, &PlaneRelationsDialog::onSpaceShortcutActivated);
+
+	// R11a/V27: Ctrl+Z, same application-wide pattern -- confirmed unused elsewhere in
+	// qCC/libs (session-handoff.md V27), so no shortcut collision to avoid.
+	QShortcut* undoShortcut = new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_Z), this);
+	undoShortcut->setContext(Qt::ApplicationShortcut);
+	connect(undoShortcut, &QShortcut::activated, this, &PlaneRelationsDialog::onUndoShortcutActivated);
 
 	// R9c: the dialog opens passively (no auto-compute) -- make that explicit instead of
 	// showing a blank status line.
@@ -169,6 +180,11 @@ void PlaneRelationsDialog::setHidePlanesChecked(bool checked)
 {
 	const QSignalBlocker blocker(m_hidePlanesCheck);
 	m_hidePlanesCheck->setChecked(checked);
+}
+
+void PlaneRelationsDialog::setUndoEnabled(bool enabled)
+{
+	m_undoButton->setEnabled(enabled);
 }
 
 void PlaneRelationsDialog::closeEvent(QCloseEvent* event)
@@ -216,6 +232,25 @@ void PlaneRelationsDialog::onSpaceShortcutActivated()
 
 	// Same code path as the "Pick Pair" button itself (R9i requirement 1).
 	emit pickPairButtonClicked();
+}
+
+void PlaneRelationsDialog::onUndoShortcutActivated()
+{
+	if (!isVisible() || !m_undoButton->isEnabled())
+	{
+		return;
+	}
+
+	QWidget* focused = QApplication::focusWidget();
+	const bool blockedByInputWidget = focused
+	    && (qobject_cast<QAbstractSpinBox*>(focused) || qobject_cast<QLineEdit*>(focused)
+	        || focused == m_table || m_table->isAncestorOf(focused));
+	if (blockedByInputWidget)
+	{
+		return;
+	}
+
+	emit undoRequested();
 }
 
 RelationParams PlaneRelationsDialog::relationParams() const

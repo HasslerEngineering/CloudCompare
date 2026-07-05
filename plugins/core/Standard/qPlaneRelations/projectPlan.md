@@ -1067,6 +1067,87 @@ Kantenauflösungen über mehr als einen Trim-Hop hinweg bricht. Backlog-Kandidat
 spätere Session: Provenienzkette (nicht nur der unmittelbare Vorgänger) vor dem Löschen auf
 den Nachfolger flachklopfen, dann erst löschen.
 
+### R11a — Undo für interaktive Aktionen (B15) — ✅ ERLEDIGT (2026-07-05, Build gruen, 43/43 Tests gruen; manuelle qCC-Validierung zusammen mit R11b offen)
+**Verifikation zuerst:**
+- V27: prüfen, ob Ctrl+Z in qCC bereits belegt ist (MainWindow-Actions/Shortcuts
+  durchsuchen). Falls belegt: nur Button, keine Tastenkombination — NICHT umbelegen.
+  Falls frei: `QShortcut` nach dem R9i-Muster (AGENTS.md-Fakt), gleiche
+  Eingabe-Widget-Guards.
+- V28: nachweisen, wie eine Entity zur Laufzeit über ihre UniqueID wieder aufgefunden
+  wird (`ccHObject::find()` ab `dbRootObject()` o. ä.) — Undo-Einträge speichern UIDs,
+  keine Rohzeiger (V26-Lehre aus R10h).
+
+**Umsetzung:**
+1. Plugin-interner Undo-Stack (LIFO). Ein Eintrag pro abgeschlossener interaktiver
+   Aktion: Pick & Trim (UIDs der erzeugten Entities, 1-2 Facets + ggf. Kontaktkante, plus
+   UIDs der superseded Quellen); Pick Pair (UID der erzeugten Kante).
+2. Undo (Button "Undo", enabled nur bei nicht-leerem Stack; plus Shortcut gemäß V27):
+   erzeugte Entities über UID auflösen und per `removeFromDB()` entfernen (VORHER Einträge
+   dieser Objekte/ihrer Komposit-Kinder aus den Hide-Merklisten entfernen, V26-Inventar als
+   Checkliste); superseded Quellen: Superseded-Tag entfernen, Sichtbarkeit über
+   `collectVisibilityRelevantNodes()` wiederherstellen (Quellen waren vor dem Trim sichtbar
+   — sie wurden gepickt); nicht mehr auflösbare UIDs überspringen (Statushinweis, Rest des
+   Eintrags trotzdem ausführen); `refreshResultsView()` am Ende.
+3. Stack-Hygiene: kein Undo während einer laufenden Geste (Button disabled, sobald ein
+   Anker gesetzt ist). Stack wird beim Schließen des Dialogs geleert. Stacktiefe
+   unbegrenzt (Einträge sind winzig).
+4. Statuszeile meldet, was rückgängig gemacht wurde.
+
+**Akzeptanz:** Trim → Undo: Facets+Kante weg, Quellen sichtbar und wieder
+trimmbar/pickbar, Hide-Checkboxen funktionieren danach normal. Trim A, Trim B → Undo,
+Undo: exakt umgekehrte Reihenfolge, Endzustand wie vor beiden Trims. Pick-Pair-Kante →
+Undo: Kante weg. Undo bei zwischenzeitlich manuell gelöschtem Facet: Statushinweis, kein
+Absturz, Rest wird zurückgenommen.
+
+### R11b — Modus "Close Corner" (drei Flächen, Ecke schließen, B16)
+**Verifikation zuerst:**
+- V29: am bestehenden Zustandsautomaten nachweisen, wie die Zwei-Klick-Geste auf drei
+  Klicks erweiterbar ist (Anker-Liste statt Einzel-Anker? Overlay-/Gummiband-Handling je
+  Anker?) — minimalinvasive Struktur wählen und belegen. Markierung aller bereits
+  geklickten Flächen (`setPlanarHighlight()`, R10g-Helper) ist Pflicht; Gummiband
+  mindestens vom letzten Anker zur Maus, volle Dreiecks-Visualisierung nur, falls ohne
+  neue Mechanik machbar (Befund dokumentieren, nicht erzwingen).
+
+**Umsetzung:**
+1. Neuer Button "Close Corner" + Checkbox "Trim all" (Default AN). Gegenseitiger
+   Ausschluss mit Pick Pair und Pick & Trim (bestehendes Muster). Space bleibt exklusiv
+   Pick Pair.
+2. Geste: drei Klicks auf drei VERSCHIEDENE planare Flächen (Doppel-Pick derselben
+   Entity: Statushinweis, Klick zählt nicht). Jeder Klickpunkt wird als Behalten-Punkt
+   seiner Fläche gespeichert. ESC bricht die gesamte Geste ab (alle Anker), zweites ESC
+   beendet den Modus — bestehende ESC-Leiter-Semantik.
+3. Nach Klick 3 SOFORT (kein Zwischendialog):
+   a) Degeneriertheits-Vorprüfung: paarweise Parallel-Gates (bestehende Toleranz);
+      Drei-Ebenen-Eckpunkt über die bestehende Eck-Mathematik (Cramer-Pfad) — schlägt
+      eines fehl: Statusmeldung, KEINE Szenenänderung, Geste endet.
+   b) Für Fläche 1 und 2 (immer) sowie Fläche 3 (nur bei "Trim all"): zwei verkettete
+      `trimConvexPolygon()`-Aufrufe aus der ORIGINAL-Geometrie der Fläche — gegen die
+      beiden anderen Ebenen, Behalten-Seite beide Male aus dem eigenen Klickpunkt. Jeder
+      Nicht-Success-Status → atomarer Abbruch der GESAMTEN Operation (keine
+      Teilergebnisse), Statusmeldung mit Flächenname und Grund.
+   c) Ergebnis-Facets wie bei Pick & Trim (`ccFacet::Create()` + `ensureFacetPolygonMesh()`
+      + Display + Supersession via R10h-Pfad, Geschwister-Platzierung,
+      Provenienz-Metadaten).
+   d) Kanten: für jedes der drei Paare, das noch keine Kante hat (UniqueID-Prüfung inkl.
+      R10f-Redirects), interaktive Kante entlang des vereinigten Kontaktsegments erzeugen
+      (bestehende Bausteine `unionSegmentOnLine()`/`createEdgeEntity()`). Bei "Trim all"
+      AUS für Paare mit Fläche 3: Kontaktsegment der getrimmten Fläche verwenden.
+   e) Eckpunkt: über die bestehende Eck-Stufe (`rebuildCornersFromExistingEdges()`-Pfad
+      oder dessen Kern) — Source="auto", deterministisch ersetzbar, KEIN handgesetzter
+      Sonder-Eckpunkt.
+   f) Ein Undo-Stack-Eintrag für die GESAMTE Corner-Operation (alle Facets, alle neuen
+      Kanten) — ein Undo stellt den Zustand vor Klick 3 wieder her (R11a-Infrastruktur).
+4. Engine-Test (CC-frei) ergänzen: drei paarweise orthogonale Ebenen-Polygone, je Polygon
+   zwei verkettete Trims → jedes Ergebnis enthält den gemeinsamen Eckpunkt auf seinem Rand
+   (innerhalb Toleranz), alle konvex. Plus ein Fall mit quasi-parallelen Ebenen → sauberer
+   Abbruchgrund.
+
+**Akzeptanz:** Engine-Tests grün (Bestand + neue). qCC: Raumecke (Wand/Wand/Boden),
+"Trim all" an → alle drei Flächen terminieren an der Ecke, geschlossenes Bild, drei
+Kanten + ein Eckpunkt, ein Undo nimmt alles zurück. "Trim all" aus, Klick 3 = Dachfläche
+→ Seitenflächen schließen an Dach UND aneinander, Dachfläche unangetastet. Fehlerfälle
+(parallele Ebenen, Doppel-Pick) ohne Szenenänderung.
+
 ### Backlog
 - "Opaque facets"-Option (Facets ohne Stippling/Transparenz rendern) — kosmetisch,
   kein Blocker (Beobachtung aus der R10d-Abnahme).

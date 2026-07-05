@@ -7,6 +7,107 @@ Befunde-Abschnitte sind das wichtigste Signal für die Planungsebene.
 
 ---
 
+## Eintrag 2026-07-05 — Abnahmeergebnis R10h (Johannes) + Befunde B15/B16, Kickoff R11a/R11b
+
+### Abnahmeergebnis R10h-Prüfliste (Johannes)
+**Komplette Prüfliste P1-P5 bestanden.** B12 vollständig geschlossen -- Ketten-Trims sind
+jetzt sofort sichtbar korrekt, superseded Quellen bleiben (ausgeblendet) erhalten.
+
+Zwei neue Wünsche aus derselben Abnahme:
+
+**B15:** Undo für interaktive Aktionen (Trims, Pick-Pair-Kanten) -- aktuell kein Weg,
+einen einzelnen interaktiven Schritt gezielt zurückzunehmen außer manuellem Aufräumen im
+DB-Baum. Siehe R11a unten.
+
+**B16:** Ecken bleiben nach paarweisen Trims offen -- eine Fläche wird durch Pick & Trim
+immer nur bis zu EINER Schnittlinie verlängert/getrimmt, eine echte Raumecke (drei
+Flächen) bleibt daher unvollständig geschlossen, bis alle drei Paare einzeln getrimmt
+wurden (und selbst dann ohne Garantie auf denselben Eckpunkt). Gewünscht: ein
+Drei-Flächen-Modus, der eine Ecke in einem Zug vollständig schließt. Siehe R11b unten.
+
+### Nächster Schritt
+R11a → R11b gemäß Kickoff-Prompt, je ein Commit, Reihenfolge verbindlich.
+
+---
+
+## Eintrag 2026-07-05 — Einzeltask-Session: R11a (Undo für interaktive Aktionen, B15)
+
+### V27 (Shortcut-Kollision)
+`grep` über `qCC/` und `libs/` nach `Key_Z`, `QKeySequence::Undo`, `actionUndo`: **keine
+Treffer** -- Ctrl+Z ist repo-weit unbenutzt. Frei zum Binden, kein Umbelegungsrisiko.
+Ctrl+Z-`QShortcut` nach dem R9i-Muster umgesetzt (`Qt::ApplicationShortcut`-Kontext,
+dieselben Eingabe-Widget-Guards wie `onSpaceShortcutActivated()`), siehe
+`PlaneRelationsDialog::onUndoShortcutActivated()`.
+
+### V28 (UID-Auflösung zur Laufzeit)
+`ccHObject::find(unsigned uniqueID) const` (`libs/qCC_db/include/ccHObject.h:166`,
+Implementierung `ccHObject.cpp:445-460`) sucht rekursiv ab `this` (Eigenprüfung zuerst,
+dann alle Kinder) und liefert `nullptr`, wenn nichts gefunden wird. Aufgerufen als
+`m_app->dbRootObject()->find(uid)` -- deckt den gesamten DB-Baum ab, unabhängig davon,
+unter welchem Parent eine Entity inzwischen hängt. Undo-Einträge speichern also
+ausschließlich `unsigned`-UIDs (nie `ccHObject*`), exakt die V26-Lehre aus dem
+R10h-Eintrag angewendet.
+
+### Umsetzung
+1. `qPlaneRelations::UndoEntry` (privates Nested-Struct, `qPlaneRelations.h`):
+   `description`, `createdEntityUids` (entfernt bei Undo), `supersededSourceUids`
+   (Superseded-Tag entfernt + Sichtbarkeit wiederhergestellt bei Undo). `m_undoStack`
+   (`std::vector<UndoEntry>`, LIFO, unbegrenzte Tiefe).
+2. `pushUndoEntry()`/`updateUndoButtonState()`: Button (`PlaneRelationsDialog::
+   m_undoButton`, "Undo (Ctrl+Z)") enabled genau dann, wenn der Stack nicht leer UND kein
+   Anker gesetzt ist (`!m_hasAnchor`) -- `updateUndoButtonState()` wird nach jedem
+   Push/Pop UND an jeder `m_hasAnchor`-Änderungsstelle aufgerufen
+   (`startInteractiveMode()`, `setAnchor()`, `cancelCurrentGesture()`).
+3. `purgeEntityFromTrackedState(ccHObject* entity)`: neuer Helper, wendet das
+   V26-Inventar aus dem R10h-Eintrag tatsächlich an -- entfernt aus
+   `m_hiddenPlanesPreviousVisibility` jeden Eintrag, dessen `node` ODER `guard`
+   `entity` oder einer seiner Nachfahren ist (`isSelfOrDescendantOf()`, neuer Helper:
+   läuft von `node`/`guard` über `getParent()` nach oben), aus
+   `m_hiddenCloudsPreviousVisibility` analog, und setzt defensiv `m_anchorEntity`/
+   `m_hasAnchor` zurück, falls der Anker zufällig `entity` referenzieren sollte (laut
+   Spec praktisch unerreichbar, da Klick 2 die Geste immer vor `performTrim()` beendet --
+   trotzdem abgesichert, kein stillschweigendes Vertrauen auf diese Invariante).
+   Aufgerufen VOR jedem `removeFromDB()` in `onUndoRequested()`.
+4. `onUndoRequested()`: Stack-Pop, dann für jede `createdEntityUids`-UID:
+   `dbRootObject()->find(uid)` -- nicht mehr auflösbar (nutzerseits manuell gelöscht) →
+   zählen, überspringen (Rest des Eintrags läuft trotzdem weiter); sonst
+   `purgeEntityFromTrackedState()` dann `removeFromDB(obj, true)`. Für jede
+   `supersededSourceUids`-UID analog: `removeMetaData(kMetaSuperseded)`, dann
+   `collectVisibilityRelevantNodes()` (R10g/R10h-Helper) + `setVisible(true)` auf jedem
+   Knoten -- unconditional auf sichtbar, nicht auf einen gemerkten Vorzustand (Spec:
+   Quellen waren beim Picken immer sichtbar). `refreshResultsView()` am Ende, Statuszeile
+   nennt die `description` des Eintrags plus ggf. die Zahl übersprungener (bereits
+   gelöschter) Objekte.
+5. Push-Stellen: `onItemPicked()`s Pick-Pair-Erfolgspfad (ein Eintrag,
+   `createdEntityUids = { edge-UID }`, kein superseded); `performTrim()` (ein Eintrag pro
+   abgeschlossenem Trim, `createdEntityUids` = Zielfacette + ggf. Schneidfacette + ggf.
+   neu erzeugte Kontaktkante -- NICHT enthalten, wenn die Kante schon vorher existierte,
+   sonst würde Undo eine fremde Kante entfernen; `supersededSourceUids` = Ziel- und ggf.
+   Schneid-Quelle).
+6. Stack-Hygiene: `onDialogClosingWhileActive()` leert `m_undoStack` und ruft
+   `updateUndoButtonState()` -- der Stack ist an die Dialog-Sitzung gebunden, wie die
+   Hide-Merklisten.
+
+### Erledigt
+- **R11a:** `UndoEntry`/`m_undoStack`, `pushUndoEntry()`/`updateUndoButtonState()`/
+  `purgeEntityFromTrackedState()`/`onUndoRequested()` (`qPlaneRelations.h/.cpp`);
+  `m_undoButton` + `undoRequested`-Signal + Ctrl+Z-`QShortcut` (`PlaneRelationsDialog.h/.cpp`).
+  Push-Stellen in Pick Pair und Pick & Trim verdrahtet. Build grün, 43/43 Engine-Tests
+  grün (Engine unberührt -- R11a ist reine qCC_db-/UI-Logik).
+
+### Automatisch validiert
+- `qPlaneRelations`-Release-Target grün gebaut.
+- `qPlaneRelationsTests.exe`: 43/43 grün (unverändert).
+
+### Nicht automatisch validiert
+- Komplette manuelle qCC-Validierung von R11a steht aus -- wird zusammen mit R11b
+  geprüft (siehe Prüfliste am Ende des R11b-Eintrags, P3 ist der direkte Undo-Ketten-Nachweis).
+
+### Nächster Schritt
+R11b (Close Corner) gemäß Kickoff-Prompt.
+
+---
+
 ## Eintrag 2026-07-05 — Einzeltask-Session: R10h (B12 GEKLÄRT — Supersession-Hide-Lücke)
 
 ### B12: GEKLÄRT (Live-Diagnose Johannes, performTrim()-Logzeilen aus R10e)
