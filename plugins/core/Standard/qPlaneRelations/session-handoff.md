@@ -7,6 +7,97 @@ Befunde-Abschnitte sind das wichtigste Signal für die Planungsebene.
 
 ---
 
+## Eintrag 2026-07-06 — Batch-Session: R11c/R11d/R11e (B17/B18/B19)
+
+### V30 (Engine-Test, B17-Reproduktion, siehe `RelationEngine_CloseCorner_ObliquePlanes_ChainedTrimAloneMissesCorner`)
+Die bestehende R11b-Testfixture (drei mutuell orthogonale, achsenparallele Ebenen durch den
+Ursprung) erreicht den gemeinsamen Eckpunkt IMMER "geschenkt": jede paarweise Schnittlinie
+liegt exakt auf einer Koordinatenachse, und der Verlängern-Zweig pinnt die neue Kante beim
+ERSTEN Trim bereits exakt auf den Wert, den der ZWEITE Trim braucht -- eine Struktureigenschaft
+dieser speziellen Fixture, kein allgemeiner Beweis. Reproduktion brauchte generische (nicht
+achsenparallele) Ebenen; per Konstruktion muss die Offset-Richtung jedes Testpolygons einen
+signifikanten Anteil entlang BEIDER Schnittlinien-Richtungen haben (Winkelhalbierende der
+beiden Schnittlinien-Richtungen, nicht z. B. die Summe der Cutter-Normalen -- Letzteres landete
+empirisch wiederholt zufällig exakt auf einer der beiden Linien, was den Bug nicht reproduzierte).
+Mit dieser Konstruktion: alle drei Flächen erreichen den Eckpunkt NICHT (Bug reproduziert,
+Test bleibt dauerhaft in der Suite als Beleg + Regressionswächter).
+
+### R11c-Fix
+`expandConvexPolygonToPoint()` (konvexe Hülle aus Polygon + Punkt, R10a-`convexHull2D()`
+wiederverwendet) nach den beiden verketteten Trims je Fläche in `performCloseCorner()`
+angewendet; Kontaktkanten erhalten den Eckpunkt zusätzlich als `unionSegmentOnLine()`-Kandidat.
+48/48 Tests grün (2 neu + 1 Hilfstest für den Unverändert-Fall).
+
+### Provenienzketten-Flattening-Nachweis (R11d)
+Konkretes V25-Bruchszenario (aus dem R10h-Eintrag) jetzt gelöst: Plane A --Trim--> F1 --Retrim-->
+F2. Vor R11d hätte das Löschen von F1 (Zwischen-Facet) die einzige Belegstelle für den Hop
+"A → F1" unwiederbringlich zerstört. Mit R11d trägt F2 `PlaneRelations.TrimSourceChain = [A,
+F1]` (gesetzt beim ERZEUGEN von F2, VOR F1s Löschung) -- `collectSupersessionRedirects()`
+mappt jetzt sowohl `A → F2` als auch `F1 → F2` direkt aus F2s eigenen Metadaten, unabhängig
+davon, ob F1 noch im Baum existiert. Manueller/experimenteller Nachweis: Code-Pfad
+nachvollzogen (kein qCC-Live-Test in dieser Session, siehe "Nicht automatisch validiert"
+unten) -- `supersedeSource()` erkennt F1 als plugin-eigenes Trim-Facet (`TrimSourceUniqueID`
+vorhanden) und löscht statt versteckt; Originale (ccPlane/Fremd-Facet) bleiben wie bisher
+ausgeblendet.
+
+### V31 (Kanten-Akkumulation bei Wiederholung, B18-Rest)
+`hasExistingEdgeForPair()` (vor R11e) verglich ausschließlich exakte UniqueIDs -- eine Kante,
+die gegen Generation N eines Paars erzeugt wurde, wurde bei Generation N+1 (neue Facet-UIDs
+nach jedem Re-Trim/Close-Corner) NIE wiedererkannt, weil die Redirect-Map zwar für die
+Eckpunkt-/Kanten-AUFLÖSUNG existierte (R10f), aber nicht für den Duplikat-Check selbst benutzt
+wurde -- jeder Corner-Lauf auf derselben Ecke erzeugte daher eine weitere Kante UND (vor R11d)
+ein weiteres sichtbares Facet pro Fläche, exakt der B18-Screenshot-Befund. Behoben durch
+`findExistingEdgeForPair()` (Paar-Identität über `lineageUids()`, d. h. eigene UID + gesamte
+`TrimSourceChain`) + `createOrUpdatePairEdge()` (ersetzt statt dupliziert).
+
+### R11e-Fix
+Gemeinsamer Helper `createOrUpdatePairEdge()` ersetzt performTrim()s und performCloseCorner()s
+duplizierte Kantenerzeugungs-Blöcke; B19 (Undo entfernte Eckpunkte nicht) behoben über
+`UndoEntry.cornerRootUid` + Cleanup-Schritt in `onUndoRequested()`.
+
+### Erledigt
+- **R11c:** `expandConvexPolygonToPoint()` (Engine) + Wiring in `performCloseCorner()`.
+- **R11d:** `PlaneRelations.TrimSourceChain`, `supersedeSource()` (Delete-vs-Hide, konsolidiert),
+  `restoreDeletedFacet()`, `DeletedSourceSnapshot`.
+- **R11e:** `findExistingEdgeForPair()`/`lineageUids()`, `createOrUpdatePairEdge()`,
+  `restoreDeletedEdge()`/`UpdatedEdgeSnapshot`, `UndoEntry.cornerRootUid`-Cleanup.
+
+### Automatisch validiert
+- `qPlaneRelations`-Release-Target grün gebaut (alle drei Tasks einzeln).
+- `qPlaneRelationsTests.exe`: 48/48 grün (45 Bestand + 3 neu, R11c; R11d/R11e sind reine
+  qCC_db-Logik, kein automatisierter Test möglich, wie schon bei R9d/R10f).
+
+### Nicht automatisch validiert
+Komplette manuelle qCC-Validierung von R11c/R11d/R11e steht aus -- Prüfliste unten (nach
+Schließen aller `CloudCompare.exe`-Instanzen und `cmake --install ... --config Release`,
+bereits ausgeführt in dieser Session).
+
+### Kompakte qCC-Prüfliste für Johannes (R11c + R11d + R11e)
+
+**P1 (kritischster Punkt):** Raumecke, EIN Close-Corner-Lauf, "Trim all" an → geschlossene
+Ecke (hineinzoomen!), drei Kanten enden im Eckpunkt, ein Eckpunkt-Marker.
+
+**P2:** Denselben Corner-Lauf 3× wiederholen → Tree bleibt sauber: ein Facet je Fläche, drei
+Kanten, keine Stapel/Duplikate.
+
+**P3:** Ketten-Trim: Zwischen-Facet gelöscht, Original ausgeblendet erhalten; Update Corners
+nach der Kette liefert Ecken (Flattening-Nachweis).
+
+**P4:** Undo-Kette rückwärts (Corner, Trim, Pick-Pair-Kante) → Endzustand exakt wie am Anfang,
+inkl. Eckpunkte (Cleared-Meldung beachten) und wiederhergestellter Zwischen-Facets.
+
+**P5:** Dachsparren ("Trim all" aus): Fläche 3 unangetastet, Ecke der beiden Seitenflächen
+trotzdem geschlossen (P-Inklusion wirkt auf Fläche 1+2).
+
+**P6:** Regression: Pick & Trim einzeln, Verlängern, Pick Pair, beide Hide-Checkboxen, Space,
+ESC-Leiter, Redraw.
+
+### Nächster Schritt
+1. **Johannes führt P1-P6 durch**, meldet Befunde zurück.
+2. Bei Befunden: kleine Nachbesserungs-Tasks spezifizieren.
+
+---
+
 ## Eintrag 2026-07-05 — Abnahmeergebnis R11a/R11b (Johannes) + Befunde B17/B18/B19, Kickoff R11c/R11d/R11e
 
 ### Abnahmeergebnis R11a/R11b-Prüfliste (Johannes)

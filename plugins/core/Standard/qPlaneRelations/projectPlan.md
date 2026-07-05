@@ -1,6 +1,9 @@
 # Projektplan: qPlaneRelations für CloudCompare
 
-Stand: 2026-07-05 (R9k abgenommen; R9l/R10a/R10b implementiert; R10b-Befund B10 durch R10c, R10c-Befund B11 durch R10d behoben, build-/testgrün, manuelle qCC-Validierung P1-P8 offen) · Ablageort im Repo: `plugins/core/Standard/qPlaneRelations/projectPlan.md`
+Stand: 2026-07-06 (R11c/R11d/R11e implementiert -- Eckpunkt-Inklusion B17, Zwischen-Facets
+löschen B18, Kanten-Hygiene+Undo-Ecken B18-Rest/B19 -- build-/testgrün 48/48, manuelle
+qCC-Validierung P1-P6 offen, siehe session-handoff.md) · Ablageort im Repo:
+`plugins/core/Standard/qPlaneRelations/projectPlan.md`
 Übergreifende Arbeitsregeln und Build-Recipe: `AGENTS.md` im Repo-Root (gilt repo-weit).
 Schwesterprojekt: SeededPlanePlugin (eigene Doku im Repo-Root) — dessen bewährte Muster
 (CC-freie Kernklassen, Testsuite, Metadaten-Schema, Handoff-Disziplin) gelten hier als Vorbild.
@@ -1164,7 +1167,7 @@ Kanten + ein Eckpunkt, ein Undo nimmt alles zurück. "Trim all" aus, Klick 3 = D
 → Seitenflächen schließen an Dach UND aneinander, Dachfläche unangetastet. Fehlerfälle
 (parallele Ebenen, Doppel-Pick) ohne Szenenänderung.
 
-### R11c — Ecken-Schluss: Eckpunkt-Inklusion (B17)
+### R11c — Ecken-Schluss: Eckpunkt-Inklusion (B17) — ✅ ERLEDIGT (2026-07-06, Build gruen, 48/48 Tests gruen; manuelle qCC-Validierung offen)
 **Motivation (R11a/R11b-Abnahme, Johannes):** Close Corner schließt die Ecke nicht —
 Lücke bleibt; wiederholte Ausführung nähert sich dem Ideal nur asymptotisch an. Der
 Verlängern-Zweig von `trimConvexPolygon()` erreicht die Schnittlinie nur über die
@@ -1197,7 +1200,7 @@ wird nie erreicht.
 **Akzeptanz:** Tests grün (Bestand + neue). qCC: Raumecke, EIN Close-Corner-Lauf →
 sichtbar geschlossene Ecke (hineinzoomen), drei Kanten enden im Eckpunkt.
 
-### R11d — Zwischen-Facets löschen: Provenienzketten-Flattening (B18)
+### R11d — Zwischen-Facets löschen: Provenienzketten-Flattening (B18) — ✅ ERLEDIGT (2026-07-06, Build gruen, 48/48 Tests gruen -- reine qCC_db-Logik, kein Engine-Test; manuelle qCC-Validierung offen)
 Setzt den R10h-Backlog-Eintrag um (Voraussetzung: Provenienzketten-Flattening, V25-Befund).
 
 **Umsetzung:**
@@ -1221,7 +1224,7 @@ bleibt ausgeblendet erhalten; Kante gegen F1/Original wird weiterhin aufgelöst.
 Corner hintereinander auf derselben Ecke: im Tree genau EIN Facet pro Fläche. Undo nach
 Ketten-Trim: F1 wird wiederhergestellt, F2 ist weg.
 
-### R11e — Kanten-Hygiene bei Wiederholung + Undo-Ecken (B18-Rest, B19)
+### R11e — Kanten-Hygiene bei Wiederholung + Undo-Ecken (B18-Rest, B19) — ✅ ERLEDIGT (2026-07-06, Build gruen, 48/48 Tests gruen -- reine qCC_db-Logik, kein Engine-Test; manuelle qCC-Validierung offen)
 **Umsetzung:**
 1. Paar-Identität über Ketten: `hasExistingEdgeForPair()` normalisiert beide Seiten über
    die Provenienzketten (R11d) auf die Wurzel-Quelle.
