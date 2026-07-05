@@ -968,6 +968,82 @@ Behoben durch R10d (siehe unten).
 siehe V17). Build grün, 42/42 Engine-Tests grün (Engine unberührt). Manuelle qCC-Prüfung
 (gefüllte, sofort sichtbare Facets; erneute Pickbarkeit) steht in der P1-P8-Prüfliste aus.
 
+**R10d-Abnahme (Johannes, 2026-07-05): P1/P2/P3/P8 bestanden, P7 spec-konform bestätigt,
+P4 "erfüllt by design" (WouldVanish interaktiv strukturell unerreichbar) — siehe Handoff.
+Drei neue Befunde B12-B14, adressiert durch R10e/R10f/R10g unten.**
+
+### R10e — Klassifikations-Bug beim Trimmen von Facet-Polygonen (B12)
+**Verifikation zuerst:**
+- V20 (Engine-Test, VOR jedem Fix): identisches Rechteck-Szenario mit kreuzender Linie
+  zweimal in `trimConvexPolygon()` geben — einmal CCW-, einmal CW-Winding, je zusätzlich
+  eine Variante mit invertierter Ebenen-Normale (4 Varianten). Erwartung: mindestens eine
+  Variante landet fälschlich im Verlängern-Zweig statt zu clippen. Falls ALLE Varianten
+  korrekt clippen: Hypothese widerlegt → stoppen, Adapter-Pfad (V22) untersuchen, Befund
+  liefern, bevor etwas geändert wird.
+- V21: am Code nachweisen, wie Fall a/b/c klassifiziert wird (Vorzeichen der
+  Vertex-Abstände? Schnittpunktzählung? Keep-Punkt-Bezug?) und wo Winding/Normalenrichtung
+  in die 2D-Projektion/Klassifikation eingeht.
+- V22: nachweisen, welchen Umlaufsinn/welche Normalenrichtung
+  `PlanarEntityAdapter::fromFacet()` (Kontur aus `ccFacet::Create()`) im Vergleich zu
+  `fromPlane()` liefert — erklärt, warum nur Facets betroffen sind.
+
+**Umsetzung (gemäß Befund, erwartete Richtung):**
+1. Kanonisierung am ENGINE-Eingang: `trimConvexPolygon()` normalisiert das Eingabepolygon
+   auf konsistente Orientierung (Winding in der 2D-Projektion prüfen via Signed Area, ggf.
+   umkehren) VOR Klassifikation/Clipping. Kein Adapter-Fix als Hauptlösung — die Engine
+   muss für jeden Aufrufer robust sein.
+2. Ausgabepolygon in konsistenter, dokumentierter Orientierung liefern, damit Ketten-Trims
+   stabil bleiben.
+3. V20-Tests (alle vier Varianten) dauerhaft in der Suite; zusätzlich Ketten-Test:
+   Rechteck → Clip → Ergebnis (Facet-typisch gewunden) → erneuter Clip → wird tatsächlich
+   kleiner.
+
+**Akzeptanz:** alle Bestandstests + neue grün; die vorher fehlschlagende V20-Variante
+clippt jetzt korrekt. qCC: Ergebnis-Facet per Pick & Trim an kreuzender Fläche wird
+sichtbar KLEINER (P5-Nachweis).
+
+### R10f — Kanten-Provenienz nach Supersession (B13)
+**Verifikation zuerst:**
+- V23: nachweisen, welche UniqueIDs die Trim-Kontaktkante aktuell trägt (Quelle vs.
+  Ergebnis-Facet) und dass `resolveEdgeRelation()` nach einem Trim für diese Kanten
+  fehlschlägt (Quelle superseded → nicht in `collected`).
+
+**Umsetzung:**
+1. Neue Trim-Kontaktkanten referenzieren die ERGEBNIS-Entities: bei "Trim both" beide
+   Facets; bei einseitigem Trim das Facet und die (unveränderte) Original-Schneidfläche.
+2. Provenienz-Redirect in der Kanten-Auflösung: Scheitert die UniqueID-Auflösung gegen
+   `collected`, wird über die Provenienz-Metadaten der collected Facets (Quell-UniqueID →
+   Facet) umgeleitet — deckt Alt-Kanten ab (frühere Pick-Pair-/Auto-Kanten, deren Flächen
+   inzwischen getrimmt wurden). Geometrisch exakt, da Facet und Quelle in derselben Ebene
+   liegen. Kettenfall (Facet eines Facets): Redirect iterativ bis zur nicht-superseded
+   Entity, Tiefe begrenzt, Zyklen unmöglich (dokumentieren).
+3. Sichtbares Feedback: Statuszeile/Log nennt nach jedem Compute/Update-Corners-Lauf die
+   Zahl übersprungener Kanten mit Kurzgrund ("n edges skipped: source not in selection") —
+   B13 war auch ein Feedback-Problem (stilles Nichtstun).
+
+**Akzeptanz:** qCC-Szenario: Wand/Boden/Drittfläche trimmen ("Trim both"), danach Facets
+(oder gemeinsamen Parent) selektieren, "Update Corners" → Ecken erscheinen an den
+Trim-Kanten, Konsole zeigt plausibles "Collected N". Alt-Kante (vor dem Trim per Pick Pair
+erzeugt) wird nach dem Trim ihrer Flächen weiterhin aufgelöst (Redirect greift).
+
+### R10g — "Hide planes" für Komposit-Entities (B14)
+**Umsetzung:**
+1. `hidePlanarCandidates()`/`restorePlanarCandidates()`: für Facet-Kandidaten den
+   sichtbarkeitsrelevanten Teilbaum erfassen (Facet + Polygon-Mesh + Kontur-Polyline;
+   Datenhalter-Wolken NICHT anfassen — bewusst unsichtbar, V14-Fakt). Merkliste speichert
+   je Einzelobjekt den Vorzustand; Restore exakt, Superseded-Guard bleibt.
+2. Prüfen, ob dieselbe Komposit-Lücke auch den Pick-Pair-/Trim-Highlight
+   (`setTempColor` auf der Anker-Entity) betrifft, wenn die Anker-Entity ein Facet ist —
+   Befund ins Handoff; falls betroffen: TempColor analog rekursiv setzen/zurücknehmen.
+
+**Akzeptanz:** "Hide planes" blendet ccPlanes UND Trim-Facets vollständig aus (keine
+Restfüllung, keine Restkontur) und stellt exakt wieder her. Anker-Highlight auf einem
+Facet ist sichtbar erkennbar (falls Punkt 2 einen Befund ergab).
+
+### Backlog
+- "Opaque facets"-Option (Facets ohne Stippling/Transparenz rendern) — kosmetisch,
+  kein Blocker (Beobachtung aus der R10d-Abnahme).
+
 ## 6. Arbeitsweise
 
 Repo-Root-`AGENTS.md` gilt vollständig (Batch-Regeln, Commit-Disziplin, Regel 8:

@@ -7,6 +7,43 @@ Befunde-Abschnitte sind das wichtigste Signal für die Planungsebene.
 
 ---
 
+## Eintrag 2026-07-05 — Abnahmeergebnis R10d (Johannes) + Befunde B12-B14, Kickoff R10e-R10g
+
+### Abnahmeergebnis R10d-Prüfliste (Johannes)
+**P1/P2/P3/P8 bestanden.** P7 spec-konform bestätigt. **P4-Klärung:** `WouldVanish` ist
+interaktiv strukturell unerreichbar — der Behalten-Punkt liegt beim Pick & Trim immer auf
+dem Zielpolygon selbst, daher kann das Zielpolygon nie vollständig auf der
+Wegschneide-Seite liegen. Der Engine-Test (`trimConvexPolygon` direkt) deckt den
+`WouldVanish`-Status bereits ab; P4 wird aus der manuellen Prüfliste gestrichen und gilt
+als "erfüllt by design" (kein interaktiver Nachweis nötig/möglich).
+
+Drei neue Befunde:
+
+**B12 (aus P5):** Ein Ergebnis-Facet wird beim erneuten Trimmen nie kleiner — kreuzende
+Schnitte verändern es nicht (nur die Kontaktkante erscheint zusätzlich), Verlängerungen
+funktionieren dagegen. Arbeitshypothese: Klassifikations-Bug beim Trimmen von
+Facet-Konturen (Winding/Normalenrichtung), siehe R10e unten.
+
+**B13 (aus P6):** "Compute Relations"/"Update Corners" nach Trims erzeugt nichts (keine
+spürbare Rechenzeit, keine Ecken). Verdacht: Alt-Kanten referenzieren die UniqueIDs der
+inzwischen Superseded-Quellen und sind nicht mehr auflösbar; zusätzlich könnte die
+Selektion des Users noch die alten Quellen umfasst haben (`collect()` dadurch leer). Siehe
+R10f unten.
+
+**B14:** "Hide planes" blendet ccPlanes aus, Trim-Facets jedoch nicht — deren sichtbare
+Geometrie (Polygon-Mesh, Kontur-Polyline) sind Kinder des Facets, und Sichtbarkeit vererbt
+sich in CC nicht automatisch auf Kinder (kein rekursives `setVisible`). Siehe R10g unten.
+
+**Beobachtung (kein Bug):** Facets rendern gestippelt/transparent — das ist die
+reproduzierte ccFacet-Standardoptik (`enableStippling` im nachgebauten Mesh-Pfad, siehe
+R10d). Als Doku-Notiz festgehalten; eine "Opaque facets"-Option wandert in den Backlog
+(`projectPlan.md`).
+
+### Nächster Schritt
+R10e → R10f → R10g gemäß Kickoff-Prompt, je ein Commit, Reihenfolge verbindlich.
+
+---
+
 ## Eintrag 2026-07-05 — Einzeltask-Session: R10d (Mesh-Füllung + Pickbarkeit der Trim-Facets)
 
 ### Abnahmebefund R10c (Johannes, Ausgangslage dieser Session)
