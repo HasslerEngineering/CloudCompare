@@ -665,6 +665,50 @@ bestätigt).
 - Space in einer fokussierten Spinbox toggelt NICHT.
 - ESC-Leiter und Button-Verhalten unverändert.
 
+### R9k — Expliziter Redraw nach Ergebnis-Änderungen + Klick-Diagnose (B9, B5-Diagnose)
+**Motivation:** Abnahmebefund B9 (nach "Update Corners" erscheint der Eckpunkt erst bei
+einer Viewport-Änderung) und der weiterhin offene B5 (Compute braucht zwei Klicks, in
+beiden Szenarien — die R9f-Fensteraktivierungs-Hypothese ist geschwächt; neue
+Arbeitshypothese: gleiche Wurzel wie B9, erster Klick rechnet, zeichnet aber nicht).
+
+**Verifikation zuerst (V11/V12, Befunde ins Handoff):**
+- V11: Am Code nachweisen, welche Pfade nach `computeAndBuildResults()` und
+  `rebuildCornersFromExistingEdges()` ein Neuzeichnen auslösen (Hypothesen: nur der
+  `isNewRoot`-`addToDB()`-Pfad zeichnet; Root-Wiederverwendung und "Update Corners"
+  zeichnen nicht; `removeFromDB()` evtl. als Seiteneffekt).
+- V12: Das repo-übliche Muster für einen expliziten Refresh nach programmatischen
+  Szenen-Änderungen nachweisen und das belegte Muster verwenden — nicht raten.
+
+**Umsetzung:**
+1. Nach JEDEM Lauf von `computeAndBuildResults()` und
+   `rebuildCornersFromExistingEdges()` wird die betroffene 3D-Ansicht explizit neu
+   gezeichnet — unabhängig davon, ob der Results-Root neu erzeugt oder wiederverwendet
+   wurde. Eine zentrale Stelle (gemeinsamer Abschluss-Helper), kein verstreutes Duplikat.
+2. Diagnose-Logging für B5, bewusst im Commit enthalten (wird nach der Abnahme in einem
+   Folge-Task entfernt oder auf Debug-Level gestellt): `ccLog::Print` mit Präfix
+   `"[PlaneRelations]"` (a) beim Eintritt in `onComputeRequested()` (laufender Zähler),
+   (b) am Ende von `computeAndBuildResults()` mit Ergebniszahlen (Relationen, Kanten,
+   Eckpunkte, Root neu/wiederverwendet). Zweck: bei der Abnahme unterscheiden, ob der
+   erste Klick den Slot erreicht (→ B5 war das Redraw-Problem) oder nicht (→ echtes
+   Klick-Schlucken auf Fenster-Ebene, dann gezieltes Fenster-Debugging).
+
+**Akzeptanz:**
+- "Update Corners" auf bestehendem Root: Eckpunkt erscheint SOFORT, ohne
+  Zoom/Viewport-Änderung.
+- "Compute Relations" mit wiederverwendetem Root (zweiter Lauf): Ergebnisse erscheinen
+  sofort.
+- Jeder Compute-/Update-Lauf erzeugt genau einen Konsolen-Logblock.
+
+### R10-V0 — Verifikationsexperiment ccFacet::Create() (kein Produktivcode)
+Entscheidungsgrundlage für R10 (Trimmen): Reicht `ccFacet::Create()` ein konvexes,
+planares Eingabe-Polygon unverändert als Kontur durch, oder verfälscht es die Eingabe
+(Re-Triangulation mit veränderter Kontur, Punktverlust, Umsortierung)? Separates
+Experimental-Target bzw. klar markierter Testabschnitt (die CC-freie Testsuite darf
+NICHT mit qCC_db verunreinigt werden); drei Szenarien (exakt planares unregelmäßiges
+5-Eck in gekippter Ebene; dasselbe mit ~1e-6-Rauschen; degeneriertes Dreieck).
+Ergebnis als R10-Grundsatzentscheidung ("Plan A Facet bestätigt" oder "Plan B nötig:
+Mesh + Kontur-Polyline gruppiert") in den R10-Vorentscheidungen unten, mit Messwerten.
+
 ### Später (Vorentscheidungen für R10 — Trimmen, weiterhin geparkt)
 - Klick 1 = Zielfläche/Behalten-Seite, Klick 2 = Schneidfläche.
 - Checkbox "Trim both" (Default an).

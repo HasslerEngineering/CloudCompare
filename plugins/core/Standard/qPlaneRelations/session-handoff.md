@@ -7,6 +7,30 @@ Befunde-Abschnitte sind das wichtigste Signal für die Planungsebene.
 
 ---
 
+## Eintrag 2026-07-05 — Batch-Session: Schritt 0 + R9k + R10-V0
+
+### Abnahmeergebnis R9f-R9i-Prüfliste (Johannes, Ausgangslage dieser Session)
+**P3-P8 bestanden** (Nur-manuell-Workflow/Update Corners fachlich, Auto+interaktive
+Eck-Union, Hide-planes-Toggle im Modus, R9j-Wolkenerfassung, Space-Toggle, Regressionen).
+Zwei Befunde:
+- **B9 (aus P2):** Nach "Update Corners" erscheint der Eckpunkt erst, wenn sich der
+  Viewport ändert (Zoom oder anderweitige Canvas-Änderung) — die Ergebnisse werden
+  erzeugt, aber nicht neu gezeichnet.
+- **B5 (aus P1, weiterhin offen):** Der Compute-Button braucht in BEIDEN Szenarien
+  (frisch geöffneter Dialog UND Fokus zuvor auf dem GL-Fenster) zwei Klicks. Die
+  R9f-Fensteraktivierungs-Hypothese ist damit **geschwächt** (sie hätte höchstens das
+  erste Szenario erklärt, und auch dessen Absicherung hat das Verhalten nicht geändert).
+  Neue Arbeitshypothese: B5 könnte dieselbe Wurzel wie B9 haben — der erste Klick
+  rechnet bereits, zeichnet aber nicht neu, wirkt also wie "nichts passiert"; der
+  zweite Klick läuft in den Root-Wiederverwendungspfad und macht das Ergebnis (durch
+  irgendeinen Seiteneffekt oder schlicht durch den zweiten Lauf) sichtbar. R9k baut
+  dafür die Klick-Diagnose ein (Logblock pro Slot-Eintritt), damit die nächste Abnahme
+  zwischen "Slot erreicht, Redraw fehlte" und "echtes Klick-Schlucken" unterscheiden kann.
+
+*(Dieser Eintrag wird im Laufe der Session um die R9k-/R10-V0-Abschnitte ergänzt.)*
+
+---
+
 ## Eintrag 2026-07-04 — Projektstart (Planungsebene)
 
 ### Erledigt
