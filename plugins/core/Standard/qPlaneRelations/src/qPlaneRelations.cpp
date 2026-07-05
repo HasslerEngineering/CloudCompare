@@ -2014,14 +2014,28 @@ void qPlaneRelations::performTrim(ccHObject* targetEntity, const CCVector3& targ
 		return;
 	}
 
-	// R10b Punkt 5: never delete the source -- hide it and tag it Superseded instead.
-	// PlanarEntityAdapter::collect() (and therefore both the auto collection path and the
-	// Hide-checkboxes' candidate lists) now skips it entirely.
+	// R10b Punkt 5 / R10h (B12 root cause): never delete the source -- hide it and tag it
+	// Superseded instead. PlanarEntityAdapter::collect() (and therefore both the auto
+	// collection path and the Hide-checkboxes' candidate lists) now skips it entirely.
+	// R10h fix: this used to call source->setVisible(false) directly -- a no-op for a
+	// ccFacet source (see R10g's collectVisibilityRelevantNodes() doc comment: a facet's
+	// actually-drawn geometry lives in grandchildren with their own independent visibility).
+	// That's B12's actual root cause, per Johannes' live performTrim() log diagnosis: both
+	// trims computed correctly, but the OLD, larger facet stayed visible and visually
+	// covered the new, correctly smaller one. Now uses the same collectVisibilityRelevantNodes()
+	// subtree R10g already applies to "Hide planes" and the anchor highlight.
 	auto supersede = [](ccHObject* source) {
-		source->setVisible(false);
+		std::vector<ccHObject*> nodes;
+		collectVisibilityRelevantNodes(source, nodes);
+		for (ccHObject* node : nodes)
+		{
+			node->setVisible(false);
+		}
 		QVariantMap metadata;
 		metadata[kMetaSuperseded] = true;
 		source->setMetaData(metadata, true);
+		ccLog::Print(QString("[qPlaneRelations] performTrim(): source '%1' superseded (hidden, %2 visibility node(s)).")
+		                 .arg(source->getName()).arg(nodes.size()));
 	};
 	supersede(targetEntity);
 	if (trimBoth)

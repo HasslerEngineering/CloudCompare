@@ -7,6 +7,143 @@ Befunde-Abschnitte sind das wichtigste Signal für die Planungsebene.
 
 ---
 
+## Eintrag 2026-07-05 — Einzeltask-Session: R10h (B12 GEKLÄRT — Supersession-Hide-Lücke)
+
+### B12: GEKLÄRT (Live-Diagnose Johannes, performTrim()-Logzeilen aus R10e)
+Beide Trims liefen in der gemeldeten Repro-Szene korrekt (status=0=Success; Punktzahlen
+4→5 und 5→6, geometrisch plausibel für die jeweiligen Schnitte). **Das doppelt getrimmte
+Facet existierte und war korrekt — es wurde vom ALTEN, größeren Facet überdeckt.**
+
+**Root Cause:** `performTrim()`s Supersession-Block (`auto supersede = [...]`) rief bislang
+nur `source->setVisible(false)` auf dem Entity-Objekt selbst auf. Bei einem `ccFacet` ist
+das wirkungslos — identisch zur B14/R10g-Komposit-Lücke (die tatsächlich gezeichnete
+Geometrie liegt in Enkelkindern mit eigenem `m_visible`-Zustand, siehe R10g-Eintrag). Der
+R10g-Helper `collectVisibilityRelevantNodes()` wurde auf diesem Pfad bislang nicht
+verwendet (R10g deckte nur die "Hide planes"-Checkbox und den Anker-Highlight ab, nicht
+diesen dritten, unabhängigen Aufrufer derselben Sichtbarkeitslücke). **Erklärt alle
+Symptome lückenlos:** ein Plane-Trim "verschwindet" korrekt (eine `ccPlane` hat keine
+Komposit-Kinder, `setVisible(false)` wirkt direkt), ein Facet-Re-Trim "tut scheinbar
+nichts" (das neue, kleinere Facet entsteht korrekt, aber das alte bleibt sichtbar und
+überragt es optisch), Verlängerungen "funktionieren" (das neue Facet ist GRÖSSER als das
+alte und überragt es dadurch sichtbar, unabhängig vom Hide-Bug).
+
+Die R10e-Diagnose-Infrastruktur (V20/V22/V22b-Tests, `performTrim()`-Logzeile) hat ihren
+Zweck vollständig erfüllt -- **bleibt dauerhaft in der Suite/im Code**, auch wenn B12
+selbst jetzt geklärt ist (die Tests dokumentieren weiterhin die widerlegte
+Klassifikations-Hypothese und sind billige Regressionswächter).
+
+### Design-Entscheidung (Johannes, vor der Umsetzung)
+Plugin-eigene Zwischen-Facets sollen beim Re-Trim GELÖSCHT statt ausgeblendet werden;
+ursprüngliche Quellflächen bleiben ausgeblendet erhalten (nicht-destruktiv gegenüber
+Nutzerdaten, aufgeräumt gegenüber Plugin-eigenen Zwischenartefakten).
+
+### V24 (Code-Nachweis)
+Bestätigt wie oben beschrieben: `qPlaneRelations.cpp`s `performTrim()`, `supersede`-Lambda
+(vor diesem Fix: `source->setVisible(false); ...setMetaData(Superseded=true)`, keine
+Rekursion). `collectVisibilityRelevantNodes()` (R10g, gleiche Datei, anonymer
+Namensraum) ist an dieser Stelle direkt aufrufbar (gleiche Übersetzungseinheit).
+
+### V25 (kritisch) — Abhängigkeit vom Objekt selbst gefunden, Delete-Teil GESTOPPT
+`PlanarEntityAdapter::collectSupersessionRedirects()` liest pro Facet ausschließlich dessen
+EIGENE `TrimSourceUniqueID`-Metadaten (ein einziger Hop: `redirects[eigeneQuelleUID] =
+diesesFacetUID`) -- **wird dieses Facet aus dem Baum entfernt, ist sein Beitrag zur
+Redirect-Map für IMMER verloren**, weil `collectRedirectsRecursive()` nur noch existierende
+Baumknoten traversiert. Konkretes Bruchszenario: Plane A --Trim--> F1 (bleibt ausgeblendet,
+`TrimSourceUniqueID=A`). Eine Kante wird gegen A ODER F1 erzeugt (Pick Pair oder Auto), *bevor*
+F1 erneut getrimmt wird. F1 --Retrim--> F2 (`TrimSourceUniqueID=F1`). Würde F1 jetzt GELÖSCHT
+(statt ausgeblendet), ginge der einzige Beleg für den Hop "A → F1" unwiederbringlich
+verloren (F2 kennt nur "F1 → F2", nicht "A → F1"). Eine Kante, die A oder F1 referenziert,
+könnte nach F1s Löschung nicht mehr über die Kette bis F2 aufgelöst werden --
+`resolveUniqueIdWithRedirects()` bräche an genau dieser Stelle ab.
+**Konsequenz (Spec-Vorgabe befolgt): Der Delete-Teil (Umsetzungspunkt 1a) wird in dieser
+Session NICHT implementiert.** Nur der Hide-Fix (Punkt 1b, s.o.) wurde umgesetzt -- er ist
+unabhängig von dieser Abhängigkeit sicher und behebt B12 bereits vollständig. Eine spätere
+Delete-Umsetzung müsste die Provenienzkette VOR dem Löschen flach auf den Nachfolger kopieren
+(z. B. eine Liste statt eines Einzel-UIDs, oder rekursives Nachziehen aller Vorfahren-UIDs),
+sonst bricht sie ältere Kanten-Auflösung. Nicht spekulativ vorab umgesetzt -- neuer
+Backlog-Kandidat, siehe `projectPlan.md`.
+
+### V26 (Rohzeiger-Inventar, für eine künftige Delete-Umsetzung vorbereitet)
+Da der Delete-Teil nicht umgesetzt wird, war keine Bereinigung nötig -- die Inventur bleibt
+als Vorarbeit dokumentiert:
+- `m_hiddenPlanesPreviousVisibility` (`HiddenPlaneEntry`: `node` UND `guard`) -- beide Felder
+  sind rohe `ccHObject*` auf potenziell zu löschende Facets/deren Komposit-Kinder.
+- `m_hiddenCloudsPreviousVisibility` -- hält nur Punktwolken-Zeiger, vom Plugin nie gelöscht,
+  aber zur Vollständigkeit mitgeprüft (kein Risiko, da Wolken keine Trim-Ziele sind).
+- `m_anchorEntity` -- während `performTrim()` läuft, zeigt `m_anchorEntity` noch auf
+  `targetEntity` (Klick 2 löst erst NACH `performTrim()`s Rückkehr `cancelCurrentGesture()`
+  aus, welches `m_anchorEntity` erst dann auf `nullptr` setzt). Bei einer künftigen
+  Delete-Umsetzung, die `targetEntity` innerhalb von `performTrim()` löscht, wäre
+  `m_anchorEntity` für dieses kurze Fenster ein dangling pointer -- müsste VOR dem
+  tatsächlichen Löschen auf `nullptr` gesetzt werden (`entity == m_anchorEntity`-Check in
+  `onItemPicked()` verhindert zwar ein Retrimmen des Ankers gegen sich selbst, schützt aber
+  nicht vor diesem zeitlichen Fenster).
+- `m_resultsRoot` -- zeigt nie auf eine trimmbare Quelle/ein Facet, sondern auf den
+  Ergebnis-Root; nicht betroffen.
+- Lokale `collected`/`supersessionRedirects`-Vektoren in `onComputeRequested()`/
+  `onUpdateCornersRequested()` -- pro Aufruf neu gebaut, keine über Aufrufe hinweg
+  gehaltenen Zeiger, kein Risiko.
+
+### Umsetzung (nur Hide-Fix, Delete-Teil zurückgestellt)
+`performTrim()`s `supersede`-Lambda nutzt jetzt `collectVisibilityRelevantNodes()` (exakt
+das R10g-Muster) statt nur `source->setVisible(false)` -- deckt sowohl `ccPlane`-Quellen
+(unverändertes Verhalten, keine Komposit-Kinder) als auch `ccFacet`-Quellen (der
+eigentliche B12-Fall) ab. Diagnose-Log ergänzt: `performTrim()` protokolliert nach jedem
+`supersede()`-Aufruf Name und Anzahl der ausgeblendeten Sichtbarkeitsknoten.
+
+### Erledigt
+- **R10h:** Hide-Fix in `performTrim()`s `supersede`-Lambda, Diagnose-Log-Erweiterung.
+  Delete-Teil (Plugin-Facets löschen statt ausblenden) bewusst NICHT umgesetzt (V25-Befund,
+  Spec-Vorgabe befolgt) -- als Backlog-Kandidat mit klarer Voraussetzung
+  (Provenienzketten-Flattening vor dem Löschen) vermerkt.
+
+### Automatisch validiert
+- `qPlaneRelations`-Release-Target grün gebaut.
+- `qPlaneRelationsTests.exe`: 43/43 grün (Engine unberührt).
+
+### Nicht automatisch validiert
+- Manuelle qCC-Validierung steht aus. Da der Delete-Teil nicht umgesetzt wurde, sind die
+  Kickoff-Akzeptanzkriterien, die auf "Facet A ist aus dem Tree VERSCHWUNDEN" abzielen,
+  NICHT erfüllbar/nicht zutreffend -- stattdessen gilt: Facet A bleibt (wie jede
+  superseded-Quelle) ausgeblendet im Baum erhalten, exakt wie eine getrimmte `ccPlane`.
+  Aktualisierte Prüfliste unten spiegelt das.
+
+### Aktualisierte manuelle Prüfliste (ersetzt die Kickoff-P1/P4, da Delete zurückgestellt)
+Vorher: alle laufenden `CloudCompare.exe`-Instanzen schließen, dann `cmake --install
+C:\AI\CloudCompare\CloudCompare-build --config Release` ausführen.
+
+**P1 (kritischster Punkt, B12-Nachweis):** Ketten-Trim (Plane → Facet A → Facet B) -- jede
+Stufe ist SOFORT sichtbar korrekt (kleiner bei kreuzendem Schnitt, größer bei Verlängerung);
+Facet A ist NICHT mehr sichtbar (ausgeblendet, nicht gelöscht) sobald Facet B existiert; die
+Original-Plane bleibt ebenfalls ausgeblendet erhalten. Konsole zeigt für jeden Trim-Schritt
+die neue "superseded (hidden, N visibility node(s))"-Logzeile mit `N >= 2` für ein Facet
+(sich selbst + Kontur + Mesh) bzw. `N == 1` für eine Plane.
+
+**P2:** "Update Corners" nach Ketten-Trim: Ecken erscheinen, keine Skip-Meldung für die
+Ketten-Kanten (R10f-Redirect greift weiterhin, unverändert durch R10h).
+
+**P3:** Hide planes / Hide point clouds vor, während und nach einem Ketten-Trim: kein
+Absturz, Restore exakt (unverändert durch R10h -- betrifft nur `performTrim()`s eigenen
+Supersession-Pfad, nicht die Hide-Checkboxen selbst).
+
+**P4:** Verlängern-Fall am Facet: altes Zwischen-Facet nicht mehr sichtbar (ausgeblendet),
+neues größeres Facet sichtbar.
+
+**P5:** Regression: Erst-Trim Plane→Plane, Trim both aus, Pick Pair, Space, ESC-Leiter,
+R9d-Schutz.
+
+Danach steht weiterhin die komplette Rest-Abnahme aus der R10e-R10g-Liste aus (siehe
+vorheriger Eintrag), soweit oben nicht abgedeckt -- insbesondere P2/P3 von dort (B13-Nachweis).
+
+### Nächster Schritt
+1. **Johannes führt die obige Prüfliste durch**, meldet insbesondere P1 zurück (B12 sollte
+   jetzt vollständig sichtbar behoben sein).
+2. Falls das Löschen von Plugin-Zwischen-Facets weiterhin gewünscht ist: neuer Task, der
+   zuerst die Provenienzketten-Flattening-Frage löst (V25-Befund), dann erst löscht --
+   nicht ohne diesen Vorbau umsetzen.
+
+---
+
 ## Eintrag 2026-07-05 — Einzeltask-Session: R10g (Hide planes fuer Komposit-Entities, B14)
 
 ### Befund (Code-Nachweis vor der Umsetzung)

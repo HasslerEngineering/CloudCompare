@@ -1049,9 +1049,30 @@ Aufrufe für Anker-Highlights) nutzen ihn beide.
 Restfüllung, keine Restkontur) und stellt exakt wieder her. Anker-Highlight auf einem
 Facet ist sichtbar erkennbar (falls Punkt 2 einen Befund ergab).
 
+### R10h — B12 geklärt: Supersession-Hide-Lücke (identisch B14) — ✅ ERLEDIGT (2026-07-05, Hide-Fix umgesetzt, Delete-Teil per V25-Befund zurückgestellt; Build gruen, 43/43 Tests gruen)
+
+**Ergebnis (Kurzfassung, Details im Handoff):** B12 war kein Engine-/Klassifikationsbug
+(R10e hatte das bereits widerlegt), sondern dieselbe Komposit-Sichtbarkeitslücke wie B14 —
+nur an einer DRITTEN, von R10g nicht erfassten Stelle: `performTrim()`s eigener
+Supersession-Pfad rief `setVisible(false)` direkt auf dem (superseded) Quell-Facet auf,
+was bei `ccFacet` wirkungslos ist. Das neue, korrekt kleinere Facet entstand jedes Mal
+richtig, wurde aber vom weiterhin sichtbaren alten Facet optisch überdeckt. Fix: derselbe
+`collectVisibilityRelevantNodes()`-Helper (R10g) jetzt auch hier.
+
+**Delete-Teil (Plugin-Zwischen-Facets löschen statt ausblenden) bewusst NICHT umgesetzt:**
+V25 zeigte, dass `collectSupersessionRedirects()` die Redirect-Kette ausschließlich aus dem
+EIGENEN `TrimSourceUniqueID`-Metadatum jedes noch existierenden Facets rekonstruiert — ein
+gelöschtes Zwischen-Facet nimmt seinen Beitrag zur Kette unwiederbringlich mit, was ältere
+Kantenauflösungen über mehr als einen Trim-Hop hinweg bricht. Backlog-Kandidat für eine
+spätere Session: Provenienzkette (nicht nur der unmittelbare Vorgänger) vor dem Löschen auf
+den Nachfolger flachklopfen, dann erst löschen.
+
 ### Backlog
 - "Opaque facets"-Option (Facets ohne Stippling/Transparenz rendern) — kosmetisch,
   kein Blocker (Beobachtung aus der R10d-Abnahme).
+- Plugin-eigene Zwischen-Facets beim Re-Trim löschen statt nur ausblenden (Design-Wunsch
+  Johannes, R10h) — Voraussetzung: Provenienzketten-Flattening vor dem Löschen (V25-Befund
+  in session-handoff.md R10h-Eintrag), sonst brechen ältere Mehrfach-Hop-Kantenauflösungen.
 
 ## 6. Arbeitsweise
 
