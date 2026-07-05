@@ -3,6 +3,7 @@
 #include "../include/PlaneRelationsDialog.h"
 
 #include <ccColorTypes.h>
+#include <ccFacet.h>
 #include <ccHObject.h>
 #include <ccLog.h>
 #include <ccMainAppInterface.h>
@@ -15,6 +16,7 @@
 #include <QVariantMap>
 
 #include <algorithm>
+#include <limits>
 
 namespace
 {
@@ -49,6 +51,20 @@ namespace
 	const char* kSourceAuto = "auto";
 	const char* kSourceInteractive = "interactive";
 
+	// R10b: Pick & Trim metadata. A trimmed source entity is hidden and tagged Superseded
+	// (never deleted) -- PlanarEntityAdapter::collect() skips it, so it no longer takes part
+	// in relations/corners, and the Hide-checkboxes' restore logic must never bring it back
+	// (see restorePlanarCandidates()).
+	const char* kMetaSuperseded = "PlaneRelations.Superseded";
+	// Provenance of a trimmed-result ccFacet: the two source entities' unique IDs (the one it
+	// replaces, and the one it was cut against) plus the click point that decided which side
+	// to keep.
+	const char* kMetaTrimSourceUniqueId = "PlaneRelations.TrimSourceUniqueID";
+	const char* kMetaTrimCutterUniqueId = "PlaneRelations.TrimCutterUniqueID";
+	const char* kMetaKeepPointX = "PlaneRelations.KeepPointX";
+	const char* kMetaKeepPointY = "PlaneRelations.KeepPointY";
+	const char* kMetaKeepPointZ = "PlaneRelations.KeepPointZ";
+
 	// Corner-point metadata (R6).
 	const char* kMetaSourceC = "PlaneRelations.SourceC";
 	const char* kMetaEdgeCount = "PlaneRelations.EdgeCount";
@@ -82,6 +98,59 @@ namespace
 		return CCVector3d(v.x, v.y, v.z);
 	}
 
+	//! R10b: human-readable reason for a non-Success trimConvexPolygon() status, used verbatim
+	//! in the Pick & Trim status line (see performTrim()).
+	QString trimStatusMessage(TrimStatus status)
+	{
+		switch (status)
+		{
+		case TrimStatus::WouldVanish:
+			return QObject::tr("would vanish entirely -- click a point clearly inside the surface you want to keep");
+		case TrimStatus::Parallel:
+			return QObject::tr("the two planes are parallel/coplanar -- nothing to trim");
+		case TrimStatus::AmbiguousSide:
+			return QObject::tr("the click point lies exactly on the cutting line -- click more decisively");
+		case TrimStatus::Success:
+		default:
+			return QString();
+		}
+	}
+
+	//! R10b: the two points on the shared intersection line that span the union of all given
+	//! contact-segment endpoints (see trimConvexPolygon()'s contactStart/contactEnd) -- used to
+	//! build the single contact edge that spans both trimmed surfaces when "Trim both" is on.
+	//! Reference direction is simply the first non-degenerate pair among `points` (all points
+	//! are guaranteed collinear -- they all lie on the same plane-plane intersection line).
+	std::pair<CCVector3d, CCVector3d> unionSegmentOnLine(const std::vector<CCVector3d>& points)
+	{
+		CCVector3d dir(0, 0, 0);
+		for (size_t i = 1; i < points.size() && dir.norm() < 1e-12; ++i)
+		{
+			dir = points[i] - points[0];
+		}
+		dir.normalize();
+
+		double tMin = std::numeric_limits<double>::max();
+		double tMax = std::numeric_limits<double>::lowest();
+		CCVector3d pMin = points.front();
+		CCVector3d pMax = points.front();
+		for (const CCVector3d& p : points)
+		{
+			const double t = (p - points[0]).dot(dir);
+			if (t < tMin)
+			{
+				tMin = t;
+				pMin = p;
+			}
+			if (t > tMax)
+			{
+				tMax = t;
+				pMax = p;
+			}
+		}
+		return { pMin, pMax };
+	}
+
 	//! R9c/V2 finding: a bare ccHObject group is invisible+visibility-locked by default
 	//! (ccHObject's base constructor) -- make our own results groups visible/unlockable
 	//! from the start, same reasoning as the corner-point fix in createCornerEntity().
@@ -98,6 +167,7 @@ qPlaneRelations::qPlaneRelations(QObject* parent)
 	: QObject(parent)
 	, ccStdPluginInterface(":/CC/plugin/qPlaneRelations/info.json")
 	, m_interactiveModeActive(false)
+	, m_isTrimMode(false)
 	, m_interactiveWindow(nullptr)
 	, m_previousInteractionMode(ccGLWindowInterface::MODE_TRANSFORM_CAMERA)
 	, m_hasAnchor(false)
@@ -157,6 +227,7 @@ void qPlaneRelations::doAction()
 		m_dialog = new PlaneRelationsDialog(m_app->getMainWindow());
 		connect(m_dialog, &PlaneRelationsDialog::computeRequested, this, &qPlaneRelations::onComputeRequested);
 		connect(m_dialog, &PlaneRelationsDialog::pickPairButtonClicked, this, &qPlaneRelations::onPickPairButtonClicked);
+		connect(m_dialog, &PlaneRelationsDialog::pickTrimButtonClicked, this, &qPlaneRelations::onPickTrimButtonClicked);
 		connect(m_dialog, &PlaneRelationsDialog::aboutToCloseWhileActive, this, &qPlaneRelations::onDialogClosingWhileActive);
 		connect(m_dialog, &PlaneRelationsDialog::hidePointCloudsToggled, this, &qPlaneRelations::onHidePointCloudsToggled);
 		connect(m_dialog, &PlaneRelationsDialog::hidePlanesToggled, this, &qPlaneRelations::onHidePlanesToggled);
@@ -318,6 +389,104 @@ ccPointCloud* qPlaneRelations::createCornerEntity(const CornerPoint& corner, con
 	cloud->setMetaData(metadata, true);
 
 	return cloud;
+}
+
+ccHObject* qPlaneRelations::createTrimmedFacetEntity(ccHObject* sourceEntity, const PlanarSurface& sourceSurface,
+                                                     const std::vector<CCVector3d>& polygon, ccHObject* cutterEntity,
+                                                     const CCVector3d& keepPoint)
+{
+	if (!sourceEntity || !cutterEntity || polygon.size() < 3)
+	{
+		return nullptr;
+	}
+
+	ccPointCloud* cloud = new ccPointCloud();
+	if (!cloud->reserve(static_cast<unsigned>(polygon.size())))
+	{
+		delete cloud;
+		return nullptr;
+	}
+	for (const CCVector3d& p : polygon)
+	{
+		cloud->addPoint(toCCVector3(p));
+	}
+
+	// Explicit plane equation: the polygon already lies exactly in the source's plane, so
+	// ccFacet::Create() doesn't need to (and shouldn't) re-fit it from the points -- avoids a
+	// redundant least-squares refit of an already-known plane. Convex hull, maxEdgeLength=0
+	// (Plan A, R10-V0: reproduces a convex input polygon's contour, including the degenerate
+	// quad-to-triangle case, without touching getSurface() -- that getter is dead code, see
+	// projectPlan.md R10-V0).
+	const PointCoordinateType planeEquation[4] = {
+		static_cast<PointCoordinateType>(sourceSurface.normal.x),
+		static_cast<PointCoordinateType>(sourceSurface.normal.y),
+		static_cast<PointCoordinateType>(sourceSurface.normal.z),
+		static_cast<PointCoordinateType>(sourceSurface.d)
+	};
+	// transferOwnership=true (qFacets' own usage pattern, qFacets.cpp:540): the facet takes
+	// over `cloud`'s lifetime, no separate delete needed on success.
+	ccFacet* facet = ccFacet::Create(cloud, /*maxEdgeLength=*/0, /*transferOwnership=*/true, planeEquation);
+	if (!facet)
+	{
+		delete cloud;
+		return nullptr;
+	}
+
+	facet->setName(sourceEntity->getName() + QStringLiteral(" (trimmed)"));
+	facet->setVisible(true);
+	facet->lockVisibility(false);
+
+	QVariantMap metadata;
+	metadata[kMetaSchemaVersion] = kPlaneRelationsMetadataSchemaVersion;
+	metadata[kMetaSource] = QString(kSourceInteractive);
+	metadata[kMetaTrimSourceUniqueId] = sourceEntity->getUniqueID();
+	metadata[kMetaTrimCutterUniqueId] = cutterEntity->getUniqueID();
+	metadata[kMetaKeepPointX] = keepPoint.x;
+	metadata[kMetaKeepPointY] = keepPoint.y;
+	metadata[kMetaKeepPointZ] = keepPoint.z;
+	facet->setMetaData(metadata, true);
+
+	// R10b: sibling of the source (same parent), NOT under the results root -- reuses
+	// attachResultsRoot()'s "already-parented, then addToDB()" pattern (it isn't
+	// root-specific despite the name, see its own doc comment).
+	attachResultsRoot(facet, sourceEntity->getParent());
+	return facet;
+}
+
+bool qPlaneRelations::hasExistingEdgeForPair(ccHObject* root, unsigned uidA, unsigned uidB) const
+{
+	if (!root)
+	{
+		return false;
+	}
+
+	auto groupHasPair = [&](ccHObject* group) -> bool {
+		if (!group)
+		{
+			return false;
+		}
+		for (unsigned i = 0; i < group->getChildrenNumber(); ++i)
+		{
+			ccHObject* child = group->getChild(i);
+			if (!child || !child->isKindOf(CC_TYPES::POLY_LINE))
+			{
+				continue;
+			}
+			if (!child->hasMetaData(kMetaSourceAUniqueId) || !child->hasMetaData(kMetaSourceBUniqueId))
+			{
+				continue;
+			}
+			const unsigned a = child->getMetaData(kMetaSourceAUniqueId).toUInt();
+			const unsigned b = child->getMetaData(kMetaSourceBUniqueId).toUInt();
+			if ((a == uidA && b == uidB) || (a == uidB && b == uidA))
+			{
+				return true;
+			}
+		}
+		return false;
+	};
+
+	return groupHasPair(root) || groupHasPair(findInteractiveGroup(root));
 }
 
 ccHObject* qPlaneRelations::findCommonAncestor(const std::vector<ccHObject*>& entities) const
@@ -820,7 +989,7 @@ void qPlaneRelations::computeAndBuildResults(const RelationParams& params)
 // itself is left untouched -- only the signal flags needed to observe clicks/moves/releases
 // are added on top (T4b/T16 pattern, AGENTS.md).
 
-void qPlaneRelations::startInteractiveMode()
+void qPlaneRelations::startInteractiveMode(bool trimMode)
 {
 	if (m_interactiveModeActive || !m_app)
 	{
@@ -830,13 +999,13 @@ void qPlaneRelations::startInteractiveMode()
 	ccGLWindowInterface* window = m_app->getActiveGLWindow();
 	if (!window)
 	{
-		ccLog::Warning("[qPlaneRelations] No active 3D view -- cannot start Pick Pair mode.");
+		ccLog::Warning("[qPlaneRelations] No active 3D view -- cannot start Pick Pair/Pick & Trim mode.");
 		return;
 	}
 
 	if (!m_app->pickingHub())
 	{
-		ccLog::Warning("[qPlaneRelations] No picking hub available -- cannot start Pick Pair mode.");
+		ccLog::Warning("[qPlaneRelations] No picking hub available -- cannot start Pick Pair/Pick & Trim mode.");
 		return;
 	}
 
@@ -873,12 +1042,21 @@ void qPlaneRelations::startInteractiveMode()
 
 	m_hasAnchor = false;
 	m_anchorEntity = nullptr;
+	m_isTrimMode = trimMode;
 	m_interactiveModeActive = true;
 
 	if (m_dialog)
 	{
-		m_dialog->setPickPairActive(true);
-		m_dialog->setStatusMessage(tr("Pick Pair: click a plane to set the anchor."));
+		if (trimMode)
+		{
+			m_dialog->setPickTrimActive(true);
+			m_dialog->setStatusMessage(tr("Pick & Trim: click the surface to keep/trim first."));
+		}
+		else
+		{
+			m_dialog->setPickPairActive(true);
+			m_dialog->setStatusMessage(tr("Pick Pair: click a plane to set the anchor."));
+		}
 	}
 }
 
@@ -912,11 +1090,18 @@ void qPlaneRelations::stopInteractiveMode()
 	// hid on any mode exit (Keep/ESC-stage-2/dialog close), not just an explicit uncheck.
 	restoreObstructingClouds();
 
+	const bool wasTrimMode = m_isTrimMode;
+	m_isTrimMode = false;
+
 	if (m_dialog)
 	{
+		// Both reset unconditionally -- only one could have been active, and this also covers
+		// the "switch mode" callers (onPickPairButtonClicked()/onPickTrimButtonClicked()) that
+		// call stopInteractiveMode() on the OTHER mode before starting their own.
 		m_dialog->setPickPairActive(false);
+		m_dialog->setPickTrimActive(false);
 		m_dialog->setHidePointCloudsChecked(false);
-		m_dialog->setStatusMessage(tr("Pick Pair mode ended."));
+		m_dialog->setStatusMessage(wasTrimMode ? tr("Pick & Trim mode ended.") : tr("Pick Pair mode ended."));
 	}
 }
 
@@ -1065,7 +1250,10 @@ void qPlaneRelations::restorePlanarCandidates()
 
 	for (const std::pair<ccHObject*, bool>& entry : m_hiddenPlanesPreviousVisibility)
 	{
-		if (entry.first)
+		// R10b: an entity remembered here from BEFORE a Pick & Trim superseded it must stay
+		// hidden -- restoring its pre-hide visibility would silently resurrect a trimmed-away
+		// source (see projectPlan.md R10b Punkt 5).
+		if (entry.first && !entry.first->getMetaData(kMetaSuperseded).toBool())
 		{
 			entry.first->setVisible(entry.second);
 		}
@@ -1252,9 +1440,18 @@ bool qPlaneRelations::eventFilter(QObject* watched, QEvent* event)
 
 void qPlaneRelations::onPickPairButtonClicked()
 {
+	// R10b: Pick & Trim is active instead -- switch modes rather than acting on ITS gesture
+	// state (mutual exclusion, see startInteractiveMode() doc comment).
+	if (m_interactiveModeActive && m_isTrimMode)
+	{
+		stopInteractiveMode();
+		startInteractiveMode(false);
+		return;
+	}
+
 	if (!m_interactiveModeActive)
 	{
-		startInteractiveMode();
+		startInteractiveMode(false);
 	}
 	else if (m_hasAnchor)
 	{
@@ -1262,6 +1459,34 @@ void qPlaneRelations::onPickPairButtonClicked()
 		if (m_dialog)
 		{
 			m_dialog->setStatusMessage(tr("Pick Pair: gesture cancelled -- click a plane to set the anchor."));
+		}
+	}
+	else
+	{
+		stopInteractiveMode();
+	}
+}
+
+void qPlaneRelations::onPickTrimButtonClicked()
+{
+	// R10b: Pick Pair is active instead -- switch modes.
+	if (m_interactiveModeActive && !m_isTrimMode)
+	{
+		stopInteractiveMode();
+		startInteractiveMode(true);
+		return;
+	}
+
+	if (!m_interactiveModeActive)
+	{
+		startInteractiveMode(true);
+	}
+	else if (m_hasAnchor)
+	{
+		cancelCurrentGesture();
+		if (m_dialog)
+		{
+			m_dialog->setStatusMessage(tr("Pick & Trim: gesture cancelled -- click the surface to keep/trim first."));
 		}
 	}
 	else
@@ -1336,6 +1561,9 @@ void qPlaneRelations::onItemPicked(const ccPickingListener::PickedItem& pickedIt
 	// dropped) -- give it a specific hint (B1 finding) instead of the generic "missed"
 	// wording used for an empty-space click.
 	const bool hitPointCloud = entity && entity->isKindOf(CC_TYPES::POINT_CLOUD);
+	// R10b: the two modes share every guard clause below (V13) -- only the status-line prefix
+	// and the actual gesture-resolve step (bottom of this function) differ.
+	const QString modePrefix = m_isTrimMode ? tr("Pick & Trim") : tr("Pick Pair");
 
 	if (!m_hasAnchor)
 	{
@@ -1344,18 +1572,22 @@ void qPlaneRelations::onItemPicked(const ccPickingListener::PickedItem& pickedIt
 			if (m_dialog)
 			{
 				m_dialog->setStatusMessage(hitPointCloud
-				    ? tr("Pick Pair: hit a point cloud -- pick a planar surface, or hide point clouds.")
-				    : tr("Pick Pair: click missed a plane -- try again."));
+				    ? tr("%1: hit a point cloud -- pick a planar surface, or hide point clouds.").arg(modePrefix)
+				    : tr("%1: click missed a plane -- try again.").arg(modePrefix));
 			}
 			return;
 		}
 
+		// R10b: for Pick & Trim, the anchor's pick point IS the keep point for the target
+		// surface (m_anchorPoint3D, set by setAnchor() below) -- no separate storage needed.
 		setAnchor(entity, p3D);
 		showOverlay(true);
 		updateOverlay(pickedItem.clickPoint.x(), pickedItem.clickPoint.y());
 		if (m_dialog)
 		{
-			m_dialog->setStatusMessage(tr("Pick Pair: anchor set on '%1' -- click the second plane.").arg(entity->getName()));
+			m_dialog->setStatusMessage(m_isTrimMode
+			    ? tr("Pick & Trim: keep side of '%1' set -- click the cutting surface.").arg(entity->getName())
+			    : tr("Pick Pair: anchor set on '%1' -- click the second plane.").arg(entity->getName()));
 		}
 		return;
 	}
@@ -1366,8 +1598,8 @@ void qPlaneRelations::onItemPicked(const ccPickingListener::PickedItem& pickedIt
 		if (m_dialog)
 		{
 			m_dialog->setStatusMessage(hitPointCloud
-			    ? tr("Pick Pair: hit a point cloud -- anchor on '%1' kept, pick a planar surface or hide point clouds.").arg(m_anchorEntity->getName())
-			    : tr("Pick Pair: click missed -- anchor on '%1' kept, pick the second plane.").arg(m_anchorEntity->getName()));
+			    ? tr("%1: hit a point cloud -- anchor on '%2' kept, pick a planar surface or hide point clouds.").arg(modePrefix, m_anchorEntity->getName())
+			    : tr("%1: click missed -- anchor on '%2' kept, pick the second plane.").arg(modePrefix, m_anchorEntity->getName()));
 		}
 		return;
 	}
@@ -1375,15 +1607,24 @@ void qPlaneRelations::onItemPicked(const ccPickingListener::PickedItem& pickedIt
 	{
 		if (m_dialog)
 		{
-			m_dialog->setStatusMessage(tr("Pick Pair: same plane clicked again -- anchor kept, pick a different plane."));
+			m_dialog->setStatusMessage(tr("%1: same plane clicked again -- anchor kept, pick a different plane.").arg(modePrefix));
 		}
 		return;
 	}
 
-	// A real, different plane: brief highlight, then resolve the gesture (edge or not) and
-	// always tear it down afterwards -- the mode stays active for the next pair.
+	// A real, different plane: brief highlight, then resolve the gesture and always tear it
+	// down afterwards -- the mode stays active for the next pair.
 	entity->setTempColor(ccColor::Rgb(0, 200, 255)); // Farbe B
 	entity->enableTempColor(true);
+
+	if (m_isTrimMode)
+	{
+		const bool trimBoth = m_dialog && m_dialog->trimBothSides();
+		performTrim(m_anchorEntity, m_anchorPoint3D, entity, p3D, trimBoth);
+		entity->enableTempColor(false);
+		cancelCurrentGesture();
+		return;
+	}
 
 	const QString nameA = m_anchorEntity->getName();
 	const QString nameB = entity->getName();
@@ -1447,4 +1688,171 @@ void qPlaneRelations::onItemPicked(const ccPickingListener::PickedItem& pickedIt
 
 	entity->enableTempColor(false);
 	cancelCurrentGesture();
+}
+
+void qPlaneRelations::performTrim(ccHObject* targetEntity, const CCVector3& targetKeepPoint,
+                                  ccHObject* cutterEntity, const CCVector3& cutterKeepPoint, bool trimBoth)
+{
+	if (!m_app || !targetEntity || !cutterEntity)
+	{
+		return;
+	}
+
+	PlanarSurface targetSurface;
+	PlanarSurface cutterSurface;
+	if (!PlanarEntityAdapter::fromEntity(targetEntity, targetSurface) || !PlanarEntityAdapter::fromEntity(cutterEntity, cutterSurface))
+	{
+		if (m_dialog)
+		{
+			m_dialog->setStatusMessage(tr("Pick & Trim: failed to read the geometry of '%1'/'%2'.").arg(targetEntity->getName(), cutterEntity->getName()));
+		}
+		return;
+	}
+
+	const RelationParams params = m_dialog ? m_dialog->relationParams() : RelationParams();
+
+	// Both trims (if "Trim both") are computed from the ORIGINAL, untouched geometry of both
+	// entities -- order-independent, see projectPlan.md R10b Punkt 3b.
+	const TrimResult targetTrim = RelationEngine::trimConvexPolygon(targetSurface, cutterSurface, toCCVector3d(targetKeepPoint), params);
+	if (targetTrim.status != TrimStatus::Success)
+	{
+		if (m_dialog)
+		{
+			m_dialog->setStatusMessage(tr("Pick & Trim: '%1' %2.").arg(targetEntity->getName(), trimStatusMessage(targetTrim.status)));
+		}
+		return;
+	}
+
+	TrimResult cutterTrim;
+	if (trimBoth)
+	{
+		cutterTrim = RelationEngine::trimConvexPolygon(cutterSurface, targetSurface, toCCVector3d(cutterKeepPoint), params);
+		if (cutterTrim.status != TrimStatus::Success)
+		{
+			// Atomic: if either side fails, NEITHER is applied -- no partial trim.
+			if (m_dialog)
+			{
+				m_dialog->setStatusMessage(tr("Pick & Trim: '%1' %2. No change made.").arg(cutterEntity->getName(), trimStatusMessage(cutterTrim.status)));
+			}
+			return;
+		}
+	}
+
+	ccHObject* newTarget = createTrimmedFacetEntity(targetEntity, targetSurface, targetTrim.polygon, cutterEntity, toCCVector3d(targetKeepPoint));
+	ccHObject* newCutter = trimBoth
+	    ? createTrimmedFacetEntity(cutterEntity, cutterSurface, cutterTrim.polygon, targetEntity, toCCVector3d(cutterKeepPoint))
+	    : nullptr;
+	if (!newTarget || (trimBoth && !newCutter))
+	{
+		if (m_dialog)
+		{
+			m_dialog->setStatusMessage(tr("Pick & Trim: failed to build the trimmed ccFacet(s)."));
+		}
+		if (newTarget)
+		{
+			m_app->removeFromDB(newTarget, true);
+		}
+		if (newCutter)
+		{
+			m_app->removeFromDB(newCutter, true);
+		}
+		return;
+	}
+
+	// R10b Punkt 5: never delete the source -- hide it and tag it Superseded instead.
+	// PlanarEntityAdapter::collect() (and therefore both the auto collection path and the
+	// Hide-checkboxes' candidate lists) now skips it entirely.
+	auto supersede = [](ccHObject* source) {
+		source->setVisible(false);
+		QVariantMap metadata;
+		metadata[kMetaSuperseded] = true;
+		source->setMetaData(metadata, true);
+	};
+	supersede(targetEntity);
+	if (trimBoth)
+	{
+		supersede(cutterEntity);
+	}
+
+	// Contact edge: the union of both trims' contact segments on the shared intersection line
+	// (R10b Punkt 6) -- with "Trim both" off, this is exactly the target's own contact
+	// segment (the cutter side isn't trimmed, so it contributes no additional points).
+	std::vector<CCVector3d> contactCandidates = { targetTrim.contactStart, targetTrim.contactEnd };
+	if (trimBoth)
+	{
+		contactCandidates.push_back(cutterTrim.contactStart);
+		contactCandidates.push_back(cutterTrim.contactEnd);
+	}
+	const std::pair<CCVector3d, CCVector3d> unionSegment = unionSegmentOnLine(contactCandidates);
+
+	ccHObject* cutterForEdge = trimBoth ? newCutter : cutterEntity;
+	const unsigned uidTarget = newTarget->getUniqueID();
+	const unsigned uidCutter = cutterForEdge->getUniqueID();
+
+	ccHObject* commonParent = findCommonAncestor({ targetEntity, cutterEntity });
+	ccHObject* root = findExistingResultsRoot(commonParent);
+	if (!root)
+	{
+		// Same lazy-create semantics as Pick Pair's onItemPicked() -- only a macro "Compute
+		// Relations" run replaces a results root (R8); Pick & Trim creates one if needed.
+		root = makeResultsGroup("Plane Relations");
+		QVariantMap rootMetadata;
+		rootMetadata[kMetaSchemaVersion] = kPlaneRelationsMetadataSchemaVersion;
+		rootMetadata[kMetaCollectionType] = QStringLiteral("RelationResults");
+		rootMetadata[kMetaSourcePlugin] = QStringLiteral("qPlaneRelations");
+		root->setMetaData(rootMetadata, true);
+		attachResultsRoot(root, commonParent);
+		m_resultsRoot = root;
+	}
+
+	bool edgeCreated = false;
+	if (!hasExistingEdgeForPair(root, uidTarget, uidCutter))
+	{
+		PlaneRelation relation;
+		relation.type = RelationType::Intersecting;
+		relation.hasEdge = true;
+		relation.edgeStart = unionSegment.first;
+		relation.edgeEnd = unionSegment.second;
+		CCVector3d dir = relation.edgeEnd - relation.edgeStart;
+		relation.edgeLength = dir.norm();
+		if (relation.edgeLength > 1e-12)
+		{
+			dir /= relation.edgeLength;
+		}
+		relation.edgeDirection = dir;
+		relation.clippedLength = relation.edgeLength;
+
+		// Angle/orthogonal metadata: the ORIGINAL normals (trimming only changes the
+		// boundary, never the plane itself) -- same formula as computePairRelation()/
+		// computeForcedEdge(), deliberately duplicated rather than refactored (R9a precedent).
+		CCVector3d nA = targetSurface.normal;
+		CCVector3d nB = cutterSurface.normal;
+		nA.normalize();
+		nB.normalize();
+		constexpr double kPiLocal = 3.14159265358979323846;
+		const double cosTheta = std::min(1.0, std::fabs(nA.dot(nB)));
+		relation.angleDeg = std::acos(cosTheta) * 180.0 / kPiLocal;
+		relation.orthogonal = std::fabs(90.0 - relation.angleDeg) <= params.parallelAngleToleranceDeg;
+
+		ccHObject* interactiveGroup = findOrCreateInteractiveGroup(root);
+		ccPolyline* edge = createEdgeEntity(relation, newTarget, cutterForEdge, true);
+		if (edge && interactiveGroup)
+		{
+			interactiveGroup->addChild(edge);
+			edgeCreated = true;
+		}
+	}
+
+	refreshResultsView();
+
+	if (m_dialog)
+	{
+		QString message = tr("Pick & Trim: '%1' trimmed").arg(newTarget->getName());
+		if (trimBoth)
+		{
+			message += tr(", '%1' trimmed").arg(newCutter->getName());
+		}
+		message += edgeCreated ? tr(", contact edge created.") : tr(", contact edge already existed.");
+		m_dialog->setStatusMessage(message);
+	}
 }

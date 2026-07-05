@@ -100,6 +100,14 @@ namespace PlanarEntityAdapter
 
 	namespace
 	{
+		// R10b: a source entity that Pick & Trim has replaced with a trimmed ccFacet is
+		// hidden and tagged Superseded rather than deleted (never lost, always inspectable) --
+		// but it must not re-enter relations/corners as if it were still current geometry
+		// (the trimmed facet already represents it). Same metadata key/namespace as
+		// qPlaneRelations.cpp's kMetaSuperseded (duplicated literal on purpose -- this is the
+		// only qCC_db-facing layer, it shouldn't depend on qPlaneRelations' private constants).
+		const char* kMetaSuperseded = "PlaneRelations.Superseded";
+
 		void collectRecursive(ccHObject* entity,
 		                      std::unordered_set<ccHObject*>& seen,
 		                      std::vector<CollectedEntity>& result)
@@ -109,6 +117,11 @@ namespace PlanarEntityAdapter
 				return;
 			}
 			seen.insert(entity);
+
+			if (entity->getMetaData(kMetaSuperseded).toBool())
+			{
+				return; // R10b: superseded by a trimmed result -- excluded, children too
+			}
 
 			if (entity->isKindOf(CC_TYPES::PLANE))
 			{

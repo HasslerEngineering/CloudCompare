@@ -71,14 +71,18 @@ PlaneRelationsDialog::PlaneRelationsDialog(QWidget* parent)
 	, m_extendEdgesCheck(new QCheckBox(tr("Extend edges to corners"), this))
 	, m_hidePointCloudsCheck(new QCheckBox(tr("Hide point clouds"), this))
 	, m_hidePlanesCheck(new QCheckBox(tr("Hide planes"), this))
+	, m_trimBothCheck(new QCheckBox(tr("Trim both"), this))
 	, m_computeButton(new QPushButton(tr("Compute Relations"), this))
 	, m_updateCornersButton(new QPushButton(tr("Update Corners"), this))
 	, m_pickPairButton(new QPushButton(tr("Pick Pair (Esc)"), this))
+	, m_pickTrimButton(new QPushButton(tr("Pick & Trim (Esc)"), this))
 	, m_table(new QTableWidget(this))
 	, m_statusLabel(new QLabel(this))
 {
 	setWindowTitle(tr("Plane Relations"));
 	m_extendEdgesCheck->setChecked(true);
+	// R10b: "Trim both" default ON per projectPlan.md R10-Vorentscheidungen.
+	m_trimBothCheck->setChecked(true);
 
 	QFormLayout* paramLayout = new QFormLayout();
 	paramLayout->addRow(tr("Proximity gate"), m_proximityGateSpin);
@@ -90,6 +94,8 @@ PlaneRelationsDialog::PlaneRelationsDialog(QWidget* parent)
 
 	QHBoxLayout* buttonLayout = new QHBoxLayout();
 	buttonLayout->addWidget(m_pickPairButton);
+	buttonLayout->addWidget(m_pickTrimButton);
+	buttonLayout->addWidget(m_trimBothCheck);
 	buttonLayout->addWidget(m_hidePointCloudsCheck);
 	buttonLayout->addWidget(m_hidePlanesCheck);
 	buttonLayout->addStretch();
@@ -114,6 +120,7 @@ PlaneRelationsDialog::PlaneRelationsDialog(QWidget* parent)
 	connect(m_computeButton, &QPushButton::clicked, this, &PlaneRelationsDialog::computeRequested);
 	connect(m_updateCornersButton, &QPushButton::clicked, this, &PlaneRelationsDialog::updateCornersRequested);
 	connect(m_pickPairButton, &QPushButton::clicked, this, &PlaneRelationsDialog::pickPairButtonClicked);
+	connect(m_pickTrimButton, &QPushButton::clicked, this, &PlaneRelationsDialog::pickTrimButtonClicked);
 	connect(m_hidePointCloudsCheck, &QCheckBox::toggled, this, &PlaneRelationsDialog::hidePointCloudsToggled);
 	connect(m_hidePlanesCheck, &QCheckBox::toggled, this, &PlaneRelationsDialog::hidePlanesToggled);
 
@@ -139,6 +146,17 @@ void PlaneRelationsDialog::setPickPairActive(bool active)
 {
 	m_pickPairButton->setText(active ? tr("Exit Pick Pair (Esc)") : tr("Pick Pair (Esc)"));
 	m_pickPairButton->setStyleSheet(active ? QStringLiteral("background-color: #ffd479;") : QString());
+}
+
+void PlaneRelationsDialog::setPickTrimActive(bool active)
+{
+	m_pickTrimButton->setText(active ? tr("Exit Pick & Trim (Esc)") : tr("Pick & Trim (Esc)"));
+	m_pickTrimButton->setStyleSheet(active ? QStringLiteral("background-color: #79c2ff;") : QString());
+}
+
+bool PlaneRelationsDialog::trimBothSides() const
+{
+	return m_trimBothCheck->isChecked();
 }
 
 void PlaneRelationsDialog::setHidePointCloudsChecked(bool checked)

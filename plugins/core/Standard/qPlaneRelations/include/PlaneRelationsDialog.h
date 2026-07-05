@@ -50,6 +50,12 @@ public:
 	//! click semantics in qPlaneRelations::onPickPairButtonClicked()).
 	void setPickPairActive(bool active);
 
+	//! R10b: same idea as setPickPairActive(), for the "Pick & Trim" button.
+	void setPickTrimActive(bool active);
+	//! R10b: state of the "Trim both" checkbox (default checked) -- read at gesture-resolve
+	//! time, like relationParams().
+	bool trimBothSides() const;
+
 	//! R9e: forces the checkbox back to unchecked without emitting hidePointCloudsToggled
 	//! (used when qPlaneRelations restores cloud visibility on its own, e.g. mode teardown).
 	void setHidePointCloudsChecked(bool checked);
@@ -67,6 +73,10 @@ signals:
 	//! qPlaneRelations decides whether this starts the mode, cancels the current gesture, or
 	//! exits the mode entirely (two-stage semantics, see AGENTS.md T17).
 	void pickPairButtonClicked();
+	//! R10b: same two-stage-click semantics as pickPairButtonClicked(), for "Pick & Trim".
+	//! Clicking this while Pick Pair is active switches modes (mutual exclusion); the Space
+	//! shortcut stays exclusively bound to pickPairButtonClicked().
+	void pickTrimButtonClicked();
 	//! R9: fired from closeEvent(), before the dialog actually closes.
 	void aboutToCloseWhileActive();
 	//! R9e: "Hide point clouds" checkbox toggled by the user.
@@ -103,9 +113,11 @@ private:
 	QCheckBox* m_extendEdgesCheck;
 	QCheckBox* m_hidePointCloudsCheck;
 	QCheckBox* m_hidePlanesCheck;
+	QCheckBox* m_trimBothCheck;
 	QPushButton* m_computeButton;
 	QPushButton* m_updateCornersButton;
 	QPushButton* m_pickPairButton;
+	QPushButton* m_pickTrimButton;
 	QTableWidget* m_table;
 	QLabel* m_statusLabel;
 };

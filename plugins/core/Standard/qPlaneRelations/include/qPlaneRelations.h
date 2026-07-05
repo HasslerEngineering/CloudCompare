@@ -49,8 +49,13 @@ protected slots:
 
 	//! R9: two-stage semantics (see PlaneRelationsDialog::pickPairButtonClicked doc comment
 	//! and AGENTS.md T17): no mode active -> start it; mode active with an anchor set ->
-	//! cancel just the current gesture; mode active without an anchor -> exit the mode.
+	//! cancel just the current gesture; mode active without an anchor -> exit the mode. R10b:
+	//! if Pick & Trim is currently active instead, switches modes (full teardown, then start
+	//! Pick Pair fresh) rather than acting on Pick & Trim's gesture state.
 	void onPickPairButtonClicked();
+	//! R10b: same two-stage semantics as onPickPairButtonClicked(), for "Pick & Trim". Switches
+	//! away from Pick Pair if that is currently active instead.
+	void onPickTrimButtonClicked();
 	//! R9: the dialog was closed while the interactive mode was active -- full teardown.
 	void onDialogClosingWhileActive();
 
@@ -111,6 +116,31 @@ private:
 	ccPointCloud* createCornerEntity(const CornerPoint& corner, const QString& nameA,
 	                                 const QString& nameB, const QString& nameC) const;
 
+	//! R10b: builds a ccFacet from a trimConvexPolygon() result polygon (Plan A, R10-V0),
+	//! named "<source> (trimmed)", attached as a SIBLING of `sourceEntity` (same parent, not
+	//! under the results root -- unlike edges/corners). Returns nullptr (nothing attached) on
+	//! failure. Does not touch `sourceEntity` itself (see supersedeEntity()).
+	ccHObject* createTrimmedFacetEntity(ccHObject* sourceEntity, const PlanarSurface& sourceSurface,
+	                                    const std::vector<CCVector3d>& polygon, ccHObject* cutterEntity,
+	                                    const CCVector3d& keepPoint);
+	//! R10b: whether `root` (its direct children plus its Interactive subfolder) already has
+	//! an edge whose SourceA/BUniqueID metadata match {uidA, uidB} in either order -- Pick &
+	//! Trim only ever creates the contact edge once per pair.
+	bool hasExistingEdgeForPair(ccHObject* root, unsigned uidA, unsigned uidB) const;
+	//! R10b: reads `targetEntity`/`cutterEntity`'s current geometry, trims `targetEntity`
+	//! against `cutterEntity`'s plane (keeping the side of `targetKeepPoint`), and -- if
+	//! `trimBoth` -- symmetrically trims `cutterEntity` against `targetEntity`'s ORIGINAL
+	//! plane (keeping the side of `cutterKeepPoint`), both computed from the untouched source
+	//! geometry (order-independent, see projectPlan.md R10b). On success: creates the
+	//! resulting ccFacet(s) as siblings of their source, marks the source(s)
+	//! Superseded/invisible (never deleted), and creates the contact edge for the pair if one
+	//! doesn't already exist yet (createEdgeEntity(), Interactive subfolder). On any
+	//! non-Success TrimStatus (Parallel/WouldVanish/AmbiguousSide): status-line message only,
+	//! no scene change at all (atomic -- if "Trim both" is on and either side fails, neither is
+	//! applied).
+	void performTrim(ccHObject* targetEntity, const CCVector3& targetKeepPoint,
+	                 ccHObject* cutterEntity, const CCVector3& cutterKeepPoint, bool trimBoth);
+
 	//! R8: lowest common ancestor of `entities` in the DB tree (walks each entity's
 	//! getParent() chain up to the DB root and intersects them from the root side).
 	//! Falls back to m_app->dbRootObject() if `entities` is empty or shares no ancestor.
@@ -150,7 +180,12 @@ private:
 	// (F6-F10 facts) for the verified mechanism. Only INTERACT_SIG_MOUSE_MOVED is added on
 	// top of the current interaction mode, for the rubber-band overlay between clicks.
 
-	void startInteractiveMode();
+	//! R10b: `trimMode` selects which of the two gestures click 2 resolves into (Pick Pair's
+	//! computeForcedEdge() vs. Pick & Trim's performTrim()) -- everything else (anchor,
+	//! highlight, rubber-band, ESC ladder, picking-hub listener) is the single shared state
+	//! machine (V13: verified structure, no duplicated picking/overlay logic for the second
+	//! mode).
+	void startInteractiveMode(bool trimMode);
 	//! Full teardown: restores the interaction mode, removes the picking-hub listener and
 	//! the event filter. Also clears any pending gesture first (see cancelCurrentGesture()).
 	void stopInteractiveMode();
@@ -188,6 +223,10 @@ private:
 	void restorePlanarCandidates();
 
 	bool m_interactiveModeActive;
+	//! R10b: which gesture is active while m_interactiveModeActive is true -- false = Pick
+	//! Pair, true = Pick & Trim (V13: single shared mode/anchor/overlay state machine, not a
+	//! second parallel set of members).
+	bool m_isTrimMode;
 	ccGLWindowInterface* m_interactiveWindow;
 	ccGLWindowInterface::INTERACTION_FLAGS m_previousInteractionMode;
 	QPointer<QWidget> m_escapeFilterWidget;
