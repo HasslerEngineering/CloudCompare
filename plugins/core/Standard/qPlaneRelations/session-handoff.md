@@ -7,6 +7,93 @@ Befunde-Abschnitte sind das wichtigste Signal für die Planungsebene.
 
 ---
 
+## Eintrag 2026-07-05 — Einzeltask-Session: R10g (Hide planes fuer Komposit-Entities, B14)
+
+### Befund (Code-Nachweis vor der Umsetzung)
+`ccFacet::drawMeOnly()` (`libs/qCC_db/src/ccFacet.cpp:399-418`) zeichnet ausschließlich den
+optionalen Normalenvektor-Pfeil -- die tatsächlich sichtbare Geometrie (Kontur-Polyline,
+2D-Polygon-Mesh) liegt in Enkelkindern (`facet -> contourVertices -> {contourPolyline,
+polygonMesh}`, siehe `ensureFacetPolygonMesh()`/R10d und `ccFacet::
+createInternalRepresentation()`), die beim normalen `ccHObject::draw()`-Rekursionsdurchlauf
+JEWEILS ihren EIGENEN `m_visible`/Temp-Color-Zustand prüfen -- unabhängig vom Facet-Objekt
+selbst. `setVisible(false)`/`setTempColor()` auf dem Facet-Objekt hat daher **keinerlei
+Effekt** auf das tatsächlich Gezeichnete. Bestätigt B14 exakt. **Punkt 2 des Kickoffs
+(Highlight-Lücke) ebenfalls bestätigt:** dieselbe Analyse trifft 1:1 auf
+`setTempColor()`/`enableTempColor()` zu -- der Pick-Pair-/Pick-&-Trim-Anker-Highlight auf
+einem Facet (`setAnchor()`, `onItemPicked()`s zweiter Klick) war vor diesem Fix ebenfalls
+unsichtbar (Mesh/Kontur rendern in ihrer eigenen, ungetönten Farbe), da beide Mechanismen
+(Sichtbarkeit, Temp-Color) auf demselben Komposit-Muster beruhen.
+
+### Umsetzung
+1. Neuer gemeinsamer Helper `collectVisibilityRelevantNodes()` (`qPlaneRelations.cpp`,
+   anonymer Namensraum): liefert `entity` selbst plus, falls `ccFacet`, dessen
+   `getContour()`- und `getPolygon()`-Kinder (die `contourVertices`-Datenhalter-Wolke
+   selbst bleibt bewusst ausgenommen -- immer unsichtbar by design, V14). Für eine
+   `ccPlane` (kein Komposit) einfach `{ entity }`.
+2. `hidePlanarCandidates()`/`restorePlanarCandidates()`: `m_hiddenPlanesPreviousVisibility`
+   von `std::vector<std::pair<ccHObject*,bool>>` auf einen neuen `HiddenPlaneEntry`-Typ
+   (`qPlaneRelations.h`) erweitert -- `node` (das tatsächlich getoggelte Objekt), `previousVisibility`,
+   `guard` (die Top-Level-Kandidaten-Entity für den Superseded-Check). Hide-Pfad iteriert
+   jetzt über `collectVisibilityRelevantNodes()` je Kandidat statt nur über den Kandidaten
+   selbst; Restore prüft den Superseded-Guard weiterhin (unveraendert gegenüber R10b/R9g),
+   aber jetzt korrekt gegen die Top-Level-Entity (ein Mesh-/Kontur-Kind trägt die
+   `Superseded`-Metadaten nie selbst).
+3. Neue Helper `setPlanarHighlight()`/`clearPlanarHighlight()` (dieselbe
+   `collectVisibilityRelevantNodes()`-Basis) ersetzen alle direkten
+   `entity->setTempColor()`/`enableTempColor()`-Aufrufe für Anker-/Zweitklick-Highlights
+   (`setAnchor()`, `cancelCurrentGesture()`, `onItemPicked()`s drei Stellen). Die
+   Overlay-Entities (Gummiband, Anker-Marker) bleiben unverändert -- eigenständige
+   Polylines, kein Facet-Komposit-Problem.
+
+### Erledigt
+- **R10g:** `collectVisibilityRelevantNodes()`, `setPlanarHighlight()`/
+  `clearPlanarHighlight()`, `HiddenPlaneEntry`-Struktur (Header), Hide-Planes- und
+  Highlight-Pfade umgestellt. Build grün, 43/43 Engine-Tests grün (Engine unberührt --
+  R10g ist reine qCC_db-Logik).
+
+### Automatisch validiert
+- `qPlaneRelations`-Release-Target grün gebaut.
+- `qPlaneRelationsTests.exe`: 43/43 grün (unverändert).
+
+### Nicht automatisch validiert
+- Komplette manuelle qCC-Validierung von R10e-R10g steht aus -- siehe aktualisierte
+  Prüfliste P1-P5 unten (P4 ist der direkte B14-Nachweis inkl. Highlight-Punkt 2).
+
+### Aktualisierte manuelle Prüfliste (R10e-R10g, nach Neuinstallation)
+Vorher: alle laufenden `CloudCompare.exe`-Instanzen schließen, dann
+`cmake --install C:\AI\CloudCompare\CloudCompare-build --config Release` ausführen.
+
+**P1 (B12, kritischster Punkt):** Ergebnis-Facet erneut kreuzend trimmen (Pick & Trim an
+einer dritten Fläche) → Facet wird sichtbar KLEINER; Kontaktkante korrekt. **Bitte bei
+diesem Test die neue `[qPlaneRelations] performTrim(): ...`-Logzeile aus der Konsole
+mitschicken** (B12 ist noch ungeklärt, siehe R10e-Eintrag -- die Logzeile ist die
+vorgesehene nächste Datenquelle).
+
+**P2 (B13):** Trim-Workflow (Wand/Boden/Drittfläche, "Trim both"), danach Facets/gemeinsamen
+Parent selektieren, "Update Corners" → Ecken erscheinen an den Trim-Kanten; Konsole zeigt
+plausibles "Collected N"; Skip-Meldung ("N edge(s) skipped: source not in selection") nur,
+wenn wirklich etwas übersprungen wurde.
+
+**P3 (B13):** Vor dem Trim per Pick Pair gesetzte Kante überlebt den Trim ihrer Flächen und
+fließt weiter in die Ecken ein (Redirect greift, "Update Corners" nach dem Trim).
+
+**P4 (B14):** "Hide planes" erfasst Facets vollständig (keine Restfüllung, keine
+Restkontur); Restore exakt (inkl. Superseded-Facets bleiben ausgeblendet). Zusätzlich:
+Pick-Pair-/Pick-&-Trim-Anker auf einem Facet ist jetzt sichtbar highlighted (vorher
+unsichtbar, siehe Befund oben).
+
+**P5:** Regression: Einfach-Trim (Plane→Plane), Verlängern, Trim both aus (Dachsparren),
+Pick Pair, Space, ESC-Leiter, R9d-Schutz.
+
+### Nächster Schritt
+1. **Johannes führt P1-P5 durch** (nach Schließen aller qCC-Instanzen + Neuinstallation),
+   meldet insbesondere die P1-Logzeile zurück (B12-Diagnose) und das P2/P3-Ergebnis
+   (B13-Fix-Nachweis).
+2. Bei weiteren Befunden: kleine Nachbesserungs-Tasks spezifizieren.
+3. B12 bleibt bis zur P1-Logzeilen-Rückmeldung offen -- keine weitere Spekulation vorher.
+
+---
+
 ## Eintrag 2026-07-05 — Einzeltask-Session: R10f (Kanten-Provenienz nach Supersession, B13)
 
 ### V23 (Code-Nachweis vor der Umsetzung)

@@ -252,6 +252,63 @@ namespace
 		return nullptr;
 	}
 
+	//! R10g/B14: a ccFacet's actually-drawn geometry (contour polyline, polygon mesh) lives in
+	//! grandchildren with their OWN independent m_visible/temp-color state -- ccFacet's own
+	//! drawMeOnly() only ever draws the optional normal-vector arrow, never forwards state to
+	//! children (verified by reading ccFacet.cpp, not assumed), and ccHObject::draw()'s
+	//! visibility gate is checked per object as each is separately traversed. setVisible()/
+	//! setTempColor() on the facet object itself therefore has NO effect on what's actually
+	//! rendered. Returns `entity` plus, if it's a ccFacet, its contour polyline and polygon
+	//! mesh (the contourVertices data-holder cloud itself is deliberately excluded -- always
+	//! invisible by design, see V14 in session-handoff.md). For a ccPlane (no composite
+	//! children), this is just `{ entity }`.
+	void collectVisibilityRelevantNodes(ccHObject* entity, std::vector<ccHObject*>& out)
+	{
+		if (!entity)
+		{
+			return;
+		}
+		out.push_back(entity);
+		if (entity->isA(CC_TYPES::FACET))
+		{
+			ccFacet* facet = static_cast<ccFacet*>(entity);
+			if (ccPolyline* contour = facet->getContour())
+			{
+				out.push_back(contour);
+			}
+			if (ccMesh* mesh = facet->getPolygon())
+			{
+				out.push_back(mesh);
+			}
+		}
+	}
+
+	//! R10g/B14: applies the anchor/highlight temp color to `entity`'s full
+	//! collectVisibilityRelevantNodes() set, not just the entity itself -- otherwise a
+	//! ccFacet anchor highlights invisibly (its mesh/contour render in their own, un-tinted
+	//! color; see collectVisibilityRelevantNodes()'s doc comment).
+	void setPlanarHighlight(ccHObject* entity, const ccColor::Rgb& color)
+	{
+		std::vector<ccHObject*> nodes;
+		collectVisibilityRelevantNodes(entity, nodes);
+		for (ccHObject* node : nodes)
+		{
+			node->setTempColor(color);
+			node->enableTempColor(true);
+		}
+	}
+
+	//! Counterpart to setPlanarHighlight().
+	void clearPlanarHighlight(ccHObject* entity)
+	{
+		std::vector<ccHObject*> nodes;
+		collectVisibilityRelevantNodes(entity, nodes);
+		for (ccHObject* node : nodes)
+		{
+			node->enableTempColor(false);
+		}
+	}
+
 	//! R9c/V2 finding: a bare ccHObject group is invisible+visibility-locked by default
 	//! (ccHObject's base constructor) -- make our own results groups visible/unlockable
 	//! from the start, same reasoning as the corner-point fix in createCornerEntity().
@@ -1393,10 +1450,18 @@ void qPlaneRelations::hidePlanarCandidates()
 		return;
 	}
 
-	for (ccHObject* entity : collectPlanarCandidates())
+	for (ccHObject* candidate : collectPlanarCandidates())
 	{
-		m_hiddenPlanesPreviousVisibility.emplace_back(entity, entity->isVisible());
-		entity->setVisible(false);
+		// R10g/B14: hide the full visibility-relevant subtree (candidate + its facet
+		// mesh/contour, if any), not just `candidate` itself -- otherwise a trimmed-facet
+		// candidate's mesh/contour keep rendering regardless of the checkbox.
+		std::vector<ccHObject*> nodes;
+		collectVisibilityRelevantNodes(candidate, nodes);
+		for (ccHObject* node : nodes)
+		{
+			m_hiddenPlanesPreviousVisibility.push_back({ node, node->isVisible(), candidate });
+			node->setVisible(false);
+		}
 	}
 
 	if (m_app && !m_hiddenPlanesPreviousVisibility.empty())
@@ -1412,14 +1477,16 @@ void qPlaneRelations::restorePlanarCandidates()
 		return;
 	}
 
-	for (const std::pair<ccHObject*, bool>& entry : m_hiddenPlanesPreviousVisibility)
+	for (const HiddenPlaneEntry& entry : m_hiddenPlanesPreviousVisibility)
 	{
 		// R10b: an entity remembered here from BEFORE a Pick & Trim superseded it must stay
 		// hidden -- restoring its pre-hide visibility would silently resurrect a trimmed-away
-		// source (see projectPlan.md R10b Punkt 5).
-		if (entry.first && !entry.first->getMetaData(kMetaSuperseded).toBool())
+		// source (see projectPlan.md R10b Punkt 5). The guard is always the top-level
+		// candidate (R10g/B14: a mesh/contour child never carries the Superseded metadata
+		// itself, only its owning facet does).
+		if (entry.node && entry.guard && !entry.guard->getMetaData(kMetaSuperseded).toBool())
 		{
-			entry.first->setVisible(entry.second);
+			entry.node->setVisible(entry.previousVisibility);
 		}
 	}
 	m_hiddenPlanesPreviousVisibility.clear();
@@ -1453,7 +1520,7 @@ void qPlaneRelations::cancelCurrentGesture()
 {
 	if (m_anchorEntity)
 	{
-		m_anchorEntity->enableTempColor(false);
+		clearPlanarHighlight(m_anchorEntity);
 	}
 	m_anchorEntity = nullptr;
 	m_hasAnchor = false;
@@ -1469,8 +1536,7 @@ void qPlaneRelations::setAnchor(ccHObject* entity, const CCVector3& point3D)
 	m_anchorEntity = entity;
 	m_anchorPoint3D = point3D;
 	m_hasAnchor = true;
-	entity->setTempColor(ccColor::Rgb(255, 200, 0)); // Farbe A
-	entity->enableTempColor(true);
+	setPlanarHighlight(entity, ccColor::Rgb(255, 200, 0)); // Farbe A
 }
 
 void qPlaneRelations::showOverlay(bool visible)
@@ -1788,14 +1854,13 @@ void qPlaneRelations::onItemPicked(const ccPickingListener::PickedItem& pickedIt
 
 	// A real, different plane: brief highlight, then resolve the gesture and always tear it
 	// down afterwards -- the mode stays active for the next pair.
-	entity->setTempColor(ccColor::Rgb(0, 200, 255)); // Farbe B
-	entity->enableTempColor(true);
+	setPlanarHighlight(entity, ccColor::Rgb(0, 200, 255)); // Farbe B
 
 	if (m_isTrimMode)
 	{
 		const bool trimBoth = m_dialog && m_dialog->trimBothSides();
 		performTrim(m_anchorEntity, m_anchorPoint3D, entity, p3D, trimBoth);
-		entity->enableTempColor(false);
+		clearPlanarHighlight(entity);
 		cancelCurrentGesture();
 		return;
 	}
@@ -1811,7 +1876,7 @@ void qPlaneRelations::onItemPicked(const ccPickingListener::PickedItem& pickedIt
 		{
 			m_dialog->setStatusMessage(tr("Pick Pair: failed to read the geometry of '%1'/'%2'.").arg(nameA).arg(nameB));
 		}
-		entity->enableTempColor(false);
+		clearPlanarHighlight(entity);
 		cancelCurrentGesture();
 		return;
 	}
@@ -1860,7 +1925,7 @@ void qPlaneRelations::onItemPicked(const ccPickingListener::PickedItem& pickedIt
 		}
 	}
 
-	entity->enableTempColor(false);
+	clearPlanarHighlight(entity);
 	cancelCurrentGesture();
 }
 

@@ -253,9 +253,24 @@ private:
 	//! visibility state as it was right before hiding (restored verbatim on uncheck/
 	//! mode end -- see restoreObstructingClouds()).
 	std::vector<std::pair<ccHObject*, bool>> m_hiddenCloudsPreviousVisibility;
-	//! R9g: same mechanism as m_hiddenCloudsPreviousVisibility, but for the planar candidates
+
+	//! R10g/B14: one hidden node from "Hide planes". `node` is the actual object whose
+	//! visibility was toggled -- for a ccFacet candidate this is more than the facet object
+	//! itself (see qPlaneRelations.cpp's collectVisibilityRelevantNodes() doc comment: a
+	//! facet's contour polyline and polygon mesh are separately-drawn grandchildren with
+	//! their own independent visibility, not covered by setVisible() on the facet). `guard`
+	//! is always the top-level candidate entity (itself for a plane, the facet for its
+	//! contour/mesh) -- restorePlanarCandidates() checks ITS Superseded metadata, since a
+	//! trim result's mesh/contour children never carry that metadata themselves.
+	struct HiddenPlaneEntry
+	{
+		ccHObject* node = nullptr;
+		bool previousVisibility = false;
+		ccHObject* guard = nullptr;
+	};
+	//! R9g: same purpose as m_hiddenCloudsPreviousVisibility, but for the planar candidates
 	//! themselves ("Hide planes" checkbox) -- a separate list, see collectPlanarCandidates().
-	std::vector<std::pair<ccHObject*, bool>> m_hiddenPlanesPreviousVisibility;
+	std::vector<HiddenPlaneEntry> m_hiddenPlanesPreviousVisibility;
 
 	QAction* m_action;
 	PlaneRelationsDialog* m_dialog;

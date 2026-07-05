@@ -1023,8 +1023,20 @@ selection") statt vager "legacy/unresolvable"-Formulierung.
 Trim-Kanten, Konsole zeigt plausibles "Collected N". Alt-Kante (vor dem Trim per Pick Pair
 erzeugt) wird nach dem Trim ihrer Flächen weiterhin aufgelöst (Redirect greift).
 
-### R10g — "Hide planes" für Komposit-Entities (B14)
-**Umsetzung:**
+### R10g — "Hide planes" für Komposit-Entities (B14) — ✅ ERLEDIGT (2026-07-05, Build gruen, 43/43 Tests gruen; manuelle qCC-Validierung offen)
+
+**Ergebnis (Kurzfassung, Details im Handoff):** `ccFacet::drawMeOnly()` zeichnet nur den
+optionalen Normalenpfeil; Kontur-Polyline und Polygon-Mesh sind Enkelkinder mit eigenem,
+unabhängigem Sichtbarkeits-/Temp-Color-Zustand -- `setVisible()`/`setTempColor()` auf dem
+Facet-Objekt selbst wirkt sich auf keines von beiden aus. Bestätigt sowohl B14 als auch
+Punkt 2 (Highlight-Lücke, dieselbe Ursache). Neuer gemeinsamer Helper
+`collectVisibilityRelevantNodes()` liefert Entity + (falls Facet) Kontur + Mesh;
+`hidePlanarCandidates()`/`restorePlanarCandidates()` (neuer `HiddenPlaneEntry`-Typ mit
+Top-Level-Guard fürs Superseded-Flag) und neue `setPlanarHighlight()`/
+`clearPlanarHighlight()`-Helper (ersetzen alle direkten `setTempColor()`/`enableTempColor()`-
+Aufrufe für Anker-Highlights) nutzen ihn beide.
+
+**Umsetzung (ursprüngliche Spec, wie umgesetzt):**
 1. `hidePlanarCandidates()`/`restorePlanarCandidates()`: für Facet-Kandidaten den
    sichtbarkeitsrelevanten Teilbaum erfassen (Facet + Polygon-Mesh + Kontur-Polyline;
    Datenhalter-Wolken NICHT anfassen — bewusst unsichtbar, V14-Fakt). Merkliste speichert
