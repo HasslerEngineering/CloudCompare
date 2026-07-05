@@ -129,6 +129,18 @@ private:
 	//! tagged PlaneRelations.Source=="auto").
 	ccHObject* findOrCreateInteractiveGroup(ccHObject* root);
 
+	//! R9k/B9: central post-mutation refresh, called at the end of computeAndBuildResults()
+	//! and rebuildCornersFromExistingEdges() regardless of whether the results root was newly
+	//! created or reused. V11 finding (session-handoff.md): only the isNewRoot path's
+	//! attachResultsRoot()->addToDB() ever redrew before this -- root reuse (every "Compute
+	//! Relations" after the first, and "Update Corners" always) added/removed children via
+	//! addChild()/removeFromDB() without an equivalent redraw, so new geometry sat in the DB
+	//! tree unseen until an unrelated viewport change (zoom etc.) forced a repaint. Uses
+	//! m_app->redrawAll(false) (V12: the pattern already used by hideObstructingClouds()/
+	//! restoreObstructingClouds()/hidePlanarCandidates()/restorePlanarCandidates() in this same
+	//! class for exactly this kind of programmatic-change refresh).
+	void refreshResultsView() const;
+
 	// --- R9: interactive click-move-click mode ------------------------------------------
 	//
 	// Uses ccPickingHub (POINT_OR_TRIANGLE_PICKING, exclusive) rather than a manual
@@ -204,4 +216,12 @@ private:
 	//! The most recently created results root, if any. R8: comfort cache only -- replacement
 	//! decisions are made via findExistingResultsRoot(), never via this pointer directly.
 	ccHObject* m_resultsRoot;
+
+	//! R9k/B5 diagnosis: running counter logged on every onComputeRequested() entry, purely
+	//! diagnostic (see projectPlan.md R9k) -- lets Johannes tell from the qCC console whether a
+	//! single physical click on "Compute Relations" reached the slot at all (counter advances)
+	//! or was swallowed at the window/event level before ever calling this slot (counter does
+	//! not advance). Deliberately left in this commit; removed or demoted to a debug level in a
+	//! follow-up task once the diagnosis is confirmed.
+	int m_computeRequestCounter;
 };

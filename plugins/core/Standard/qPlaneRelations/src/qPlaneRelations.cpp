@@ -110,6 +110,7 @@ qPlaneRelations::qPlaneRelations(QObject* parent)
 	, m_action(nullptr)
 	, m_dialog(nullptr)
 	, m_resultsRoot(nullptr)
+	, m_computeRequestCounter(0)
 {
 }
 
@@ -182,6 +183,12 @@ void qPlaneRelations::doAction()
 
 void qPlaneRelations::onComputeRequested()
 {
+	// R9k/B5 diagnosis (see the m_computeRequestCounter doc comment in the header): logged
+	// unconditionally, before the m_dialog null-check, so a "missing" log entry for a physical
+	// click unambiguously means the click never reached this slot at all.
+	++m_computeRequestCounter;
+	ccLog::Print(QString("[PlaneRelations] onComputeRequested() entry #%1").arg(m_computeRequestCounter));
+
 	if (!m_dialog)
 	{
 		return;
@@ -430,6 +437,18 @@ ccHObject* qPlaneRelations::findOrCreateInteractiveGroup(ccHObject* root)
 	return group;
 }
 
+void qPlaneRelations::refreshResultsView() const
+{
+	// V12: m_app->redrawAll(false) is the pattern this class already uses for a post-mutation
+	// refresh (hideObstructingClouds()/restoreObstructingClouds()/hidePlanarCandidates()/
+	// restorePlanarCandidates()) -- only2D=false because new/removed 3D geometry (edges,
+	// corner-point clouds) needs a real 3D repaint, not just an overlay/2D update.
+	if (m_app)
+	{
+		m_app->redrawAll(false);
+	}
+}
+
 bool qPlaneRelations::resolveEdgeRelation(ccPolyline* edge,
                                          const std::vector<PlanarEntityAdapter::CollectedEntity>& collected,
                                          PlaneRelation& outRelation) const
@@ -584,6 +603,12 @@ int qPlaneRelations::rebuildCornersFromExistingEdges(ccHObject* root,
 	QVariantMap rootMetadata;
 	rootMetadata[kMetaCornerCount] = cornerCount;
 	root->setMetaData(rootMetadata, true);
+
+	// R9k/B9: rebuildCornersFromExistingEdges() only ever reuses an existing root (it returns
+	// early above if findExistingResultsRoot() found none) -- it never goes through
+	// attachResultsRoot()'s addToDB(), so without this the new/replaced corner-point entities
+	// sat in the DB tree unseen until an unrelated viewport change forced a repaint (V11).
+	refreshResultsView();
 
 	return cornerCount;
 }
@@ -756,6 +781,15 @@ void qPlaneRelations::computeAndBuildResults(const RelationParams& params)
 	}
 	m_resultsRoot = root;
 
+	// R9k/B9: unconditional -- the isNewRoot branch above already redraws via
+	// attachResultsRoot()'s addToDB(autoRedraw=true default), but every subsequent run on the
+	// same scope reuses `root` and only ever called addChild()/removeFromDB() on its children
+	// (no redraw of its own, V11 finding), which is exactly the reported "Update Corners/second
+	// Compute Relations doesn't show results until you zoom" symptom (B9, and B5's revised
+	// hypothesis). Calling it here regardless of isNewRoot keeps this a single, central
+	// post-mutation refresh instead of duplicating the call at every entity-creation site.
+	refreshResultsView();
+
 	// Status line wording per projectPlan.md Abschnitt 5/R4+R6: "N Entitaeten, M Paare,
 	// K Kanten, C Ecken".
 	ccLog::Print(QString("[qPlaneRelations] %1 Entitaeten, %2 Paare, %3 Kanten, %4 Ecken.")
@@ -763,6 +797,13 @@ void qPlaneRelations::computeAndBuildResults(const RelationParams& params)
 	                 .arg(relations.size())
 	                 .arg(edgeCount)
 	                 .arg(cornerCount));
+	// R9k/B5 diagnosis: pairs with the onComputeRequested() entry log -- together they show
+	// whether a given physical click both reached the slot AND ran to completion.
+	ccLog::Print(QString("[PlaneRelations] computeAndBuildResults() done: %1 relations, %2 edges, %3 corners, root %4.")
+	                 .arg(relations.size())
+	                 .arg(edgeCount)
+	                 .arg(cornerCount)
+	                 .arg(isNewRoot ? QStringLiteral("new") : QStringLiteral("reused")));
 	if (m_dialog)
 	{
 		QString message = tr("%1 Entitaeten, %2 Paare, %3 Kanten, %4 Ecken.")
