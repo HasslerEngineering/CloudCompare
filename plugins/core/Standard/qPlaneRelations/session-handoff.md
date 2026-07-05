@@ -7,6 +7,18 @@ Befunde-Abschnitte sind das wichtigste Signal für die Planungsebene.
 
 ---
 
+## Eintrag 2026-07-05 — Einzeltask-Session: R10d (Mesh-Füllung + Pickbarkeit der Trim-Facets)
+
+### Abnahmebefund R10c (Johannes, Ausgangslage dieser Session)
+**B11 (P1, weiterhin Blocker):** Nach dem R10c-Fix sind die KONTUREN der getrimmten Facets
+sichtbar, die Flächenfüllung (Mesh) jedoch nicht -- kein Weg gefunden, sie einzublenden.
+Folgeproblem: Ergebnis-Facets sind nicht pickbar, erneutes Verschneiden (P5) ist damit
+unmöglich. Eigenschaften-Reiter zeigt `Surface=0` (bekannter Totcode-Befund aus R10-V0,
+kein Diagnosesignal) und einen plausiblen RMS (~4.5e-08) -- die Facet-Konstruktion an sich
+lief also durch.
+
+---
+
 ## Eintrag 2026-07-05 — Einzeltask-Session: R10c (Sichtbarkeits-Fix für Trim-Facets)
 
 ### Abnahmebefund R10b (Johannes, Ausgangslage dieser Session)
