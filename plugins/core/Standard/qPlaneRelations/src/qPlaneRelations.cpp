@@ -24,6 +24,13 @@ namespace
 {
 	constexpr int kPlaneRelationsMetadataSchemaVersion = 1;
 
+	// R10f/B13: bounds resolveEdgeRelation()'s supersession-redirect chain walk (a facet that
+	// was trimmed, then whose *result* was itself later trimmed again, and so on). A cycle is
+	// structurally impossible (each redirect target is a facet created strictly after -- and
+	// with a UniqueID distinct from -- the source it replaced), but the bound guards against
+	// any future change to that invariant turning a lookup into an infinite loop.
+	constexpr int kMaxSupersessionRedirectDepth = 16;
+
 	// Edge metadata (Abschnitt 4 des Plans: "PlaneRelations.*" auf jeder Kanten-Polyline).
 	const char* kMetaSchemaVersion = "PlaneRelations.SchemaVersion";
 	const char* kMetaType = "PlaneRelations.Type";
@@ -386,13 +393,22 @@ void qPlaneRelations::onUpdateCornersRequested()
 		return;
 	}
 
+	// R10f/B13: redirects a source UniqueID a stored edge references to whichever facet
+	// currently represents it, if that source has since been superseded by Pick & Trim --
+	// otherwise such an edge would silently fail to resolve (its source is excluded from
+	// `collected`) and never enter the corner computation.
+	const std::unordered_map<unsigned, unsigned> supersessionRedirects =
+	    PlanarEntityAdapter::collectSupersessionRedirects(m_app->getSelectedEntities());
+
 	QStringList skipped;
-	const int cornerCount = rebuildCornersFromExistingEdges(root, collected, m_dialog->relationParams(), &skipped);
+	const int cornerCount = rebuildCornersFromExistingEdges(root, collected, supersessionRedirects, m_dialog->relationParams(), &skipped);
 
 	QString message = tr("Update Corners: %1 corner(s) from existing edges.").arg(cornerCount);
 	if (!skipped.isEmpty())
 	{
-		message += tr(" %1 edge(s) skipped (legacy/unresolvable).").arg(skipped.size());
+		// R10f/B13: was a silent no-op before -- now names the count and the concrete reason
+		// (source not in the current selection/collection, even after the redirect above).
+		message += tr(" %1 edge(s) skipped: source not in selection.").arg(skipped.size());
 	}
 	m_dialog->setStatusMessage(message);
 }
@@ -730,8 +746,39 @@ void qPlaneRelations::refreshResultsView() const
 	}
 }
 
+namespace
+{
+	//! R10f/B13: resolves `uid` against `collected` directly first; if not found, follows
+	//! `redirects` (supersededUniqueID -> replacingFacetUniqueID) iteratively -- covers a
+	//! source that Pick & Trim has since superseded, including a chain of several re-trims.
+	//! Bounded by kMaxSupersessionRedirectDepth; returns -1 if unresolvable within that bound.
+	int resolveUniqueIdWithRedirects(unsigned uid,
+	                                 const std::vector<PlanarEntityAdapter::CollectedEntity>& collected,
+	                                 const std::unordered_map<unsigned, unsigned>& redirects)
+	{
+		for (int depth = 0; depth < kMaxSupersessionRedirectDepth; ++depth)
+		{
+			for (size_t i = 0; i < collected.size(); ++i)
+			{
+				if (collected[i].entity->getUniqueID() == uid)
+				{
+					return static_cast<int>(i);
+				}
+			}
+			const auto it = redirects.find(uid);
+			if (it == redirects.end() || it->second == uid)
+			{
+				return -1;
+			}
+			uid = it->second;
+		}
+		return -1;
+	}
+}
+
 bool qPlaneRelations::resolveEdgeRelation(ccPolyline* edge,
                                          const std::vector<PlanarEntityAdapter::CollectedEntity>& collected,
+                                         const std::unordered_map<unsigned, unsigned>& supersessionRedirects,
                                          PlaneRelation& outRelation) const
 {
 	if (!edge || edge->size() < 2)
@@ -747,22 +794,12 @@ bool qPlaneRelations::resolveEdgeRelation(ccPolyline* edge,
 	const unsigned uidA = edge->getMetaData(kMetaSourceAUniqueId).toUInt();
 	const unsigned uidB = edge->getMetaData(kMetaSourceBUniqueId).toUInt();
 
-	int indexA = -1;
-	int indexB = -1;
-	for (size_t i = 0; i < collected.size(); ++i)
-	{
-		if (collected[i].entity->getUniqueID() == uidA)
-		{
-			indexA = static_cast<int>(i);
-		}
-		if (collected[i].entity->getUniqueID() == uidB)
-		{
-			indexB = static_cast<int>(i);
-		}
-	}
+	const int indexA = resolveUniqueIdWithRedirects(uidA, collected, supersessionRedirects);
+	const int indexB = resolveUniqueIdWithRedirects(uidB, collected, supersessionRedirects);
 	if (indexA < 0 || indexB < 0 || indexA == indexB)
 	{
-		// One (or both) source planes aren't part of the current collection.
+		// One (or both) source planes aren't part of the current collection, even after
+		// following any supersession redirect chain.
 		return false;
 	}
 
@@ -794,6 +831,7 @@ bool qPlaneRelations::resolveEdgeRelation(ccPolyline* edge,
 
 void qPlaneRelations::collectResolvedEdgeRelations(ccHObject* group,
                                                    const std::vector<PlanarEntityAdapter::CollectedEntity>& collected,
+                                                   const std::unordered_map<unsigned, unsigned>& supersessionRedirects,
                                                    std::vector<PlaneRelation>& outRelations,
                                                    QStringList* skippedEdgeNames) const
 {
@@ -812,7 +850,7 @@ void qPlaneRelations::collectResolvedEdgeRelations(ccHObject* group,
 		ccPolyline* edge = static_cast<ccPolyline*>(child);
 
 		PlaneRelation relation;
-		if (resolveEdgeRelation(edge, collected, relation))
+		if (resolveEdgeRelation(edge, collected, supersessionRedirects, relation))
 		{
 			outRelations.push_back(relation);
 		}
@@ -825,6 +863,7 @@ void qPlaneRelations::collectResolvedEdgeRelations(ccHObject* group,
 
 int qPlaneRelations::rebuildCornersFromExistingEdges(ccHObject* root,
                                                      const std::vector<PlanarEntityAdapter::CollectedEntity>& collected,
+                                                     const std::unordered_map<unsigned, unsigned>& supersessionRedirects,
                                                      const RelationParams& params,
                                                      QStringList* skippedEdgeNames) const
 {
@@ -845,8 +884,8 @@ int qPlaneRelations::rebuildCornersFromExistingEdges(ccHObject* root,
 	// ccPolyline, so collectResolvedEdgeRelations() skips it here) plus the Interactive
 	// subfolder's own children.
 	std::vector<PlaneRelation> relations;
-	collectResolvedEdgeRelations(root, collected, relations, skippedEdgeNames);
-	collectResolvedEdgeRelations(findInteractiveGroup(root), collected, relations, skippedEdgeNames);
+	collectResolvedEdgeRelations(root, collected, supersessionRedirects, relations, skippedEdgeNames);
+	collectResolvedEdgeRelations(findInteractiveGroup(root), collected, supersessionRedirects, relations, skippedEdgeNames);
 
 	const std::vector<CornerPoint> corners = RelationEngine::computeCornerPoints(surfaces, relations, params);
 
@@ -968,12 +1007,17 @@ void qPlaneRelations::computeAndBuildResults(const RelationParams& params)
 		surfaces.push_back(item.surface);
 	}
 
+	// R10f/B13: see onUpdateCornersRequested() -- same redirect for a source superseded by
+	// Pick & Trim since the interactive edge referencing it was created.
+	const std::unordered_map<unsigned, unsigned> supersessionRedirects =
+	    PlanarEntityAdapter::collectSupersessionRedirects(m_app->getSelectedEntities());
+
 	// R9h/B7: an auto pass must not create a duplicate edge for a pair already represented by
 	// an interactive edge, and the corner step must still see that interactive edge. Resolve
 	// the (untouched) Interactive subfolder's edges against THIS run's collection first.
 	std::vector<PlaneRelation> manualRelations;
 	QStringList skippedInteractiveEdges;
-	collectResolvedEdgeRelations(findInteractiveGroup(root), collected, manualRelations, &skippedInteractiveEdges);
+	collectResolvedEdgeRelations(findInteractiveGroup(root), collected, supersessionRedirects, manualRelations, &skippedInteractiveEdges);
 	std::vector<std::pair<int, int>> excludePairs;
 	excludePairs.reserve(manualRelations.size());
 	for (const PlaneRelation& manual : manualRelations)
@@ -1092,7 +1136,8 @@ void qPlaneRelations::computeAndBuildResults(const RelationParams& params)
 		                       .arg(cornerCount);
 		if (!skippedInteractiveEdges.isEmpty())
 		{
-			message += tr(" (%1 interactive edge(s) skipped for corner detection: legacy/unresolvable.)")
+			// R10f/B13: was silent before -- names the count and the concrete reason.
+			message += tr(" (%1 interactive edge(s) skipped for corner detection: source not in selection.)")
 			               .arg(skippedInteractiveEdges.size());
 		}
 		m_dialog->setStatusMessage(message);

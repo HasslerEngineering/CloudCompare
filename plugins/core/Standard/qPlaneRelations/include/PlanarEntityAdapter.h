@@ -9,6 +9,8 @@
 
 #include <ccHObject.h>
 
+#include <unordered_map>
+
 class ccPlane;
 class ccFacet;
 
@@ -38,4 +40,14 @@ namespace PlanarEntityAdapter
 	//! including the selected entities themselves. Duplicates from overlapping selections
 	//! are removed by object pointer.
 	std::vector<CollectedEntity> collect(const ccHObject::Container& selection);
+
+	//! R10f (B13): a Pick & Trim result facet carries "PlaneRelations.TrimSourceUniqueID",
+	//! pointing at the (now hidden+Superseded, but never deleted) entity it replaced. This
+	//! walks the selection WITHOUT the Superseded filter collect() applies (a superseded
+	//! entity's own provenance metadata would otherwise be unreachable) and returns the map
+	//! supersededUniqueID -> replacingFacetUniqueID for every such facet found. Chains (a
+	//! facet that has itself since been re-trimmed and superseded) show up as separate
+	//! single-hop entries -- the caller resolves the full chain by following the map
+	//! iteratively (see qPlaneRelations.cpp::resolveEdgeRelation), not this function.
+	std::unordered_map<unsigned, unsigned> collectSupersessionRedirects(const ccHObject::Container& selection);
 }

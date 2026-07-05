@@ -7,6 +7,66 @@ Befunde-Abschnitte sind das wichtigste Signal für die Planungsebene.
 
 ---
 
+## Eintrag 2026-07-05 — Einzeltask-Session: R10f (Kanten-Provenienz nach Supersession, B13)
+
+### V23 (Code-Nachweis vor der Umsetzung)
+`resolveEdgeRelation()` (`qPlaneRelations.cpp`) löst eine gespeicherte Kante ausschließlich
+über `kMetaSourceAUniqueId`/`kMetaSourceBUniqueId` gegen `collected` auf --
+`PlanarEntityAdapter::collect()` schließt Superseded-Entities aber vollständig aus
+(`collectRecursive()` bricht bei `kMetaSuperseded==true` sofort ab). Eine VOR einem Trim
+per Pick Pair erzeugte Kante referenziert also nach dem Trim ihrer Fläche(n) eine
+UniqueID, die in `collected` nie wieder auftaucht -- `resolveEdgeRelation()` gibt `false`
+zurück, die Kante wird stillschweigend übersprungen (kein Log, kein Hinweis vor R10f).
+Bestätigt B13 exakt wie vermutet. **Zusatzbefund:** Die Trim-Kontaktkante selbst
+(`performTrim()`, Zeilen um `uidTarget`/`uidCutter`) referenziert bereits seit R10b die
+ERGEBNIS-Entities (`newTarget` immer, `cutterForEdge = trimBoth ? newCutter :
+cutterEntity`) -- Spec-Punkt 1 ("neue Trim-Kontaktkanten referenzieren die
+Ergebnis-Entities") war also bereits erfüllt, keine Änderung dort nötig. Der eigentliche
+Bug betraf ausschließlich ÄLTERE Kanten (Pick-Pair oder Auto, vor dem Trim erzeugt).
+
+### Umsetzung
+1. Neue Funktion `PlanarEntityAdapter::collectSupersessionRedirects()`
+   (`PlanarEntityAdapter.h/.cpp`): traversiert die Selektion OHNE den
+   Superseded-Filter (eigener `collectRedirectsRecursive()`, paralleler Traversal-Pfad zu
+   `collectRecursive()`) und liest `PlaneRelations.TrimSourceUniqueID` von jedem Facet
+   (superseded oder nicht) -- liefert die Map `supersededUniqueID -> replacingFacetUniqueID`.
+   Dieselbe Duplizierungs-Konvention wie `kMetaSuperseded` (eigenes Literal, kein
+   Cross-Layer-Include auf `qPlaneRelations.cpp`s private Konstanten).
+2. `resolveEdgeRelation()`/`collectResolvedEdgeRelations()`/
+   `rebuildCornersFromExistingEdges()` erhalten einen zusätzlichen
+   `supersessionRedirects`-Parameter. Neuer Helper `resolveUniqueIdWithRedirects()`: sucht
+   zuerst direkt in `collected`; scheitert das, folgt er der Redirect-Map iterativ (Kette:
+   Facet eines Facets), begrenzt auf `kMaxSupersessionRedirectDepth = 16` (Zyklen sind
+   strukturell unmöglich -- jede neue Facet-UniqueID entsteht erst NACH der Quelle, die sie
+   ersetzt -- die Tiefenbegrenzung ist reine Vorsicht gegen künftige Invarianten-Verletzung).
+3. Beide Aufrufer (`computeAndBuildResults()`, `onUpdateCornersRequested()`) bauen die
+   Redirect-Map einmalig aus `m_app->getSelectedEntities()` und reichen sie durch.
+4. Sichtbares Feedback (Spec-Punkt 3): beide bestehenden Skip-Meldungen ("Update Corners"
+   und die interaktive-Kanten-Meldung in "Compute Relations") nennen jetzt den konkreten
+   Grund ("source not in selection") statt des vagen "legacy/unresolvable" -- B13 war auch
+   ein Feedback-Problem (stilles Nichtstun), jetzt zumindest benannt.
+
+### Erledigt
+- **R10f:** `collectSupersessionRedirects()` (Adapter), Redirect-Parameter durch
+  `resolveEdgeRelation()`/`collectResolvedEdgeRelations()`/
+  `rebuildCornersFromExistingEdges()`, Skip-Meldungen präzisiert. Build grün,
+  43/43 Engine-Tests grün (Engine unberührt, R10f ist reine qCC_db-Logik -- kein
+  automatisierter Test möglich, wie schon bei R9d, siehe dortige Begründung).
+
+### Automatisch validiert
+- `qPlaneRelations`-Release-Target grün gebaut.
+- `qPlaneRelationsTests.exe`: 43/43 grün (unverändert gegenüber R10e).
+
+### Nicht automatisch validiert
+- Komplette manuelle qCC-Validierung von R10f steht aus -- siehe aktualisierte P1-P5-Liste
+  am Ende dieses Dokuments (P2/P3 sind der direkte Nachweis für B13).
+
+### Nächster Schritt
+1. R10g (Hide planes für Komposit-Entities, B14).
+2. Danach gesammelte manuelle qCC-Abnahme R10e-R10g (siehe Prüfliste unten).
+
+---
+
 ## Eintrag 2026-07-05 — Einzeltask-Session: R10e (Klassifikations-Hypothese B12 widerlegt)
 
 ### V20 (Engine-Test, direkt in trimConvexPolygon())

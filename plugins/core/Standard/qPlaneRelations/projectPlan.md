@@ -987,7 +987,19 @@ V21 floss in die "Ergebnis"-Begründung oben ein (Klassifikation als ordnungsuna
 Mengenoperation über Vertex-Abstände, kein Schnittpunktzählungs- oder Keep-Punkt-Bezug, der
 von Winding abhinge).
 
-### R10f — Kanten-Provenienz nach Supersession (B13)
+### R10f — Kanten-Provenienz nach Supersession (B13) — ✅ ERLEDIGT (2026-07-05, Build gruen, 43/43 Tests gruen; manuelle qCC-Validierung offen)
+
+**Ergebnis (Kurzfassung, Details im Handoff):** V23 bestätigte B13 exakt (Alt-Kanten
+referenzieren superseded UniqueIDs, `collect()` schließt sie aus, `resolveEdgeRelation()`
+scheitert still) UND ergab, dass Spec-Punkt 1 (Trim-Kontaktkanten referenzieren
+Ergebnis-Entities) bereits seit R10b erfüllt war -- keine Änderung dort nötig. Neu:
+`PlanarEntityAdapter::collectSupersessionRedirects()` (paralleler, Superseded-filterfreier
+Traversal, liest `TrimSourceUniqueID` von jedem Facet) liefert die Redirect-Map; ein neuer
+`resolveUniqueIdWithRedirects()`-Helper folgt ihr iterativ (bounded, `kMaxSupersessionRedirectDepth
+= 16`) wenn die direkte `collected`-Suche scheitert. Beide Skip-Meldungen ("Update Corners",
+interaktive Kanten in "Compute Relations") nennen jetzt den Grund ("source not in
+selection") statt vager "legacy/unresolvable"-Formulierung.
+
 **Verifikation zuerst:**
 - V23: nachweisen, welche UniqueIDs die Trim-Kontaktkante aktuell trägt (Quelle vs.
   Ergebnis-Facet) und dass `resolveEdgeRelation()` nach einem Trim für diese Kanten

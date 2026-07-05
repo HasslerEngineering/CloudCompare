@@ -91,6 +91,7 @@ private:
 	//! set, and replaces only the "auto" corner-point entities under `root`. Never creates or
 	//! mutates an edge. Returns the new corner count.
 	int rebuildCornersFromExistingEdges(ccHObject* root, const std::vector<PlanarEntityAdapter::CollectedEntity>& collected,
+	                                    const std::unordered_map<unsigned, unsigned>& supersessionRedirects,
 	                                    const RelationParams& params, QStringList* skippedEdgeNames) const;
 	//! R9h: resolves every `ccPolyline` child of `group` into a corner-detection-ready
 	//! PlaneRelation (via resolveEdgeRelation()), appending to `outRelations`. Unresolvable
@@ -99,14 +100,20 @@ private:
 	//! computeAndBuildResults() (reads back the Interactive subfolder only, to build the
 	//! exclude-pairs set and feed the corner step -- see R9h).
 	void collectResolvedEdgeRelations(ccHObject* group, const std::vector<PlanarEntityAdapter::CollectedEntity>& collected,
+	                                  const std::unordered_map<unsigned, unsigned>& supersessionRedirects,
 	                                  std::vector<PlaneRelation>& outRelations, QStringList* skippedEdgeNames) const;
 	//! R9h: reconstructs a corner-detection-ready PlaneRelation from an existing edge entity
 	//! (auto or interactive), resolving its two source planes by unique ID (not name -- see V7)
 	//! against `collected`, and reading edgeStart/edgeEnd directly off the polyline's own
 	//! geometry (not recomputed). Returns false (leaving `outRelation` untouched) if the edge
 	//! predates the SourceA/BUniqueID metadata (legacy edge) or references a plane outside
-	//! `collected`.
+	//! `collected` AND unreachable via `supersessionRedirects` (R10f/B13: a source that Pick &
+	//! Trim has since superseded is redirected, iteratively/chained, to the current facet that
+	//! replaced it, bounded by kMaxSupersessionRedirectDepth to rule out any (in practice
+	//! impossible, since a facet's own UniqueID is assigned after -- and can't equal -- the
+	//! source it replaces) redirect cycle).
 	bool resolveEdgeRelation(ccPolyline* edge, const std::vector<PlanarEntityAdapter::CollectedEntity>& collected,
+	                         const std::unordered_map<unsigned, unsigned>& supersessionRedirects,
 	                         PlaneRelation& outRelation) const;
 	//! R9h: read-only counterpart to findOrCreateInteractiveGroup() -- returns nullptr instead
 	//! of creating the subfolder if it doesn't exist yet.

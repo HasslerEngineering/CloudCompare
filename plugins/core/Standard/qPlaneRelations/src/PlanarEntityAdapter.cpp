@@ -107,6 +107,9 @@ namespace PlanarEntityAdapter
 		// qPlaneRelations.cpp's kMetaSuperseded (duplicated literal on purpose -- this is the
 		// only qCC_db-facing layer, it shouldn't depend on qPlaneRelations' private constants).
 		const char* kMetaSuperseded = "PlaneRelations.Superseded";
+		// R10f/B13: same key/namespace as qPlaneRelations.cpp's kMetaTrimSourceUniqueId --
+		// duplicated literal on purpose, same rationale as kMetaSuperseded above.
+		const char* kMetaTrimSourceUniqueId = "PlaneRelations.TrimSourceUniqueID";
 
 		void collectRecursive(ccHObject* entity,
 		                      std::unordered_set<ccHObject*>& seen,
@@ -147,6 +150,32 @@ namespace PlanarEntityAdapter
 				collectRecursive(entity->getChild(i), seen, result);
 			}
 		}
+
+		// R10f/B13: unlike collectRecursive() above, this deliberately does NOT stop at a
+		// Superseded entity -- a facet that has itself since been re-trimmed (and is therefore
+		// Superseded) still needs its own TrimSourceUniqueID read here, or a redirect chain of
+		// more than one hop would be unreachable.
+		void collectRedirectsRecursive(ccHObject* entity,
+		                               std::unordered_set<ccHObject*>& seen,
+		                               std::unordered_map<unsigned, unsigned>& redirects)
+		{
+			if (!entity || seen.count(entity) != 0)
+			{
+				return;
+			}
+			seen.insert(entity);
+
+			if (entity->isA(CC_TYPES::FACET) && entity->hasMetaData(kMetaTrimSourceUniqueId))
+			{
+				const unsigned oldUid = entity->getMetaData(kMetaTrimSourceUniqueId).toUInt();
+				redirects[oldUid] = entity->getUniqueID();
+			}
+
+			for (unsigned i = 0; i < entity->getChildrenNumber(); ++i)
+			{
+				collectRedirectsRecursive(entity->getChild(i), seen, redirects);
+			}
+		}
 	}
 
 	std::vector<CollectedEntity> collect(const ccHObject::Container& selection)
@@ -158,5 +187,16 @@ namespace PlanarEntityAdapter
 			collectRecursive(entity, seen, result);
 		}
 		return result;
+	}
+
+	std::unordered_map<unsigned, unsigned> collectSupersessionRedirects(const ccHObject::Container& selection)
+	{
+		std::unordered_map<unsigned, unsigned> redirects;
+		std::unordered_set<ccHObject*> seen;
+		for (ccHObject* entity : selection)
+		{
+			collectRedirectsRecursive(entity, seen, redirects);
+		}
+		return redirects;
 	}
 }
