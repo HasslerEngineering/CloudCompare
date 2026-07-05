@@ -7,6 +7,8 @@
 #include <ccHObject.h>
 #include <ccLog.h>
 #include <ccMainAppInterface.h>
+#include <ccMesh.h>
+#include <ccNormalVectors.h>
 #include <ccPickingHub.h>
 #include <ccPointCloud.h>
 #include <ccPolyline.h>
@@ -149,6 +151,98 @@ namespace
 			}
 		}
 		return { pMin, pMax };
+	}
+
+	//! R10d/V17-V18: ccFacet::Create() only builds a polygon mesh via
+	//! CCCoreLib::Delaunay2dMesh, which requires CGAL (CCCORELIB_USE_CGAL) -- without it,
+	//! Delaunay2dMesh::Available() is false and ccFacet::createInternalRepresentation()
+	//! silently skips the whole mesh-building block (no log, no error return; confirmed both
+	//! by CMakeCache.txt in this build, CCCORELIB_USE_CGAL=OFF, and empirically by the
+	//! qPlaneRelationsFacetExperiment target: getPolygon() is nullptr in all three scenarios).
+	//! `facet` still gets a correct contour (`getContour()`/`getContourVertices()`) either
+	//! way. Since trimConvexPolygon()'s output is guaranteed convex, a simple triangle fan
+	//! from vertex 0 (0,i,i+1) is an EXACT triangulation -- no CGAL needed. Mirrors
+	//! ccFacet::createInternalRepresentation()'s own CGAL-path construction (ccFacet.cpp) as
+	//! closely as possible (shared single per-triangle normal, `enableStippling`,
+	//! `showNormals`, contourVertices as parent) so the two code paths produce visually/
+	//! structurally equivalent facets. No-op (returns true) if a mesh already exists (CGAL
+	//! build) -- never replaces a CGAL-built mesh.
+	bool ensureFacetPolygonMesh(ccFacet* facet)
+	{
+		if (!facet)
+		{
+			return false;
+		}
+		if (facet->getPolygon())
+		{
+			return true; // CGAL build already produced one -- nothing to do
+		}
+
+		ccPointCloud* vertices = facet->getContourVertices();
+		if (!vertices || vertices->size() < 3)
+		{
+			return false;
+		}
+		const unsigned n = vertices->size();
+		const unsigned triCount = n - 2;
+
+		ccMesh* mesh = new ccMesh(vertices);
+		if (!mesh->reserve(triCount))
+		{
+			delete mesh;
+			return false;
+		}
+		for (unsigned i = 1; i + 1 < n; ++i)
+		{
+			mesh->addTriangle(0, i, i + 1);
+		}
+		mesh->setVisible(true);
+		mesh->enableStippling(true);
+
+		if (mesh->reservePerTriangleNormalIndexes())
+		{
+			NormsIndexesTableType* normsTable = new NormsIndexesTableType();
+			normsTable->reserve(1);
+			const CCVector3 normal(facet->getPlaneEquation());
+			normsTable->addElement(ccNormalVectors::GetNormIndex(normal.u));
+			mesh->setTriNormsTable(normsTable);
+			for (unsigned i = 0; i < triCount; ++i)
+			{
+				mesh->addTriangleNormalIndexes(0, 0, 0); // all triangles share one normal
+			}
+			mesh->showNormals(true);
+		}
+
+		mesh->setLocked(true);
+		mesh->setName(QStringLiteral("2D polygon"));
+		vertices->addChild(mesh);
+		vertices->setEnabled(true);
+		facet->setPolygon(mesh);
+		return true;
+	}
+
+	//! R10d/V19: ccGLWindowInterface::startCPUBasedPointPicking() reports the CHILD ccMesh
+	//! (not its parent ccFacet) as PickedItem::entity for a triangle hit
+	//! (ccGLWindowInterface.cpp: `nearestEntity = mesh;` in the MESH branch) -- a click on a
+	//! trim result's polygon mesh (ensureFacetPolygonMesh()'s fan mesh, or a CGAL-built one)
+	//! would otherwise fail qPlaneRelations' `isKindOf(PLANE) || isA(FACET)` check and be
+	//! treated as a miss. Bounded ascent (facet's own internal nesting is at most two levels:
+	//! mesh -> contourVertices -> facet) up to the nearest isA(FACET) ancestor; returns
+	//! nullptr (unchanged behaviour) if none is found within that bound, so unrelated deep
+	//! hierarchies elsewhere in the scene can't accidentally resolve to a distant facet.
+	constexpr int kFacetAncestorSearchDepth = 3;
+	ccHObject* resolveFacetAncestor(ccHObject* entity)
+	{
+		ccHObject* node = entity;
+		for (int depth = 0; node && depth <= kFacetAncestorSearchDepth; ++depth)
+		{
+			if (node->isA(CC_TYPES::FACET))
+			{
+				return node;
+			}
+			node = node->getParent();
+		}
+		return nullptr;
 	}
 
 	//! R9c/V2 finding: a bare ccHObject group is invisible+visibility-locked by default
@@ -431,6 +525,13 @@ ccHObject* qPlaneRelations::createTrimmedFacetEntity(ccHObject* sourceEntity, co
 		delete cloud;
 		return nullptr;
 	}
+
+	// R10d/B11: without CGAL, ccFacet::Create() leaves the facet with a contour but no
+	// polygon mesh (silently -- see ensureFacetPolygonMesh() doc comment). Not fatal to the
+	// facet's construction (hence the plausible RMS Johannes observed in the B11 report),
+	// but the facet then renders as an outline only. Failure here is deliberately non-fatal --
+	// still better to have a pickable, contour-only facet than none at all.
+	ensureFacetPolygonMesh(facet);
 
 	facet->setName(sourceEntity->getName() + QStringLiteral(" (trimmed)"));
 	facet->setVisible(true);
@@ -1574,6 +1675,16 @@ void qPlaneRelations::onItemPicked(const ccPickingListener::PickedItem& pickedIt
 
 	ccHObject* entity = pickedItem.entity;
 	const CCVector3& p3D = pickedItem.P3D;
+	// R10d/V19: a hit on a facet's own polygon mesh (own child, not the facet itself) is
+	// promoted to its facet ancestor here, once, before any of the validity checks below --
+	// the 3D pick point (p3D, kept as the original hit position) is unaffected.
+	if (entity && !(entity->isKindOf(CC_TYPES::PLANE) || entity->isA(CC_TYPES::FACET)))
+	{
+		if (ccHObject* facetAncestor = resolveFacetAncestor(entity))
+		{
+			entity = facetAncestor;
+		}
+	}
 	const bool validPlanar = entity && (entity->isKindOf(CC_TYPES::PLANE) || entity->isA(CC_TYPES::FACET));
 	// R9e/V4: a point-cloud hit reaches onItemPicked() like any other pick (never silently
 	// dropped) -- give it a specific hint (B1 finding) instead of the generic "missed"

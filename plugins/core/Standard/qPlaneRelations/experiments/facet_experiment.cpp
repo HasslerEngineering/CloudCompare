@@ -13,11 +13,14 @@
 // Run manually; this is a decision-support tool, not a regression test with pass/fail assertions.
 
 #include <ccFacet.h>
+#include <ccGenericGLDisplay.h>
+#include <ccMesh.h>
 #include <ccPointCloud.h>
 #include <ccPolyline.h>
 
 #include <cmath>
 #include <cstdio>
+#include <typeinfo>
 #include <vector>
 
 namespace
@@ -89,6 +92,42 @@ namespace
 		            facet->getSurface(), expectedArea, facet->getSurface() - expectedArea, facet->getRMS());
 	}
 
+	//! R10-V0 was a spec gap: it never checked whether ccFacet::Create() actually produces a
+	//! usable polygon MESH (as opposed to just a contour). V17 (R10d): print the mesh/contour
+	//! pointers, triangle count, and each direct child's visible/enabled/display status so a
+	//! missing mesh (e.g. no CGAL backend, see V18 in session-handoff.md) shows up immediately
+	//! instead of silently -- kept as a permanent check, not removed after R10d.
+	void printMeshAndChildStatus(ccFacet* facet)
+	{
+		const ccMesh* mesh = facet->getPolygon();
+		std::printf("  polygon mesh = %s", mesh ? "present" : "NULLPTR");
+		if (mesh)
+		{
+			std::printf(" (%u triangle(s))", mesh->size());
+		}
+		std::printf("\n");
+		std::printf("  contour polyline = %s (%u point(s))\n",
+		            facet->getContour() ? "present" : "NULLPTR",
+		            facet->getContour() ? facet->getContour()->size() : 0);
+
+		std::printf("  facet itself: visible=%d enabled=%d display=%p\n",
+		            facet->isVisible(), facet->isEnabled(), static_cast<const void*>(facet->getDisplay()));
+		for (unsigned i = 0; i < facet->getChildrenNumber(); ++i)
+		{
+			const ccHObject* child = facet->getChild(i);
+			std::printf("    child[%u] '%s' (className=%s): visible=%d enabled=%d display=%p\n",
+			            i, qPrintable(child->getName()), typeid(*child).name(),
+			            child->isVisible(), child->isEnabled(), static_cast<const void*>(child->getDisplay()));
+			for (unsigned j = 0; j < child->getChildrenNumber(); ++j)
+			{
+				const ccHObject* grandchild = child->getChild(j);
+				std::printf("      grandchild[%u] '%s' (className=%s): visible=%d enabled=%d display=%p\n",
+				            j, qPrintable(grandchild->getName()), typeid(*grandchild).name(),
+				            grandchild->isVisible(), grandchild->isEnabled(), static_cast<const void*>(grandchild->getDisplay()));
+			}
+		}
+	}
+
 	//! Builds a ccPointCloud from `points`, runs ccFacet::Create() (convex hull, maxEdgeLength=0),
 	//! and prints the fidelity checks for one scenario.
 	void runScenario(const char* name, const std::vector<CCVector3>& points, double expectedArea)
@@ -118,6 +157,7 @@ namespace
 
 		printNearestNeighbourDistances("contour", points, facet->getContour());
 		printNormalAndArea(facet, expectedArea);
+		printMeshAndChildStatus(facet);
 
 		delete facet;
 		delete cloud;
