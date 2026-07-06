@@ -6,13 +6,26 @@ fuer neue Agenten. Repo-Regeln stehen in `AGENTS.md`; fachliche Wahrheit/Backlog
 
 ## Aktueller Stand
 
-R11f, R11i, R11h und R11g sind umgesetzt. Build und Engine-Tests waren zuletzt gruen:
-`qPlaneRelations` Release-Target gebaut, `qPlaneRelationsTests.exe` 50/50 gruen,
-`cmake --install` erfolgreich.
+R11f, R11i, R11h, R11g **und jetzt auch R11j, R11k, R11m, R11l** sind umgesetzt. Build und
+Engine-Tests zuletzt gruen: `qPlaneRelations` Release-Target gebaut, `qPlaneRelationsTests.exe`
+53/53 gruen (V37/V38 neu, V33 durch V38 ersetzt), `cmake --install` erfolgreich. Manuelle
+qCC-Abnahme P1-P5 unten ist offen -- kein neuer Code-Task beginnen, bis Johannes zurueckmeldet.
 
-**Abnahmeergebnis P1-P6 (R11f-R11i-Runde):** P1, P4, P5, P6 **bestanden**. P2 und P3 mit Befund
-(siehe unten). Neue Tasks R11j/R11k/R11m/R11l geplant, Reihenfolge R11j -> R11k -> R11m -> R11l;
-R11m/R11l bei Kontextbudget-Knappheit abtrennbar.
+**Abnahmeergebnis P1-P6 (R11f-R11i-Runde, vorherige Runde):** P1, P4, P5, P6 **bestanden**. P2
+und P3 mit Befund (siehe unten) -- daraus R11j/R11k/R11m/R11l geschnitten, alle vier jetzt
+implementiert, je ein Commit:
+- **R11j** (`330c2c9b`): `RelationEngine::applyTrimConstraints()` -- normale Trims (Pick & Trim)
+  respektieren jetzt fruehere Trim-Constraints auch im Verlaengern-Zweig; atomarer Abbruch bei
+  Vollblockade, Kontaktsegment aus Nach-Clip-Geometrie.
+- **R11k** (`9bc85325`): Close Corner ueberstimmt verletzte fruehere Trims statt abzubrechen
+  (Design revidiert); `ExpandStatus::CornerBehindPriorTrim` entfaellt, Statuszeile + Konsolen-Log,
+  ueberstimmte Constraints aus dem neuen Facet-Chain gestrichen.
+- **R11m** (`6b559c3c`): `createOrUpdatePairEdge()` unioniert nicht mehr mit Alt-Endpunkten;
+  neuer Pflege-Schritt `maintainAffectedEdges()` nach jedem Trim/Close Corner aktualisiert/loescht
+  Kanten anderer Paare, deren Flaeche sich seither geaendert hat.
+- **R11l** (`43d5555f`): `stopInteractiveMode()` restauriert Hide-point-clouds nicht mehr bei
+  jedem Werkzeug-/Modenwechsel -- nur noch `onDialogClosingWhileActive()` (Dialog-Schliessen) und
+  die Checkbox selbst steuern den Zustand.
 
 ## Neue Befunde aus der P1-P6-Abnahme
 
@@ -33,10 +46,7 @@ Regel "fruehere Trims sind Zusagen, Close Corner bricht atomar ab, wenn der Eckp
 liegt" (R11i, B21) wird ersetzt durch: "Close Corner ueberstimmt explizit verletzte fruehere
 Trims" (bewusste Nutzerentscheidung) -> Fix-Task **R11k**.
 
-## Wichtigste offene Abnahme (bestanden, R11f-R11i-Runde)
-
-Vorher alle laufenden `CloudCompare.exe`-Instanzen schliessen und sicherstellen, dass die
-installierte Version R11f+R11i+R11h+R11g enthaelt.
+## Vorherige Abnahme (bestanden, R11f-R11i-Runde -- Referenz)
 
 1. **P1 R11f/B20 -- BESTANDEN:** Pick & Trim starten, ersten Anker setzen, `Trim both` mehrfach
    umschalten, zweiten Klick setzen. Erwartet: korrekter Trim mit dem zuletzt gesetzten Flag,
@@ -44,10 +54,10 @@ installierte Version R11f+R11i+R11h+R11g enthaelt.
 2. **P2 R11i/B21 -- BEFUND, s. B21-Rest oben:** Eine Flaeche zuerst an einer unbeteiligten Ebene
    trimmen, danach eine Ecke schliessen, an der diese Flaeche beteiligt ist. Erwartet war: kein
    Zurueckwachsen ueber den alten Schnitt. Tatsaechlich: der Verlaengern-Zweig normaler Trims
-   ignoriert fruehere Constraints -> R11j.
+   ignoriert fruehere Constraints -> behoben in R11j.
 3. **P3 R11i/B21 -- BEFUND, Design revidiert:** Ecke schliessen, deren Eckpunkt hinter einem
-   frueheren Trim auf der verworfenen Seite liegt. Bisheriges Verhalten (atomarer Abbruch) wird
-   durch R11k ersetzt (Ueberstimmen mit Statusmeldung).
+   frueheren Trim auf der verworfenen Seite liegt. Bisheriges Verhalten (atomarer Abbruch) durch
+   R11k ersetzt (Ueberstimmen mit Statusmeldung).
 4. **P4 R11h/B23 -- BESTANDEN:** Trim -> Close Corner mit Wiederverwendung derselben Flaeche ->
    Pick-Pair-Kante, dann komplette Undo-Kette rueckwaerts. Keine Wiederganger oder Duplikate im
    DB-Tree, exakter Vorzustand. Redo mehrfach per Ctrl+Y/Button getestet; Trim -> Undo -> Redo ->
@@ -56,6 +66,30 @@ installierte Version R11f+R11i+R11h+R11g enthaelt.
    ` (trimmed)`-Suffix im Namen, keine Suffix-Stapel.
 6. **P6 Regression -- BESTANDEN:** Close-Corner-Standardfall mit `Trim all` an, Dachsparren-Fall
    mit `Trim all` aus, Pick Pair, beide Hide-Checkboxen, Space-Toggle, ESC-Leiter.
+
+## Wichtigste offene Abnahme (R11j/R11k/R11m/R11l -- NEU, diese Runde)
+
+Vorher alle laufenden `CloudCompare.exe`-Instanzen schliessen und sicherstellen, dass die
+installierte Version R11j+R11k+R11m+R11l enthaelt (`cmake --install` in dieser Session bereits
+erfolgreich durchgelaufen).
+
+1. **P1 (KRITISCHSTER PUNKT, R11j):** Das Rundlauf-Szenario der letzten Abnahme exakt
+   wiederholen -- Close Corner OHNE `Trim all` auf die Referenzflaeche, danach reihum normale
+   Trims. Erwartet: kein Zurueckwachsen, die Sequenz konvergiert, jeder Trim macht die Szene
+   monoton "richtiger".
+2. **P2 (R11k):** Getrimmtes Facet erneut trimmen, dann Close Corner mit diesem Facet -> Facet
+   waechst zur Ecke ZU, Statuszeile UND CC-Konsolen-Log melden ueberstimmte Trims. Beide Varianten
+   aus der letzten Abnahme (P2/P3 der Referenz oben) muessen jetzt funktionieren.
+3. **P3 (R11m):** Nach mehreren Trims enden alle Kanten an den aktuellen Facet-Grenzen; keine
+   Linien fuehren ueber getrimmte Bereiche hinaus. Facet so trimmen, dass ein Kontakt ganz
+   verschwindet -> Kante verschwindet aus dem Tree (nicht nur versteckt).
+4. **P4 (R11l):** "Hide point clouds" aktivieren, dann Pick & Trim <-> Close Corner wechseln,
+   Gesten per ESC abbrechen, Trims ausfuehren -> Wolken bleiben durchgehend ausgeblendet; erst
+   Dialog-Schliessen stellt sie wieder her.
+5. **P5 (Regression, WICHTIG wegen R11m-Undo-Integration):** komplette Undo/Redo-Kette aus der
+   letzten P4-Abnahme wiederholen, jetzt mit Kanten-Schrumpfung/-Loeschung in der Kette -> exakter
+   Vorzustand nach Undo, korrekte Rueckkehr nach Redo, keine Wiedergaenger. Dazu Standard-
+   Raumecke, Dachsparren-Fall (`Trim all` aus), Space-Toggle, ESC-Leiter.
 
 ## Implementierter Funktionsumfang
 
@@ -95,6 +129,21 @@ installierte Version R11f+R11i+R11h+R11g enthaelt.
 
 ## Kurzhistorie der letzten Befunde/Fixes
 
+- **B24/R11l:** Hide-point-clouds wurde bei jedem Werkzeug-/Modenwechsel zurueckgesetzt statt nur
+  beim Dialog-Schliessen. Fix: `restoreObstructingClouds()`/Checkbox-Reset aus
+  `stopInteractiveMode()` entfernt (das ist der gemeinsame Pfad fuer Moduswechsel UND
+  Modus-Ende); Dialog-Schliessen hat ihre eigene, unveraenderte Restore-Logik.
+- **B25/R11m:** Kanten schrumpften nie, weil `createOrUpdatePairEdge()` neue Kontaktsegmente mit
+  den ALTEN Endpunkten unionierte. Fix: Union entfernt, neuer Pflege-Schritt
+  `maintainAffectedEdges()` nach jedem Trim/Close Corner aktualisiert/loescht auch Kanten anderer
+  Paare anhand aktueller Geometrie (`RelationEngine::computePairRelation()`, strikt/gegatet).
+- **P3-Design/R11k:** Close Corner brach urspruenglich (R11i) atomar ab, wenn der Eckpunkt hinter
+  einem frueheren Trim lag. Design revidiert: ueberstimmt jetzt explizit (Statuszeile + Konsolen-
+  Log), streicht den ueberstimmten Constraint aus dem neuen Facet-Chain.
+- **P2/R11j:** Der Verlaengern-Zweig normaler Trims (`trimConvexPolygon()`, Pick & Trim) war
+  constraint-blind und konnte ueber fruehere echte Trims hinauswachsen. Fix:
+  `RelationEngine::applyTrimConstraints()`, in `performTrim()` je Seite gegen die eigenen
+  Constraints (ausser der aktuellen Schnittebene) geclippt.
 - **B20/R11f:** Absturz nach Checkbox-Toggle waehrend Geste. Es gibt keinen Toggle-Handler;
   defensiver Fix prueft alte Anker mit `isEntityAlive()` vor Dereferenzierung.
 - **B21/R11i:** Close Corner konnte ueber fruehere Trims hinauswachsen oder Kanten falsch
@@ -125,6 +174,7 @@ installierte Version R11f+R11i+R11h+R11g enthaelt.
 
 ## Naechste Arbeit nach Johannes' Rueckmeldung
 
-Wenn P1-P6 gruen sind: Handoff fortschreiben und naechsten fachlichen Task aus
-`projectPlan.md` planen. Wenn ein Punkt fehlschlaegt: Befund isolieren, reproduzierbaren
-Minimalpfad notieren, dann genau einen kleinen R11j/R11k-Fix-Task daraus schneiden.
+Wenn P1-P5 (neue Liste oben) gruen sind: Handoff fortschreiben und naechsten fachlichen Task aus
+`projectPlan.md`/Backlog planen. Wenn ein Punkt fehlschlaegt: Befund isolieren, reproduzierbaren
+Minimalpfad notieren, dann genau einen kleinen Fix-Task daraus schneiden (naechste Kennung wohl
+R11n).
