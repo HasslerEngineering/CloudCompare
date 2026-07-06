@@ -54,4 +54,11 @@ namespace PlanarEntityAdapter
 	//! UID it was ever chained from. Facets pre-dating R11d have only the single-hop field --
 	//! still handled (one redirect entry, exactly as before).
 	std::unordered_map<unsigned, unsigned> collectSupersessionRedirects(const ccHObject::Container& selection);
+
+	//! R11i (B21): reads `entity`'s own "PlaneRelations.TrimConstraints" metadata (every real
+	//! trim cut ever applied to it, oldest first -- see TrimConstraint's doc comment in
+	//! RelationEngine.h). Returns an empty list for an entity with no such metadata (an
+	//! "original", or a pre-R11i facet -- documented backward-compatible default: no known
+	//! constraints to enforce, exactly today's un-gated behaviour).
+	std::vector<TrimConstraint> readTrimConstraints(const ccHObject* entity);
 }

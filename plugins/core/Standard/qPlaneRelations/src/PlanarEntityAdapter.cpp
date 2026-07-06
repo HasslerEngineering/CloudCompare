@@ -5,6 +5,7 @@
 #include <ccPolyline.h>
 
 #include <QStringList>
+#include <QVariant>
 
 #include <unordered_set>
 
@@ -220,5 +221,32 @@ namespace PlanarEntityAdapter
 			collectRedirectsRecursive(entity, seen, redirects);
 		}
 		return redirects;
+	}
+
+	std::vector<TrimConstraint> readTrimConstraints(const ccHObject* entity)
+	{
+		std::vector<TrimConstraint> constraints;
+		// R11i/B21: same key/namespace as qPlaneRelations.cpp's kMetaTrimConstraints --
+		// duplicated literal on purpose, same rationale as kMetaSuperseded above. Each entry is
+		// a QVariantList of 4 doubles [nx, ny, nz, d] (see createTrimmedFacetEntity()'s writer).
+		if (!entity || !entity->hasMetaData("PlaneRelations.TrimConstraints"))
+		{
+			return constraints;
+		}
+		const QVariantList entries = entity->getMetaData("PlaneRelations.TrimConstraints").toList();
+		constraints.reserve(static_cast<size_t>(entries.size()));
+		for (const QVariant& entryVariant : entries)
+		{
+			const QVariantList entry = entryVariant.toList();
+			if (entry.size() != 4)
+			{
+				continue; // malformed entry -- skip rather than crash/misinterpret
+			}
+			TrimConstraint c;
+			c.normal = CCVector3d(entry[0].toDouble(), entry[1].toDouble(), entry[2].toDouble());
+			c.d = entry[3].toDouble();
+			constraints.push_back(c);
+		}
+		return constraints;
 	}
 }

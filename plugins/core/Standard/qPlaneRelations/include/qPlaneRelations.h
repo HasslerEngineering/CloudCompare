@@ -151,9 +151,16 @@ private:
 	//! named "<source> (trimmed)", attached as a SIBLING of `sourceEntity` (same parent, not
 	//! under the results root -- unlike edges/corners). Returns nullptr (nothing attached) on
 	//! failure. Does not touch `sourceEntity` itself (see supersedeEntity()).
+	//! R11i (B21): `appliedConstraints` are the real trim cut(s) THIS creation step itself
+	//! applied (one for performTrim(), two -- chained -- for performCloseCorner()'s per-surface
+	//! double trim), already keep-oriented (see TrimConstraint's doc comment). Written onto the
+	//! new facet's metadata as `chain(sourceEntity) + appliedConstraints` (same accumulation
+	//! pattern as TrimSourceChain, R11d) so a later Close Corner run on this facet knows every
+	//! cut it has ever survived, not just the ones from this one call.
 	ccHObject* createTrimmedFacetEntity(ccHObject* sourceEntity, const PlanarSurface& sourceSurface,
 	                                    const std::vector<CCVector3d>& polygon, ccHObject* cutterEntity,
-	                                    const CCVector3d& keepPoint);
+	                                    const CCVector3d& keepPoint,
+	                                    const std::vector<TrimConstraint>& appliedConstraints = {});
 	//! R10b/R11e: the existing edge under `root` (its direct children plus its Interactive
 	//! subfolder) whose SourceA/BUniqueID metadata matches the PAIR IDENTITY of
 	//! {entityA, entityB}, if any -- nullptr otherwise. R11e/B18-Rest: pair identity is
@@ -317,10 +324,16 @@ private:
 	//! CURRENT UIDs (prevents ever-growing redirect chains -- the edge always points directly
 	//! at whichever facet currently carries the geometry). Either way the new/only edge's UID
 	//! is appended to `undoEntry.createdEntityUids`.
+	//! R11i (B21/V34): `hardClampPoint`, when given (Close Corner's own corner point, never set
+	//! by performTrim()), is a HARD boundary on this pair's line rather than one more min/max
+	//! candidate -- an old edge segment that reaches past it (on its own side) is clamped there
+	//! instead of silently extending the new segment beyond it; if the whole old segment lies
+	//! beyond it, it is left untouched entirely (status message, no replacement) rather than
+	//! shortened. See createOrUpdatePairEdge()'s own body comment for a concrete example.
 	void createOrUpdatePairEdge(ccHObject* root, ccHObject* interactiveGroup, ccHObject* entityA,
 	                           const PlanarSurface& surfaceA, ccHObject* entityB, const PlanarSurface& surfaceB,
 	                           std::vector<CCVector3d> contactCandidates, const RelationParams& params,
-	                           UndoEntry& undoEntry);
+	                           UndoEntry& undoEntry, const CCVector3d* hardClampPoint = nullptr);
 	//! R11e: recreates a replaced contact edge from `snapshot` (new ccPolyline, new UniqueID --
 	//! same reasoning/consequences as restoreDeletedFacet()), reattached under the DB-tree
 	//! object with UniqueID `snapshot.parentUid` if it still exists, else under the DB root.

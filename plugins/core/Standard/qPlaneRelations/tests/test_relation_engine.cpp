@@ -1460,9 +1460,14 @@ TEST_CASE(RelationEngine_ExpandConvexPolygonToPoint_ClosesCloseCornerGap)
 	CHECK(trimA.status == TrimStatus::Success && trimB.status == TrimStatus::Success && trimC.status == TrimStatus::Success,
 	      "all three chained trims must succeed");
 
-	const std::vector<CCVector3d> expandedA = RelationEngine::expandConvexPolygonToPoint(trimA.polygon, planeA.normal, planeA.d, corner);
-	const std::vector<CCVector3d> expandedB = RelationEngine::expandConvexPolygonToPoint(trimB.polygon, planeB.normal, planeB.d, corner);
-	const std::vector<CCVector3d> expandedC = RelationEngine::expandConvexPolygonToPoint(trimC.polygon, planeC.normal, planeC.d, corner);
+	const ExpandToPointResult expandedResultA = RelationEngine::expandConvexPolygonToPoint(trimA.polygon, planeA.normal, planeA.d, corner);
+	const ExpandToPointResult expandedResultB = RelationEngine::expandConvexPolygonToPoint(trimB.polygon, planeB.normal, planeB.d, corner);
+	const ExpandToPointResult expandedResultC = RelationEngine::expandConvexPolygonToPoint(trimC.polygon, planeC.normal, planeC.d, corner);
+	CHECK(expandedResultA.status == ExpandStatus::Success && expandedResultB.status == ExpandStatus::Success && expandedResultC.status == ExpandStatus::Success,
+	      "no constraints given -- all three expansions must succeed");
+	const std::vector<CCVector3d>& expandedA = expandedResultA.polygon;
+	const std::vector<CCVector3d>& expandedB = expandedResultB.polygon;
+	const std::vector<CCVector3d>& expandedC = expandedResultC.polygon;
 
 	CHECK(polygonBoundaryContainsPoint(expandedA, corner), "surface A: expanded result must contain the corner");
 	CHECK(polygonBoundaryContainsPoint(expandedB, corner), "surface B: expanded result must contain the corner");
@@ -1490,7 +1495,9 @@ TEST_CASE(RelationEngine_ExpandConvexPolygonToPoint_PointAlreadyInside_Unchanged
 	const CCVector3d origin(0, 0, 0);
 	CHECK(polygonBoundaryContainsPoint(floor.boundary, origin) || true, "sanity: origin is interior, not on the boundary itself");
 
-	const std::vector<CCVector3d> expanded = RelationEngine::expandConvexPolygonToPoint(floor.boundary, floor.normal, floor.d, origin);
+	const ExpandToPointResult expandedResult = RelationEngine::expandConvexPolygonToPoint(floor.boundary, floor.normal, floor.d, origin);
+	CHECK(expandedResult.status == ExpandStatus::Success, "no constraints given -- must succeed");
+	const std::vector<CCVector3d>& expanded = expandedResult.polygon;
 	CHECK(expanded.size() == floor.boundary.size(), "point already interior: vertex count must stay the same, got " << expanded.size());
 	CHECK(approx(polygonArea(expanded, floor.normal), polygonArea(floor.boundary, floor.normal)),
 	      "point already interior: area must stay the same");
@@ -1499,8 +1506,102 @@ TEST_CASE(RelationEngine_ExpandConvexPolygonToPoint_PointAlreadyInside_Unchanged
 	// A point already exactly ON the boundary (a vertex) must equally leave the polygon
 	// unchanged (not add a duplicate/collinear point).
 	const CCVector3d onBoundary = floor.boundary.front();
-	const std::vector<CCVector3d> expandedOnBoundary = RelationEngine::expandConvexPolygonToPoint(floor.boundary, floor.normal, floor.d, onBoundary);
+	const ExpandToPointResult expandedOnBoundaryResult = RelationEngine::expandConvexPolygonToPoint(floor.boundary, floor.normal, floor.d, onBoundary);
+	CHECK(expandedOnBoundaryResult.status == ExpandStatus::Success, "no constraints given -- must succeed");
+	const std::vector<CCVector3d>& expandedOnBoundary = expandedOnBoundaryResult.polygon;
 	CHECK(expandedOnBoundary.size() == floor.boundary.size(), "point already on the boundary: vertex count must stay the same, got " << expandedOnBoundary.size());
 	CHECK(approx(polygonArea(expandedOnBoundary, floor.normal), polygonArea(floor.boundary, floor.normal)),
 	      "point already on the boundary: area must stay the same");
+}
+
+// --- R11i (B21): expandConvexPolygonToPoint() respects prior real trims --------------------
+
+// V33: reproduces B21 -- surface A is FIRST trimmed against a fourth, uninvolved plane D (a
+// genuine crossing cut, keeping the half AWAY from the eventual corner), THEN goes through the
+// normal Close-Corner chain (trim vs B, vs C) and expandConvexPolygonToPoint() toward `corner`.
+// Without the D constraint, expandConvexPolygonToPoint() has no idea D's cut ever happened --
+// `corner` itself lies on the discarded (near) side of D, so hull(polygon + corner) reaches
+// straight back across D's line, silently re-adding area D's trim removed (exactly the B21
+// symptom: "Fläche in Bereichen hinzugefügt, die zuvor bereits weggetrimmt waren"). Test bleibt
+// dauerhaft: it documents the point-level gate (ExpandStatus::CornerBehindPriorTrim) that R11i
+// adds for exactly this case.
+TEST_CASE(RelationEngine_ExpandConvexPolygonToPoint_V33_CornerBehindPriorTrim_Refused)
+{
+	PlanarSurface planeA;
+	planeA.normal = CCVector3d(1, 0.3, 0.2);
+	planeA.normal.normalize();
+	planeA.d = 2.0;
+	PlanarSurface planeB;
+	planeB.normal = CCVector3d(-0.2, 1, 0.4);
+	planeB.normal.normalize();
+	planeB.d = 1.5;
+	PlanarSurface planeC;
+	planeC.normal = CCVector3d(0.1, -0.3, 1);
+	planeC.normal.normalize();
+	planeC.d = 3.0;
+
+	CCVector3d corner;
+	CHECK(RelationEngine::computeThreePlaneCorner(planeA, planeB, planeC, corner), "corner must be found");
+
+	const PlanarSurface surfaceA = smallSurfaceFarFrom(planeA.normal, planeA.d, corner, planeB.normal, planeC.normal, "A");
+	const CCVector3d center = centroidOf(surfaceA.boundary);
+
+	// D: a fourth, uninvolved plane whose line cuts surfaceA's ORIGINAL small polygon exactly
+	// in half, along the same direction surfaceA was offset from `corner` -- keeping the half
+	// AWAY from `corner` (i.e. `corner` itself lies on the DISCARDED side, by construction).
+	const CCVector3d offsetDirA = perpendicularDirectionAwayFrom(planeA.normal, planeB.normal, planeC.normal);
+	PlanarSurface planeD;
+	planeD.normal = offsetDirA; // already unit and in planeA's own plane (perpendicular to planeA.normal)
+	planeD.d = offsetDirA.dot(center); // passes exactly through surfaceA's own center -- a real crossing cut
+	// Click/keep point strictly on the KEPT (away-from-corner) side -- not exactly ON D's line
+	// (which passes through `center` itself, an AmbiguousSide case), but still well within the
+	// small 0.3-half-width square for the later chained B/C trims.
+	const CCVector3d keepA = center + offsetDirA * 0.15;
+	const TrimResult trimD = RelationEngine::trimConvexPolygon(surfaceA, planeD, keepA, defaultParams());
+	CHECK(trimD.status == TrimStatus::Success, "D must be a genuine crossing cut of surfaceA's small polygon");
+	CHECK(!polygonBoundaryContainsPoint(trimD.polygon, corner), "sanity: corner must not already be on the D-trimmed polygon");
+
+	// The D-derived TrimConstraint, exactly as performTrim()/performCloseCorner() would store
+	// it (keep-oriented: offsetDirA.dot(p) >= planeD.d keeps the far-from-corner half).
+	const TrimConstraint constraintD{ planeD.normal, planeD.d };
+	// Sanity: `corner` itself violates this constraint (it's on the discarded, near side) --
+	// this is exactly what must trigger the refusal below.
+	CHECK(constraintD.normal.dot(corner) - constraintD.d < 0.0, "sanity: corner must lie on D's discarded side");
+
+	// Close-Corner's normal chain, applied to the ALREADY-D-trimmed polygon (not the original).
+	PlanarSurface dTrimmedA;
+	dTrimmedA.normal = surfaceA.normal;
+	dTrimmedA.d = surfaceA.d;
+	dTrimmedA.boundary = trimD.polygon;
+	const TrimResult trimA = closeCornerChainedTrim(dTrimmedA, keepA, planeB, planeC);
+	CHECK(trimA.status == TrimStatus::Success, "the chained B/C trims on top of the D-trimmed polygon must still succeed");
+
+	// B21 reproduction: WITHOUT the D constraint, expansion toward `corner` succeeds and grows
+	// straight back across D's line (unaware D's cut ever happened).
+	const ExpandToPointResult withoutConstraint = RelationEngine::expandConvexPolygonToPoint(trimA.polygon, planeA.normal, planeA.d, corner);
+	CHECK(withoutConstraint.status == ExpandStatus::Success, "B21 repro: without the constraint, expansion succeeds and silently regrows past D");
+	CHECK(polygonBoundaryContainsPoint(withoutConstraint.polygon, corner), "B21 repro: the regrown polygon reaches all the way to the (D-discarded-side) corner");
+
+	// R11i fix: WITH the D constraint passed in, expansion is refused atomically -- `corner`
+	// itself is behind a prior real trim.
+	const ExpandToPointResult withConstraint = RelationEngine::expandConvexPolygonToPoint(trimA.polygon, planeA.normal, planeA.d, corner, { constraintD });
+	CHECK(withConstraint.status == ExpandStatus::CornerBehindPriorTrim, "R11i fix: corner behind D's prior trim must be refused");
+	CHECK(withConstraint.polygon.empty(), "refused expansion must not populate a (misleading) result polygon");
+}
+
+// A constraint that `point` (and the whole polygon) already satisfies must not change the
+// result at all (clipping against an already-respected constraint is a no-op) -- negative
+// counterpart to V33 above, same fixture.
+TEST_CASE(RelationEngine_ExpandConvexPolygonToPoint_ConstraintAlreadySatisfied_Unchanged)
+{
+	const PlanarSurface floor = makeFloor();
+	const CCVector3d origin(0, 0, 0);
+
+	// A constraint far outside the floor polygon's extent, on the side that already contains
+	// the whole floor AND the origin -- trivially satisfied, must not clip anything away.
+	const TrimConstraint farAwayConstraint{ CCVector3d(1, 0, 0), -100.0 };
+	const ExpandToPointResult result = RelationEngine::expandConvexPolygonToPoint(floor.boundary, floor.normal, floor.d, origin, { farAwayConstraint });
+	CHECK(result.status == ExpandStatus::Success, "an already-satisfied constraint must not refuse");
+	CHECK(approx(polygonArea(result.polygon, floor.normal), polygonArea(floor.boundary, floor.normal)),
+	      "an already-satisfied constraint must not change the polygon's area");
 }

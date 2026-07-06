@@ -141,6 +141,39 @@ struct TrimResult
 	CCVector3d contactEnd;
 };
 
+//! R11i (B21): one previously-applied, real trim cut, oriented as a KEEP half-space --
+//! `normal.dot(p) >= d` holds for every point that survived that cut. Persisted (chained,
+//! oldest first) on a trimmed facet's own metadata (PlaneRelations.TrimConstraints) so a
+//! LATER operation on that facet (specifically, Close Corner's expandConvexPolygonToPoint())
+//! can refuse to silently grow the polygon back across a cut the user already made and
+//! confirmed. `normal` is NOT required to be unit (expandConvexPolygonToPoint() normalizes
+//! defensively), but is always stored already keep-oriented -- never the raw cutter
+//! normal/d if the kept side was the negative one.
+struct TrimConstraint
+{
+	CCVector3d normal;
+	double d = 0.0;
+};
+
+//! R11i (B21): outcome of expandConvexPolygonToPoint().
+enum class ExpandStatus
+{
+	//! `polygon` is valid.
+	Success,
+	//! `point` itself violates at least one of the given `constraints` (lies outside that
+	//! prior trim's kept half-space, beyond tolerance) -- expanding to include it would
+	//! silently undo an earlier, already-confirmed trim. Refused, no result.
+	CornerBehindPriorTrim
+};
+
+//! R11i (B21): result of expandConvexPolygonToPoint(). `polygon` is only meaningful when
+//! `status == ExpandStatus::Success`.
+struct ExpandToPointResult
+{
+	ExpandStatus status = ExpandStatus::Success;
+	std::vector<CCVector3d> polygon;
+};
+
 namespace RelationEngine
 {
 	//! Computes all pairwise relations between the given surfaces. R9h: pairs listed in
@@ -231,7 +264,17 @@ namespace RelationEngine
 	//! doesn't know about), so a Close Corner chain of two trims per surface can complete
 	//! successfully without the resulting polygon actually touching the corner. Called after
 	//! Close Corner's chained trims, with the corner point itself.
-	std::vector<CCVector3d> expandConvexPolygonToPoint(const std::vector<CCVector3d>& polygon,
-	                                                   const CCVector3d& normal, double d,
-	                                                   const CCVector3d& point);
+	//!
+	//! R11i (B21): `constraints` (default empty, backward compatible) are every real trim cut
+	//! previously applied to this polygon's facet (see TrimConstraint's doc comment). First
+	//! gates `point` itself against every constraint (ExpandStatus::CornerBehindPriorTrim if it
+	//! fails any); on success, the expanded hull is additionally clipped (Sutherland-Hodgman,
+	//! restricted to this plane) against every constraint -- without this, hull(polygon + point)
+	//! alone can reach back across a constraint's line on the side AWAY from `point`, silently
+	//! re-adding area an earlier trim removed (B21's "Fläche in Bereichen hinzugefügt, die zuvor
+	//! bereits weggetrimmt waren").
+	ExpandToPointResult expandConvexPolygonToPoint(const std::vector<CCVector3d>& polygon,
+	                                               const CCVector3d& normal, double d,
+	                                               const CCVector3d& point,
+	                                               const std::vector<TrimConstraint>& constraints = {});
 }

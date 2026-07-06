@@ -86,6 +86,68 @@ R11i (Geometrie: Expansion respektiert frühere Trims, B21).
 
 ---
 
+## Eintrag 2026-07-06 — Einzeltask-Session: R11i (Expansion respektiert frühere Trims, B21)
+
+### V33 (Engine-Test, B21-Reproduktion, `RelationEngine_ExpandConvexPolygonToPoint_V33_CornerBehindPriorTrim_Refused`)
+Fläche A wird ZUERST an einer vierten, unbeteiligten Ebene D echt gekreuzt getrimmt (behält die
+Hälfte WEG vom künftigen Eckpunkt), DANN läuft die normale Close-Corner-Kette (Trim gegen B, C)
+und `expandConvexPolygonToPoint()` Richtung Eckpunkt. Ohne Constraint-Wissen expandiert die
+Funktion erfolgreich und erreicht den Eckpunkt -- der aber exakt auf der von D VERWORFENEN Seite
+liegt (B21 reproduziert: "Fläche in Bereichen hinzugefügt, die zuvor bereits weggetrimmt waren").
+Mit dem D-Constraint übergeben: `ExpandStatus::CornerBehindPriorTrim`, kein Ergebnis.
+
+### V34 (Kanten-Seite, Zahlenbeispiel)
+`createOrUpdatePairEdge()`s ursprüngliche (R11e-)Segment-Vereinigung nahm einfach `unionSegmentOnLine()`
+über {Altkante-Endpunkte, neue Kontaktpunkte, Eckpunkt P}. Konkretes Bruchszenario: Altkante
+liegt bei Parameter t=[-5,2] auf der Paar-Linie (Rest eines früheren, weiter entfernten
+Kontakts); der aktuelle Trim liefert nur Kontakte bei t=[0,1]; P sitzt bei t=1 (dem "oberen"
+Ende). Die naive Vereinigung {-5,-... ,2,1,0} ergibt t=[-5,2] -- die Kante reicht 3 Einheiten
+über P HINAUS in die falsche Richtung (t=2 statt bei P=1 zu enden), exakt B21s
+Kanten-Symptom ("Kanten-Verlängerung wächst gelegentlich in die Gegenrichtung"). Behoben: P ist
+jetzt ein HARTER Klammer-Endpunkt (`hardClampPoint`-Parameter) -- das "obere" Ende wird bei
+max(1, 2)=2 nur dann erweitert, wenn 2 auf DERSELBEN Seite wie P liegt (hier: ja, 2>1, konsistent);
+das Gegenbeispiel (Altkante bei t=[-5,-3], vollständig JENSEITS von P auf der falschen Seite)
+wird jetzt gar nicht mehr angefasst (Statushinweis, Kante bleibt unverändert) statt sie
+stillschweigend zu kürzen.
+
+### Umsetzung
+1. `TrimConstraint`/`ExpandStatus`/`ExpandToPointResult` (RelationEngine.h, Datei-Scope wie
+   `TrimResult`/`TrimStatus`). `expandConvexPolygonToPoint()` gated zuerst `point` gegen jeden
+   Constraint (`CornerBehindPriorTrim` bei Verstoß), clippt danach die expandierte Hülle
+   zusätzlich gegen jeden Constraint (Sutherland-Hodgman, neuer `clipPolygon2D()`-Helper,
+   R10a-Muster aus `trimConvexPolygon()`s Crossing-Zweig extrahiert -- dieser selbst bleibt
+   unangetastet, R9a-Präzedenzfall).
+2. `PlaneRelations.TrimConstraints`-Metadaten (Kette, analog `TrimSourceChain`):
+   `createTrimmedFacetEntity()` schreibt `constraints(sourceEntity) + appliedConstraints`;
+   `PlanarEntityAdapter::readTrimConstraints()` liest sie (Alt-Facets ohne Feld: leere Liste).
+3. `performTrim()`/`performCloseCorner()` bauen die Constraints aus der jeweiligen
+   Schnittebene + Behalten-Punkt (`makeConstraint()`); Close Corner prüft `ExpandStatus` je
+   Fläche und bricht atomar mit Statusmeldung ab, bevor irgendein Facet erzeugt wird.
+4. `createOrUpdatePairEdge()` erhält optionalen `hardClampPoint`-Parameter (nur von
+   `performCloseCorner()` gesetzt, `nullptr` bei `performTrim()` -- unverändertes R11e-Verhalten
+   dort); Klammer-Logik gemäß V34.
+
+### Erledigt
+- **R11i:** `TrimConstraint`/`ExpandStatus`/`ExpandToPointResult`, `clipPolygon2D()`,
+  Constraint-Gate+Clip in `expandConvexPolygonToPoint()`; `PlaneRelations.TrimConstraints`
+  (Schreiber `createTrimmedFacetEntity()`, Leser `PlanarEntityAdapter::readTrimConstraints()`);
+  `makeConstraint()`; Wiring in `performTrim()`/`performCloseCorner()`; `hardClampPoint` in
+  `createOrUpdatePairEdge()`. Build grün, 50/50 Engine-Tests grün (2 neu: V33 + Negativ-Test
+  "bereits erfüllter Constraint ändert nichts").
+
+### Automatisch validiert
+- `qPlaneRelations`-Release-Target grün gebaut.
+- `qPlaneRelationsTests.exe`: 50/50 grün (48 Bestand + 2 neu).
+
+### Nicht automatisch validiert
+- Manuelle qCC-Validierung von R11i (und der Kanten-Klammer-Logik) steht aus -- siehe
+  kombinierte P1-P6-Prüfliste am Ende dieser Session (folgt nach R11h/R11g).
+
+### Nächster Schritt
+R11h (Undo-Rückstände B23 + Redo).
+
+---
+
 ## Eintrag 2026-07-06 — Batch-Session: R11c/R11d/R11e (B17/B18/B19)
 
 ### V30 (Engine-Test, B17-Reproduktion, siehe `RelationEngine_CloseCorner_ObliquePlanes_ChainedTrimAloneMissesCorner`)

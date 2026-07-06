@@ -15,6 +15,7 @@
 
 #include <QKeyEvent>
 #include <QMainWindow>
+#include <QVariant>
 #include <QVariantMap>
 
 #include <algorithm>
@@ -83,6 +84,11 @@ namespace
 	// only the single-hop field -- still read correctly (see resolveUniqueIdWithRedirects()'s
 	// iterative one-hop-at-a-time fallback), just less robust across a delete.
 	const char* kMetaTrimSourceChain = "PlaneRelations.TrimSourceChain";
+	// R11i/B21: every real trim cut ever applied to this facet (oldest first), each entry a
+	// QVariantList of 4 doubles [nx, ny, nz, d] -- see TrimConstraint's doc comment
+	// (RelationEngine.h) and PlanarEntityAdapter::readTrimConstraints() (the reader, same
+	// literal duplicated there per the kMetaSuperseded/kMetaTrimSourceChain precedent).
+	const char* kMetaTrimConstraints = "PlaneRelations.TrimConstraints";
 
 	// Corner-point metadata (R6).
 	const char* kMetaSourceC = "PlaneRelations.SourceC";
@@ -115,6 +121,35 @@ namespace
 	CCVector3d toCCVector3d(const CCVector3& v)
 	{
 		return CCVector3d(v.x, v.y, v.z);
+	}
+
+	//! R11i/B21: serializes a constraint list to the QVariantList-of-QVariantList format
+	//! PlanarEntityAdapter::readTrimConstraints() expects (see kMetaTrimConstraints's own
+	//! doc comment).
+	QVariantList serializeConstraints(const std::vector<TrimConstraint>& constraints)
+	{
+		QVariantList result;
+		result.reserve(static_cast<int>(constraints.size()));
+		for (const TrimConstraint& c : constraints)
+		{
+			result.push_back(QVariantList{ c.normal.x, c.normal.y, c.normal.z, c.d });
+		}
+		return result;
+	}
+
+	//! R11i/B21: the TrimConstraint a real trim of `cutter` (keeping the side of `keepPoint`)
+	//! represents -- keep-oriented (`normal.dot(p) >= d` holds for every kept point), per
+	//! TrimConstraint's own doc comment. `cutter.normal`/`cutter.d`'s sign convention (kept side
+	//! could be either the positive or negative half) is resolved via the SAME 3D plane-offset
+	//! sign trimConvexPolygon() itself uses to classify `keepPoint` (see its own `keepSide`).
+	TrimConstraint makeConstraint(const PlanarSurface& cutter, const CCVector3d& keepPoint)
+	{
+		const double offset = cutter.normal.dot(keepPoint) - cutter.d;
+		const double sign = (offset >= 0.0) ? 1.0 : -1.0;
+		TrimConstraint c;
+		c.normal = cutter.normal * sign;
+		c.d = cutter.d * sign;
+		return c;
 	}
 
 	//! R11e/B18-Rest: `entity`'s own UID plus every ancestor UID in its own
@@ -600,7 +635,8 @@ ccPointCloud* qPlaneRelations::createCornerEntity(const CornerPoint& corner, con
 
 ccHObject* qPlaneRelations::createTrimmedFacetEntity(ccHObject* sourceEntity, const PlanarSurface& sourceSurface,
                                                      const std::vector<CCVector3d>& polygon, ccHObject* cutterEntity,
-                                                     const CCVector3d& keepPoint)
+                                                     const CCVector3d& keepPoint,
+                                                     const std::vector<TrimConstraint>& appliedConstraints)
 {
 	if (!sourceEntity || !cutterEntity || polygon.size() < 3)
 	{
@@ -661,12 +697,18 @@ ccHObject* qPlaneRelations::createTrimmedFacetEntity(ccHObject* sourceEntity, co
 	}
 	trimSourceChain.push_back(QString::number(sourceEntity->getUniqueID()));
 
+	// R11i/B21: constraints(new) = constraints(sourceEntity) + appliedConstraints -- same
+	// accumulation pattern as trimSourceChain above.
+	std::vector<TrimConstraint> trimConstraints = PlanarEntityAdapter::readTrimConstraints(sourceEntity);
+	trimConstraints.insert(trimConstraints.end(), appliedConstraints.begin(), appliedConstraints.end());
+
 	QVariantMap metadata;
 	metadata[kMetaSchemaVersion] = kPlaneRelationsMetadataSchemaVersion;
 	metadata[kMetaSource] = QString(kSourceInteractive);
 	metadata[kMetaTrimSourceUniqueId] = sourceEntity->getUniqueID();
 	metadata[kMetaTrimCutterUniqueId] = cutterEntity->getUniqueID();
 	metadata[kMetaTrimSourceChain] = trimSourceChain;
+	metadata[kMetaTrimConstraints] = serializeConstraints(trimConstraints);
 	metadata[kMetaKeepPointX] = keepPoint.x;
 	metadata[kMetaKeepPointY] = keepPoint.y;
 	metadata[kMetaKeepPointZ] = keepPoint.z;
@@ -871,29 +913,107 @@ ccPolyline* qPlaneRelations::findExistingEdgeForPair(ccHObject* root, ccHObject*
 void qPlaneRelations::createOrUpdatePairEdge(ccHObject* root, ccHObject* interactiveGroup, ccHObject* entityA,
                                              const PlanarSurface& surfaceA, ccHObject* entityB, const PlanarSurface& surfaceB,
                                              std::vector<CCVector3d> contactCandidates, const RelationParams& params,
-                                             UndoEntry& undoEntry)
+                                             UndoEntry& undoEntry, const CCVector3d* hardClampPoint)
 {
 	if (!entityA || !entityB || !interactiveGroup)
 	{
 		return;
 	}
 
-	// R11e/B18-Rest: an existing edge for this pair (any generation, see
-	// findExistingEdgeForPair()) is REPLACED, not left alone and duplicated -- its own segment
-	// joins the union so the result never shortens it, and its pre-replacement geometry/
-	// metadata is snapshotted for undo before it is removed.
-	if (ccPolyline* existingEdge = findExistingEdgeForPair(root, entityA, entityB))
-	{
-		if (existingEdge->size() >= 2)
-		{
-			contactCandidates.push_back(toCCVector3d(*existingEdge->getPoint(0)));
-			contactCandidates.push_back(toCCVector3d(*existingEdge->getPoint(1)));
-		}
+	ccPolyline* existingEdge = findExistingEdgeForPair(root, entityA, entityB);
+	const bool haveOldSegment = existingEdge && existingEdge->size() >= 2;
+	const CCVector3d oldStart = haveOldSegment ? toCCVector3d(*existingEdge->getPoint(0)) : CCVector3d(0, 0, 0);
+	const CCVector3d oldEnd = haveOldSegment ? toCCVector3d(*existingEdge->getPoint(1)) : CCVector3d(0, 0, 0);
 
+	// R11i/V34/B21: `hardClampPoint` (Close Corner's own corner point P) is a hard boundary on
+	// this pair's line, not just one more min/max candidate -- an old edge segment reaching
+	// PAST P (on P's own side, e.g. a stale segment from before R11i/before the corresponding
+	// prior trim) must not silently pull the new segment beyond P. Concrete repro this guards
+	// against (V34): old edge = [t=-5, t=2] on this line, new trim's own contacts only reach
+	// [t=0, t=1], P sits at t=1 (the "max" end) -- naive unionSegmentOnLine() of everything
+	// would extend to t=-5 (WRONG: far past P in the direction P itself bounds); the clamp below
+	// keeps the max end at max(1, 2)=2 (old contribution on the SAME side as P, fine) while
+	// discarding -5 entirely once it's confirmed to lie on P's own side.
+	bool skipReplacementEntirely = false;
+	if (hardClampPoint)
+	{
+		if (haveOldSegment)
+		{
+			std::vector<CCVector3d> newOnly = contactCandidates;
+			newOnly.push_back(*hardClampPoint);
+			const std::pair<CCVector3d, CCVector3d> newReach = unionSegmentOnLine(newOnly);
+			CCVector3d dir = newReach.second - newReach.first;
+			const double dirLen = dir.norm();
+			if (dirLen > 1e-9)
+			{
+				dir /= dirLen;
+				auto tOf = [&](const CCVector3d& p) { return (p - newReach.first).dot(dir); };
+				const double tMaxNew = tOf(newReach.second); // tMinNew is 0 by construction
+				const double tP = tOf(*hardClampPoint);
+				const bool pIsMinEnd = std::fabs(tP - 0.0) <= std::fabs(tP - tMaxNew);
+				const double tOldA = tOf(oldStart);
+				const double tOldB = tOf(oldEnd);
+				const double tOldLo = std::min(tOldA, tOldB);
+				const double tOldHi = std::max(tOldA, tOldB);
+				constexpr double kClampEpsilon = 1e-6;
+
+				if (pIsMinEnd && tOldHi < -kClampEpsilon)
+				{
+					// Old edge lies ENTIRELY beyond P on P's own side -- per R11i spec, leave
+					// it untouched rather than silently shortening/discarding it.
+					skipReplacementEntirely = true;
+				}
+				else if (!pIsMinEnd && tOldLo > tMaxNew + kClampEpsilon)
+				{
+					skipReplacementEntirely = true;
+				}
+				else
+				{
+					double tFinalMin = 0.0;
+					double tFinalMax = tMaxNew;
+					if (pIsMinEnd)
+					{
+						tFinalMax = std::max(tFinalMax, tOldHi); // far end still accretes normally
+					}
+					else
+					{
+						tFinalMin = std::min(tFinalMin, tOldLo);
+					}
+					contactCandidates = { newReach.first + dir * tFinalMin, newReach.first + dir * tFinalMax };
+				}
+			}
+			else
+			{
+				contactCandidates = newOnly; // degenerate direction (all points coincide)
+			}
+		}
+		else
+		{
+			contactCandidates.push_back(*hardClampPoint);
+		}
+	}
+
+	if (skipReplacementEntirely)
+	{
+		if (m_dialog)
+		{
+			m_dialog->setStatusMessage(tr("Close Corner: existing edge for '%1'/'%2' lies entirely beyond the corner -- left unchanged.")
+			                                .arg(entityA->getName(), entityB->getName()));
+		}
+		return;
+	}
+
+	// R11e/B18-Rest: an existing edge for this pair (any generation, see
+	// findExistingEdgeForPair()) is REPLACED, not left alone and duplicated -- its pre-
+	// replacement geometry/metadata is snapshotted for undo before it is removed. (Its own
+	// segment already joined `contactCandidates` above -- either the plain union, R11e's
+	// original behaviour, or the R11i-clamped one when `hardClampPoint` is given.)
+	if (existingEdge)
+	{
 		UpdatedEdgeSnapshot snapshot;
 		snapshot.name = existingEdge->getName();
-		snapshot.start = existingEdge->size() >= 1 ? toCCVector3d(*existingEdge->getPoint(0)) : CCVector3d(0, 0, 0);
-		snapshot.end = existingEdge->size() >= 2 ? toCCVector3d(*existingEdge->getPoint(1)) : snapshot.start;
+		snapshot.start = haveOldSegment ? oldStart : CCVector3d(0, 0, 0);
+		snapshot.end = haveOldSegment ? oldEnd : snapshot.start;
 		snapshot.metadata = existingEdge->metaData();
 		ccHObject* parent = existingEdge->getParent();
 		snapshot.parentUid = parent ? parent->getUniqueID() : 0;
@@ -904,6 +1024,12 @@ void qPlaneRelations::createOrUpdatePairEdge(ccHObject* root, ccHObject* interac
 		{
 			m_app->removeFromDB(existingEdge, true);
 		}
+	}
+
+	if (!hardClampPoint && haveOldSegment)
+	{
+		contactCandidates.push_back(oldStart);
+		contactCandidates.push_back(oldEnd);
 	}
 
 	if (contactCandidates.empty())
@@ -2711,25 +2837,72 @@ void qPlaneRelations::performCloseCorner(const CornerAnchor& first, const Corner
 		}
 	}
 
+	// R11i/B21: the two constraints THIS Close Corner run's chained trims represent for each
+	// surface (against its two cutters, keep side of its own click point) -- combined with
+	// whatever constraints that surface's SOURCE already carries (earlier real trims) before
+	// gating/clipping the corner expansion below.
+	const std::vector<TrimConstraint> newConstraints1 = { makeConstraint(surface2, toCCVector3d(first.point3D)), makeConstraint(surface3, toCCVector3d(first.point3D)) };
+	const std::vector<TrimConstraint> newConstraints2 = { makeConstraint(surface1, toCCVector3d(second.point3D)), makeConstraint(surface3, toCCVector3d(second.point3D)) };
+	const std::vector<TrimConstraint> newConstraints3 = { makeConstraint(surface1, toCCVector3d(third.point3D)), makeConstraint(surface2, toCCVector3d(third.point3D)) };
+
+	auto allConstraintsFor = [](ccHObject* entity, const std::vector<TrimConstraint>& added) {
+		std::vector<TrimConstraint> all = PlanarEntityAdapter::readTrimConstraints(entity);
+		all.insert(all.end(), added.begin(), added.end());
+		return all;
+	};
+
 	// R11c (B17): the chained trims above stop at the polygon's OWN projected width along each
 	// cutting line -- the corner's position on that line is set by the THIRD plane, which the
 	// trim itself has no knowledge of, so `trim1`/`trim2`/`trim3`'s polygons can legitimately
 	// fall short of actually touching `corner`. expandConvexPolygonToPoint() closes that gap
 	// (a no-op if the trim already reached the corner, e.g. the "Trim all off" Dachsparren case
 	// where surface 1/2 already meet AT the untouched surface 3's plane).
-	const std::vector<CCVector3d> polygon1 = RelationEngine::expandConvexPolygonToPoint(trim1.polygon, surface1.normal, surface1.d, corner);
-	const std::vector<CCVector3d> polygon2 = RelationEngine::expandConvexPolygonToPoint(trim2.polygon, surface2.normal, surface2.d, corner);
-	const std::vector<CCVector3d> polygon3 = trimAll
-	    ? RelationEngine::expandConvexPolygonToPoint(trim3.polygon, surface3.normal, surface3.d, corner)
-	    : std::vector<CCVector3d>();
+	// R11i/B21: gated/clipped against every real trim constraint the surface has ever survived
+	// (its own prior history plus this run's own two chained trims) -- refuses atomically if
+	// `corner` itself lies behind one of them (B21: "Fläche in Bereichen hinzugefügt, die zuvor
+	// bereits weggetrimmt waren").
+	const ExpandToPointResult expanded1 = RelationEngine::expandConvexPolygonToPoint(trim1.polygon, surface1.normal, surface1.d, corner, allConstraintsFor(first.entity, newConstraints1));
+	if (expanded1.status != ExpandStatus::Success)
+	{
+		if (m_dialog)
+		{
+			m_dialog->setStatusMessage(tr("Close Corner: the corner lies behind a prior trim of '%1'. No change made.").arg(first.entity->getName()));
+		}
+		return;
+	}
+	const ExpandToPointResult expanded2 = RelationEngine::expandConvexPolygonToPoint(trim2.polygon, surface2.normal, surface2.d, corner, allConstraintsFor(second.entity, newConstraints2));
+	if (expanded2.status != ExpandStatus::Success)
+	{
+		if (m_dialog)
+		{
+			m_dialog->setStatusMessage(tr("Close Corner: the corner lies behind a prior trim of '%1'. No change made.").arg(second.entity->getName()));
+		}
+		return;
+	}
+	ExpandToPointResult expanded3;
+	if (trimAll)
+	{
+		expanded3 = RelationEngine::expandConvexPolygonToPoint(trim3.polygon, surface3.normal, surface3.d, corner, allConstraintsFor(third.entity, newConstraints3));
+		if (expanded3.status != ExpandStatus::Success)
+		{
+			if (m_dialog)
+			{
+				m_dialog->setStatusMessage(tr("Close Corner: the corner lies behind a prior trim of '%1'. No change made.").arg(third.entity->getName()));
+			}
+			return;
+		}
+	}
+	const std::vector<CCVector3d>& polygon1 = expanded1.polygon;
+	const std::vector<CCVector3d>& polygon2 = expanded2.polygon;
+	const std::vector<CCVector3d>& polygon3 = expanded3.polygon;
 
 	// Umsetzungspunkt 3c: result facets -- exactly Pick & Trim's own helper (ccFacet::Create()
 	// + ensureFacetPolygonMesh() + display propagation + sibling placement + provenance
 	// metadata), reused as-is.
-	ccHObject* newFirst = createTrimmedFacetEntity(first.entity, surface1, polygon1, second.entity, toCCVector3d(first.point3D));
-	ccHObject* newSecond = createTrimmedFacetEntity(second.entity, surface2, polygon2, first.entity, toCCVector3d(second.point3D));
+	ccHObject* newFirst = createTrimmedFacetEntity(first.entity, surface1, polygon1, second.entity, toCCVector3d(first.point3D), newConstraints1);
+	ccHObject* newSecond = createTrimmedFacetEntity(second.entity, surface2, polygon2, first.entity, toCCVector3d(second.point3D), newConstraints2);
 	ccHObject* newThird = trimAll
-	    ? createTrimmedFacetEntity(third.entity, surface3, polygon3, first.entity, toCCVector3d(third.point3D))
+	    ? createTrimmedFacetEntity(third.entity, surface3, polygon3, first.entity, toCCVector3d(third.point3D), newConstraints3)
 	    : nullptr;
 	if (!newFirst || !newSecond || (trimAll && !newThird))
 	{
@@ -2796,35 +2969,34 @@ void qPlaneRelations::performCloseCorner(const CornerAnchor& first, const Corner
 
 	// Umsetzungspunkt 3d / R11e (B18-Rest): one contact edge per pair -- created if none exists
 	// yet (lineage-aware), else REPLACED/extended (createOrUpdatePairEdge(), never duplicated).
+	// R11i/V34/B21: `corner` is passed as `hardClampPoint` (not just another candidate point,
+	// see createOrUpdatePairEdge()'s own doc comment) -- a hard boundary on each pair's line, so
+	// an old edge segment from before this run can never silently pull the result past it.
 	// Pair (1,2): both sides always trimmed -- contact segment is the union of both trims'
-	// contact points (same pattern as performTrim()'s "Trim both" contact edge) PLUS `corner`
-	// itself (R11c/B17: the raw contact points can fall short of it for the same reason the
-	// trimmed polygons can -- unionSegmentOnLine() extends to include it, no-op if it's already
-	// within the union).
+	// contact points (same pattern as performTrim()'s "Trim both" contact edge).
 	createOrUpdatePairEdge(root, interactiveGroup, newFirst, surface1, newSecond, surface2,
-	                       { trim1.contactStart, trim1.contactEnd, trim2.contactStart, trim2.contactEnd, corner }, params, undoEntry);
+	                       { trim1.contactStart, trim1.contactEnd, trim2.contactStart, trim2.contactEnd }, params, undoEntry, &corner);
 	// Pairs (1,3) and (2,3): with "Trim all" on, both sides contributed a contact segment
 	// (union, symmetric to pair (1,2)); with "Trim all" off, only the trimmed side (1 or 2)
 	// has one -- surface 3 itself wasn't trimmed, so its own contact segment doesn't exist
-	// (Umsetzungspunkt 3d: "Kontaktsegment der getrimmten Fläche verwenden"). `corner` is added
-	// here too (R11c/B17), same reasoning as pair (1,2).
+	// (Umsetzungspunkt 3d: "Kontaktsegment der getrimmten Fläche verwenden").
 	{
-		std::vector<CCVector3d> candidates = { trim1.contactStart, trim1.contactEnd, corner };
+		std::vector<CCVector3d> candidates = { trim1.contactStart, trim1.contactEnd };
 		if (trimAll)
 		{
 			candidates.push_back(trim3.contactStart);
 			candidates.push_back(trim3.contactEnd);
 		}
-		createOrUpdatePairEdge(root, interactiveGroup, newFirst, surface1, effectiveThird, surface3, candidates, params, undoEntry);
+		createOrUpdatePairEdge(root, interactiveGroup, newFirst, surface1, effectiveThird, surface3, candidates, params, undoEntry, &corner);
 	}
 	{
-		std::vector<CCVector3d> candidates = { trim2.contactStart, trim2.contactEnd, corner };
+		std::vector<CCVector3d> candidates = { trim2.contactStart, trim2.contactEnd };
 		if (trimAll)
 		{
 			candidates.push_back(trim3.contactStart);
 			candidates.push_back(trim3.contactEnd);
 		}
-		createOrUpdatePairEdge(root, interactiveGroup, newSecond, surface2, effectiveThird, surface3, candidates, params, undoEntry);
+		createOrUpdatePairEdge(root, interactiveGroup, newSecond, surface2, effectiveThird, surface3, candidates, params, undoEntry, &corner);
 	}
 
 	// Umsetzungspunkt 3e: corner point via the existing corner stage (same core
@@ -2926,9 +3098,14 @@ void qPlaneRelations::performTrim(ccHObject* targetEntity, const CCVector3& targ
 		}
 	}
 
-	ccHObject* newTarget = createTrimmedFacetEntity(targetEntity, targetSurface, targetTrim.polygon, cutterEntity, toCCVector3d(targetKeepPoint));
+	// R11i/B21: the constraint THIS trim step itself represents, for each side -- accumulated
+	// onto the new facet's own chain by createTrimmedFacetEntity() (constraints(sourceEntity) +
+	// this one).
+	ccHObject* newTarget = createTrimmedFacetEntity(targetEntity, targetSurface, targetTrim.polygon, cutterEntity,
+	                                                toCCVector3d(targetKeepPoint), { makeConstraint(cutterSurface, toCCVector3d(targetKeepPoint)) });
 	ccHObject* newCutter = trimBoth
-	    ? createTrimmedFacetEntity(cutterEntity, cutterSurface, cutterTrim.polygon, targetEntity, toCCVector3d(cutterKeepPoint))
+	    ? createTrimmedFacetEntity(cutterEntity, cutterSurface, cutterTrim.polygon, targetEntity,
+	                              toCCVector3d(cutterKeepPoint), { makeConstraint(targetSurface, toCCVector3d(cutterKeepPoint)) })
 	    : nullptr;
 	if (!newTarget || (trimBoth && !newCutter))
 	{

@@ -249,6 +249,45 @@ namespace
 		hull.resize(static_cast<size_t>(k - 1)); // last point == first point
 		return hull;
 	}
+
+	//! R11i (B21): Sutherland-Hodgman clip of a convex polygon (already in a plane's 2D frame)
+	//! against the keep half-plane of the line (l0 + t*dir2, `dir2` unit): keep iff
+	//! keepSign*cross2(dir2, p-l0) >= 0. Factored out of trimConvexPolygon()'s own crossing-case
+	//! inline logic (left untouched there, R9a precedent) so expandConvexPolygonToPoint() can
+	//! reuse the exact same clip math against an arbitrary number of stored prior constraints.
+	std::vector<Vec2> clipPolygon2D(const std::vector<Vec2>& polygon2D, const Vec2& l0, const Vec2& dir2, double keepSign)
+	{
+		auto signedSide = [&](const Vec2& p) -> double {
+			return cross2(dir2, { p.x - l0.x, p.y - l0.y });
+		};
+
+		std::vector<Vec2> result;
+		const size_t n = polygon2D.size();
+		for (size_t i = 0; i < n; ++i)
+		{
+			const Vec2& curr = polygon2D[i];
+			const Vec2& next = polygon2D[(i + 1) % n];
+			const double sCurr = signedSide(curr) * keepSign;
+			const double sNext = signedSide(next) * keepSign;
+			const bool currInside = sCurr >= -kExtensionEpsilon;
+			const bool nextInside = sNext >= -kExtensionEpsilon;
+
+			if (currInside)
+			{
+				result.push_back(curr);
+			}
+			if (currInside != nextInside)
+			{
+				const double denom = sCurr - sNext;
+				if (std::fabs(denom) > kDegenerateEpsilon)
+				{
+					const double frac = sCurr / denom;
+					result.push_back({ curr.x + frac * (next.x - curr.x), curr.y + frac * (next.y - curr.y) });
+				}
+			}
+		}
+		return result;
+	}
 }
 
 namespace RelationEngine
@@ -1016,17 +1055,39 @@ namespace RelationEngine
 		return true;
 	}
 
-	std::vector<CCVector3d> expandConvexPolygonToPoint(const std::vector<CCVector3d>& polygon,
-	                                                   const CCVector3d& normal, double d,
-	                                                   const CCVector3d& point)
+	ExpandToPointResult expandConvexPolygonToPoint(const std::vector<CCVector3d>& polygon,
+	                                               const CCVector3d& normal, double d,
+	                                               const CCVector3d& point,
+	                                               const std::vector<TrimConstraint>& constraints)
 	{
+		ExpandToPointResult result;
 		if (polygon.size() < 3)
 		{
-			return polygon;
+			result.polygon = polygon;
+			return result;
 		}
 
 		CCVector3d n = normal;
 		n.normalize();
+
+		// R11i (B21): a constraint is a promise already made (an earlier real trim) -- if the
+		// corner point itself doesn't satisfy it, the corner lies behind/outside that prior cut
+		// and expanding to include it would silently undo the earlier trim. Refuse atomically,
+		// before touching the polygon at all.
+		for (const TrimConstraint& c : constraints)
+		{
+			const double cNorm = c.normal.norm();
+			if (cNorm < kDegenerateEpsilon)
+			{
+				continue;
+			}
+			if ((c.normal.dot(point) - c.d) / cNorm < -kExtensionEpsilon)
+			{
+				result.status = ExpandStatus::CornerBehindPriorTrim;
+				return result;
+			}
+		}
+
 		CCVector3d u;
 		CCVector3d v;
 		buildPlaneFrame(n, u, v);
@@ -1053,13 +1114,70 @@ namespace RelationEngine
 		}
 		hullInput.push_back(to2D(pointOnPlane));
 
-		const std::vector<Vec2> hull = convexHull2D(hullInput);
+		std::vector<Vec2> hull = convexHull2D(hullInput);
 
-		std::vector<CCVector3d> result;
-		result.reserve(hull.size());
+		// R11i (B21): clip the expanded hull back against every prior constraint, restricted to
+		// THIS plane -- hull(polygon + point) alone can reach across a constraint's line on the
+		// side AWAY from `point` (nothing in the hull construction itself prevents that).
+		for (const TrimConstraint& c : constraints)
+		{
+			if (hull.size() < 3)
+			{
+				break;
+			}
+			CCVector3d cn = c.normal;
+			const double cNorm = cn.norm();
+			if (cNorm < kDegenerateEpsilon)
+			{
+				continue;
+			}
+			cn /= cNorm;
+			const double cd = c.d / cNorm;
+
+			CCVector3d dir = n.cross(cn);
+			if (dir.norm() < kDegenerateEpsilon)
+			{
+				continue; // constraint plane (near-)parallel to this plane -- no line to clip against here
+			}
+			dir.normalize();
+
+			const double n12 = n.dot(cn);
+			const double det = 1.0 - n12 * n12;
+			if (std::fabs(det) < kDegenerateEpsilon)
+			{
+				continue;
+			}
+			const double alpha = (d - cd * n12) / det;
+			const double beta = (cd - d * n12) / det;
+			const CCVector3d linePoint = n * alpha + cn * beta;
+
+			const double anchorOffset = n.dot(linePoint) - d;
+			const CCVector3d anchorOnPlane = linePoint - n * anchorOffset;
+			const Vec2 l0 = to2D(anchorOnPlane);
+			Vec2 dir2 = { dir.dot(u), dir.dot(v) };
+			const double dir2Norm = std::sqrt(dot2(dir2, dir2));
+			if (dir2Norm < kDegenerateEpsilon)
+			{
+				continue;
+			}
+			dir2.x /= dir2Norm;
+			dir2.y /= dir2Norm;
+
+			// Which local sign corresponds to the constraint's keep side: evaluate a point one
+			// unit off the line, perpendicular to dir2 (cross2(dir2, perp) == +1 for unit dir2),
+			// against the constraint's own (global) plane equation.
+			const Vec2 perp = { -dir2.y, dir2.x };
+			const Vec2 testLocal = { l0.x + perp.x, l0.y + perp.y };
+			const CCVector3d testGlobal = to3D(testLocal);
+			const double keepSign = (cn.dot(testGlobal) - cd >= 0.0) ? 1.0 : -1.0;
+
+			hull = clipPolygon2D(hull, l0, dir2, keepSign);
+		}
+
+		result.polygon.reserve(hull.size());
 		for (const Vec2& p : hull)
 		{
-			result.push_back(to3D(p));
+			result.polygon.push_back(to3D(p));
 		}
 		return result;
 	}
