@@ -6,6 +6,8 @@
 #include <QCloseEvent>
 #include <QDoubleSpinBox>
 #include <QFormLayout>
+#include <QGridLayout>
+#include <QGroupBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
@@ -17,6 +19,7 @@
 #include <QTableWidget>
 #include <QTableWidgetItem>
 #include <QTimer>
+#include <QToolButton>
 #include <QVBoxLayout>
 
 namespace
@@ -54,6 +57,10 @@ namespace
 		spin->setRange(0.0, maxValue);
 		spin->setSingleStep(0.01);
 		spin->setValue(defaultValue);
+		// R12b: content-appropriate width -- these never need to show more than a handful of
+		// digits, so there's no reason for them to stretch with the rest of the (now narrow)
+		// tool panel.
+		spin->setMaximumWidth(90);
 		return spin;
 	}
 }
@@ -79,6 +86,7 @@ PlaneRelationsDialog::PlaneRelationsDialog(QWidget* parent)
 	, m_closeCornerButton(new QPushButton(tr("Close Corner (Esc)"), this))
 	, m_undoButton(new QPushButton(tr("Undo (Ctrl+Z)"), this))
 	, m_redoButton(new QPushButton(tr("Redo (Ctrl+Y)"), this))
+	, m_resultsToggleButton(new QToolButton(this))
 	, m_table(new QTableWidget(this))
 	, m_statusLabel(new QLabel(this))
 {
@@ -100,6 +108,27 @@ PlaneRelationsDialog::PlaneRelationsDialog(QWidget* parent)
 	// R11h: nothing to redo yet either.
 	m_redoButton->setEnabled(false);
 
+	// R12b: four groups (design decision, projectPlan.md) -- pure regrouping of the exact same
+	// widgets/signals built above, no behavioural change.
+	QGroupBox* interactiveGroup = new QGroupBox(tr("Interactive"), this);
+	QGridLayout* interactiveLayout = new QGridLayout(interactiveGroup);
+	interactiveLayout->addWidget(m_pickTrimButton, 0, 0);
+	interactiveLayout->addWidget(m_trimBothCheck, 0, 1);
+	interactiveLayout->addWidget(m_closeCornerButton, 1, 0);
+	interactiveLayout->addWidget(m_trimAllCheck, 1, 1);
+
+	QGroupBox* displayGroup = new QGroupBox(tr("Display"), this);
+	QVBoxLayout* displayLayout = new QVBoxLayout(displayGroup);
+	displayLayout->addWidget(m_hidePlanesCheck);
+	displayLayout->addWidget(m_hidePointCloudsCheck);
+
+	QGroupBox* historyGroup = new QGroupBox(tr("History"), this);
+	QHBoxLayout* historyLayout = new QHBoxLayout(historyGroup);
+	historyLayout->addWidget(m_undoButton);
+	historyLayout->addWidget(m_redoButton);
+
+	QGroupBox* automationGroup = new QGroupBox(tr("Automatic"), this);
+	QVBoxLayout* automationLayout = new QVBoxLayout(automationGroup);
 	QFormLayout* paramLayout = new QFormLayout();
 	paramLayout->addRow(tr("Proximity gate"), m_proximityGateSpin);
 	paramLayout->addRow(tr("Parallel angle tolerance [deg]"), m_parallelAngleSpin);
@@ -107,19 +136,11 @@ PlaneRelationsDialog::PlaneRelationsDialog(QWidget* parent)
 	paramLayout->addRow(tr("Min. edge length"), m_minEdgeLengthSpin);
 	paramLayout->addRow(tr("Max. corner distance"), m_maxCornerDistanceSpin);
 	paramLayout->addRow(QString(), m_extendEdgesCheck);
-
-	QHBoxLayout* buttonLayout = new QHBoxLayout();
-	buttonLayout->addWidget(m_pickTrimButton);
-	buttonLayout->addWidget(m_trimBothCheck);
-	buttonLayout->addWidget(m_closeCornerButton);
-	buttonLayout->addWidget(m_trimAllCheck);
-	buttonLayout->addWidget(m_hidePointCloudsCheck);
-	buttonLayout->addWidget(m_hidePlanesCheck);
-	buttonLayout->addWidget(m_undoButton);
-	buttonLayout->addWidget(m_redoButton);
-	buttonLayout->addStretch();
-	buttonLayout->addWidget(m_updateCornersButton);
-	buttonLayout->addWidget(m_computeButton);
+	automationLayout->addLayout(paramLayout);
+	QHBoxLayout* automationButtonLayout = new QHBoxLayout();
+	automationButtonLayout->addWidget(m_updateCornersButton);
+	automationButtonLayout->addWidget(m_computeButton);
+	automationLayout->addLayout(automationButtonLayout);
 
 	m_table->setColumnCount(ColumnCount);
 	m_table->setHorizontalHeaderLabels({ tr("A"), tr("B"), tr("Type"), tr("Angle [deg]"),
@@ -128,13 +149,23 @@ PlaneRelationsDialog::PlaneRelationsDialog(QWidget* parent)
 	m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
 	m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
 
+	// R12b: same collapsible mechanism as SeededPlaneDialog's "Debug Details" toggle
+	// (m_detailsToggleButton/m_detailsWidget in SeededPlaneDialog.cpp) -- checkable QToolButton,
+	// arrow indicates state, toggled -> setResultsExpanded(). Default collapsed (set at the end
+	// of this constructor, once every widget below it exists).
+	m_resultsToggleButton->setText(tr("Results"));
+	m_resultsToggleButton->setCheckable(true);
+	m_resultsToggleButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+	m_resultsToggleButton->setArrowType(Qt::RightArrow);
+
 	QVBoxLayout* mainLayout = new QVBoxLayout(this);
-	mainLayout->addLayout(paramLayout);
-	mainLayout->addLayout(buttonLayout);
+	mainLayout->addWidget(interactiveGroup);
+	mainLayout->addWidget(displayGroup);
+	mainLayout->addWidget(historyGroup);
+	mainLayout->addWidget(automationGroup);
+	mainLayout->addWidget(m_resultsToggleButton);
 	mainLayout->addWidget(m_table);
 	mainLayout->addWidget(m_statusLabel);
-
-	resize(640, 420);
 
 	connect(m_computeButton, &QPushButton::clicked, this, &PlaneRelationsDialog::computeRequested);
 	connect(m_updateCornersButton, &QPushButton::clicked, this, &PlaneRelationsDialog::updateCornersRequested);
@@ -144,6 +175,7 @@ PlaneRelationsDialog::PlaneRelationsDialog(QWidget* parent)
 	connect(m_hidePlanesCheck, &QCheckBox::toggled, this, &PlaneRelationsDialog::hidePlanesToggled);
 	connect(m_undoButton, &QPushButton::clicked, this, &PlaneRelationsDialog::undoRequested);
 	connect(m_redoButton, &QPushButton::clicked, this, &PlaneRelationsDialog::redoRequested);
+	connect(m_resultsToggleButton, &QToolButton::toggled, this, &PlaneRelationsDialog::setResultsExpanded);
 
 	// R12a: Space (formerly toggling the now-removed Pick Pair mode, R9i/B8) is gone ersatzlos
 	// -- no rebind. With Pick & Trim and Close Corner as two equally-weighted modes, a single
@@ -163,6 +195,12 @@ PlaneRelationsDialog::PlaneRelationsDialog(QWidget* parent)
 	// R9c: the dialog opens passively (no auto-compute) -- make that explicit instead of
 	// showing a blank status line.
 	m_statusLabel->setText(tr("No results yet -- click Compute Relations."));
+
+	// R12b: default collapsed -- Compute Relations/Update Corners/parameters stay visible, only
+	// the table itself starts hidden (design decision, projectPlan.md). Calling this (rather
+	// than just setChecked(false), the default anyway) also runs adjustSize() once, right after
+	// every widget above exists, so the dialog opens already sized for the collapsed state.
+	setResultsExpanded(false);
 }
 
 void PlaneRelationsDialog::setStatusMessage(const QString& message)
@@ -202,6 +240,13 @@ void PlaneRelationsDialog::setHidePlanesChecked(bool checked)
 {
 	const QSignalBlocker blocker(m_hidePlanesCheck);
 	m_hidePlanesCheck->setChecked(checked);
+}
+
+void PlaneRelationsDialog::setResultsExpanded(bool expanded)
+{
+	m_table->setVisible(expanded);
+	m_resultsToggleButton->setArrowType(expanded ? Qt::DownArrow : Qt::RightArrow);
+	adjustSize();
 }
 
 void PlaneRelationsDialog::setUndoEnabled(bool enabled)

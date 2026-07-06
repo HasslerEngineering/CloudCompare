@@ -14,6 +14,7 @@ class QLabel;
 class QPushButton;
 class QShowEvent;
 class QTableWidget;
+class QToolButton;
 
 //! Presentation-only row for the relation table (one row per pair from computeRelations()).
 struct RelationTableRow
@@ -123,6 +124,11 @@ private slots:
 	//! V27 for Ctrl+Z -- free to bind). Same focus/visibility guards as
 	//! onUndoShortcutActivated(); checks m_redoButton->isEnabled() (set via setRedoEnabled()).
 	void onRedoShortcutActivated();
+	//! R12b: same collapsible-details mechanism as SeededPlaneDialog::setDetailsExpanded()
+	//! (checkable QToolButton -> arrow direction + widget visibility + adjustSize()) -- applied
+	//! here to the results table instead of a debug-details panel. Default collapsed (see the
+	//! constructor's own call at the end).
+	void setResultsExpanded(bool expanded);
 
 private:
 	QDoubleSpinBox* m_proximityGateSpin;
@@ -141,6 +147,7 @@ private:
 	QPushButton* m_closeCornerButton;
 	QPushButton* m_undoButton;
 	QPushButton* m_redoButton;
+	QToolButton* m_resultsToggleButton;
 	QTableWidget* m_table;
 	QLabel* m_statusLabel;
 };
