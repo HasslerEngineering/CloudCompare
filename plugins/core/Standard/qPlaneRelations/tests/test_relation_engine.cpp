@@ -1605,3 +1605,108 @@ TEST_CASE(RelationEngine_ExpandConvexPolygonToPoint_ConstraintAlreadySatisfied_U
 	CHECK(approx(polygonArea(result.polygon, floor.normal), polygonArea(floor.boundary, floor.normal)),
 	      "an already-satisfied constraint must not change the polygon's area");
 }
+
+// --- R11j (B21-Rest): applyTrimConstraints() -- normal trims' "extend" branch respects prior
+// real trims too, not just Close Corner's expandConvexPolygonToPoint() -----------------------
+
+// V37: surface A is FIRST really crossing-trimmed against plane D (constraint D: keep x >= 0),
+// THEN trimmed against a second cutter G whose line entirely misses the D-trimmed polygon --
+// trimConvexPolygon()'s "extend" branch fires. G's line is placed far in the x<0 region (well
+// behind D's cut), so the convex-hull extension reaches all the way back across D's line,
+// silently re-adding the exact area D's trim removed (the Verlaengern-Zweig counterpart of
+// B21). This documents the fix: applyTrimConstraints(), called on trimConvexPolygon()'s result
+// with D's constraint, clips that overreach back off. Kept permanently (not just a repro): it
+// pins down applyTrimConstraints()'s contract.
+TEST_CASE(RelationEngine_ApplyTrimConstraints_V37_ExtendBranchClippedBackToPriorTrim)
+{
+	// Surface A: 4x4 square in the z=0 plane, x/y in [-2,2].
+	const PlanarSurface surfaceA = makeFloor();
+
+	// D: the x=0 plane, keeping the positive-x half (a real crossing cut of surfaceA).
+	PlanarSurface planeD;
+	planeD.normal = CCVector3d(1, 0, 0);
+	planeD.d = 0.0;
+	const CCVector3d keepD(1, 0, 0);
+
+	const TrimResult trimD = RelationEngine::trimConvexPolygon(surfaceA, planeD, keepD, defaultParams());
+	CHECK(trimD.status == TrimStatus::Success, "D must be a genuine crossing cut of surfaceA");
+	CHECK(approx(polygonArea(trimD.polygon, surfaceA.normal), 8.0),
+	      "D-trimmed polygon is the x in [0,2], y in [-2,2] rectangle (area 8), got "
+	          << polygonArea(trimD.polygon, surfaceA.normal));
+
+	// The D-derived TrimConstraint, keep-oriented exactly as performTrim() would store it
+	// (offset = planeD.normal.dot(keepD) - planeD.d = 1 >= 0, so the raw normal/d already keep
+	// the surviving side).
+	const TrimConstraint constraintD{ planeD.normal, planeD.d };
+
+	PlanarSurface dTrimmedA;
+	dTrimmedA.normal = surfaceA.normal;
+	dTrimmedA.d = surfaceA.d;
+	dTrimmedA.boundary = trimD.polygon;
+
+	// G: a plane crossing the z=0 plane along the line x=-10 (direction (0,1,0)), i.e. entirely
+	// outside and to the left of the D-trimmed polygon (x in [0,2]) -- normal (1,0,1)/sqrt(2) so
+	// it is not parallel to D or to surfaceA's own plane.
+	const double s = 1.0 / std::sqrt(2.0);
+	PlanarSurface planeG;
+	planeG.normal = CCVector3d(s, 0, s);
+	planeG.d = -10.0 * s;
+	const CCVector3d keepG = centroidOf(dTrimmedA.boundary); // (1,0,0), well inside the D-trimmed polygon
+
+	const TrimResult trimG = RelationEngine::trimConvexPolygon(dTrimmedA, planeG, keepG, defaultParams());
+	CHECK(trimG.status == TrimStatus::Success, "G's line misses the D-trimmed polygon -- extend branch must succeed");
+
+	// Reproduction (must be true BEFORE the fix is applied): the raw extend result already
+	// violates D's constraint -- some vertex has x far below 0.
+	bool violatesD = false;
+	for (const CCVector3d& p : trimG.polygon)
+	{
+		if (constraintD.normal.dot(p) - constraintD.d < -kTolerance)
+		{
+			violatesD = true;
+			break;
+		}
+	}
+	CHECK(violatesD, "V37 repro: trimConvexPolygon()'s extend branch overreaches back across D's cut");
+
+	// Fix: applyTrimConstraints() clips the overreach back off.
+	const ApplyConstraintsResult fixed = RelationEngine::applyTrimConstraints(trimG.polygon, dTrimmedA.normal, dTrimmedA.d, { constraintD });
+	CHECK(fixed.status == ApplyConstraintsStatus::Success, "clipping back to D's half-space must leave a valid polygon");
+	for (const CCVector3d& p : fixed.polygon)
+	{
+		CHECK(constraintD.normal.dot(p) - constraintD.d >= -kTolerance,
+		      "every vertex of the fixed polygon must respect D's constraint");
+	}
+	CHECK(isConvexPolygon(fixed.polygon, dTrimmedA.normal), "fixed result must stay convex");
+	// G's line lies entirely outside the D-trimmed polygon, so clipping the overreach back to
+	// D's half-space must recover exactly the D-trimmed polygon -- this trim step, net, changed
+	// nothing (the "fully blocked by an earlier constraint" case a real caller must detect as a
+	// no-op).
+	CHECK(approx(polygonArea(fixed.polygon, dTrimmedA.normal), polygonArea(dTrimmedA.boundary, dTrimmedA.normal)),
+	      "fully-blocked extend: fixed area must equal the pre-G-trim (D-trimmed) area, got "
+	          << polygonArea(fixed.polygon, dTrimmedA.normal) << " vs " << polygonArea(dTrimmedA.boundary, dTrimmedA.normal));
+}
+
+// Negative companion to V37: a constraint the extend result already satisfies must not change
+// anything (clipping against an already-respected constraint is a no-op, same pattern as
+// expandConvexPolygonToPoint()'s own negative test above).
+TEST_CASE(RelationEngine_ApplyTrimConstraints_ConstraintAlreadySatisfied_Unchanged)
+{
+	const PlanarSurface floor = makeFloor();
+	const TrimConstraint farAwayConstraint{ CCVector3d(1, 0, 0), -100.0 };
+
+	const ApplyConstraintsResult result = RelationEngine::applyTrimConstraints(floor.boundary, floor.normal, floor.d, { farAwayConstraint });
+	CHECK(result.status == ApplyConstraintsStatus::Success, "an already-satisfied constraint must not refuse");
+	CHECK(approx(polygonArea(result.polygon, floor.normal), polygonArea(floor.boundary, floor.normal)),
+	      "an already-satisfied constraint must not change the polygon's area");
+}
+
+// Negative companion: no constraints at all must leave the polygon unchanged.
+TEST_CASE(RelationEngine_ApplyTrimConstraints_NoConstraints_Unchanged)
+{
+	const PlanarSurface floor = makeFloor();
+	const ApplyConstraintsResult result = RelationEngine::applyTrimConstraints(floor.boundary, floor.normal, floor.d, {});
+	CHECK(result.status == ApplyConstraintsStatus::Success, "no constraints -- must succeed");
+	CHECK(approx(polygonArea(result.polygon, floor.normal), polygonArea(floor.boundary, floor.normal)),
+	      "no constraints -- area must stay the same");
+}

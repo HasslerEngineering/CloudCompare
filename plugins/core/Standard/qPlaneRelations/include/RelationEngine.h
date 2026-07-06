@@ -174,6 +174,25 @@ struct ExpandToPointResult
 	std::vector<CCVector3d> polygon;
 };
 
+//! R11j (B21-Rest): outcome of applyTrimConstraints().
+enum class ApplyConstraintsStatus
+{
+	//! `polygon` is valid and non-degenerate.
+	Success,
+	//! Clipping against the given constraints leaves fewer than 3 distinct vertices -- the same
+	//! "nothing geometrically meaningful survives" case trimConvexPolygon() treats as
+	//! WouldVanish. Refused, no result.
+	Empty
+};
+
+//! R11j (B21-Rest): result of applyTrimConstraints(). `polygon` only meaningful when
+//! `status == ApplyConstraintsStatus::Success`.
+struct ApplyConstraintsResult
+{
+	ApplyConstraintsStatus status = ApplyConstraintsStatus::Success;
+	std::vector<CCVector3d> polygon;
+};
+
 namespace RelationEngine
 {
 	//! Computes all pairwise relations between the given surfaces. R9h: pairs listed in
@@ -277,4 +296,22 @@ namespace RelationEngine
 	                                               const CCVector3d& normal, double d,
 	                                               const CCVector3d& point,
 	                                               const std::vector<TrimConstraint>& constraints = {});
+
+	//! R11j (B21-Rest): clips an already-computed convex polygon (`polygon`, lying in the plane
+	//! normal.x=d) against every given prior TrimConstraint -- Sutherland-Hodgman, same
+	//! clipPolygon2D() math expandConvexPolygonToPoint() uses for its own constraint pass, but
+	//! WITHOUT touching trimConvexPolygon() itself (R9a precedent: that function stays
+	//! untouched). Root cause this fixes (B21-Rest/R11j): trimConvexPolygon()'s "extend" branch
+	//! (case b -- the target polygon lies entirely on the keep side, the cutting line beyond it)
+	//! only knows about the CURRENT cutter. It can extend the polygon (convex hull of the
+	//! boundary plus two line projections) far enough to reach back across an entirely
+	//! unrelated, earlier real trim's cut line, silently re-adding area that trim already
+	//! removed -- the Verlaengern-Zweig counterpart of B21, which R11i already fixed for Close
+	//! Corner's expandConvexPolygonToPoint(). Intended caller: performTrim(), on
+	//! trimConvexPolygon()'s result, against that side's own stored constraints (excluding the
+	//! constraint the CURRENT trim step itself is about to add -- trimConvexPolygon() already
+	//! applied exactly that cut).
+	ApplyConstraintsResult applyTrimConstraints(const std::vector<CCVector3d>& polygon,
+	                                            const CCVector3d& normal, double d,
+	                                            const std::vector<TrimConstraint>& constraints);
 }

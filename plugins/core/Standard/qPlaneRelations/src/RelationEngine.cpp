@@ -1181,4 +1181,133 @@ namespace RelationEngine
 		}
 		return result;
 	}
+
+	ApplyConstraintsResult applyTrimConstraints(const std::vector<CCVector3d>& polygon,
+	                                            const CCVector3d& normal, double d,
+	                                            const std::vector<TrimConstraint>& constraints)
+	{
+		ApplyConstraintsResult result;
+		if (polygon.size() < 3)
+		{
+			result.status = ApplyConstraintsStatus::Empty;
+			return result;
+		}
+
+		CCVector3d n = normal;
+		n.normalize();
+
+		CCVector3d u;
+		CCVector3d v;
+		buildPlaneFrame(n, u, v);
+		const CCVector3d origin = centroidOf(polygon);
+
+		auto to2D = [&](const CCVector3d& p) -> Vec2 {
+			const CCVector3d rel = p - origin;
+			return { rel.dot(u), rel.dot(v) };
+		};
+		auto to3D = [&](const Vec2& p) -> CCVector3d {
+			return origin + u * p.x + v * p.y;
+		};
+
+		std::vector<Vec2> clipped;
+		clipped.reserve(polygon.size());
+		for (const CCVector3d& p : polygon)
+		{
+			clipped.push_back(to2D(p));
+		}
+
+		// Same per-constraint clip loop as expandConvexPolygonToPoint()'s own constraint pass
+		// (duplicated rather than shared, R9a precedent) -- restricted to THIS plane, one
+		// Sutherland-Hodgman pass per constraint.
+		for (const TrimConstraint& c : constraints)
+		{
+			if (clipped.size() < 3)
+			{
+				break;
+			}
+			CCVector3d cn = c.normal;
+			const double cNorm = cn.norm();
+			if (cNorm < kDegenerateEpsilon)
+			{
+				continue;
+			}
+			cn /= cNorm;
+			const double cd = c.d / cNorm;
+
+			CCVector3d dir = n.cross(cn);
+			if (dir.norm() < kDegenerateEpsilon)
+			{
+				continue; // constraint plane (near-)parallel to this plane -- no line to clip against here
+			}
+			dir.normalize();
+
+			const double n12 = n.dot(cn);
+			const double det = 1.0 - n12 * n12;
+			if (std::fabs(det) < kDegenerateEpsilon)
+			{
+				continue;
+			}
+			const double alpha = (d - cd * n12) / det;
+			const double beta = (cd - d * n12) / det;
+			const CCVector3d linePoint = n * alpha + cn * beta;
+
+			const double anchorOffset = n.dot(linePoint) - d;
+			const CCVector3d anchorOnPlane = linePoint - n * anchorOffset;
+			const Vec2 l0 = to2D(anchorOnPlane);
+			Vec2 dir2 = { dir.dot(u), dir.dot(v) };
+			const double dir2Norm = std::sqrt(dot2(dir2, dir2));
+			if (dir2Norm < kDegenerateEpsilon)
+			{
+				continue;
+			}
+			dir2.x /= dir2Norm;
+			dir2.y /= dir2Norm;
+
+			// Which local sign corresponds to the constraint's keep side (same technique as
+			// expandConvexPolygonToPoint()): evaluate a point one unit off the line,
+			// perpendicular to dir2, against the constraint's own (global) plane equation.
+			const Vec2 perp = { -dir2.y, dir2.x };
+			const Vec2 testLocal = { l0.x + perp.x, l0.y + perp.y };
+			const CCVector3d testGlobal = to3D(testLocal);
+			const double keepSign = (cn.dot(testGlobal) - cd >= 0.0) ? 1.0 : -1.0;
+
+			clipped = clipPolygon2D(clipped, l0, dir2, keepSign);
+		}
+
+		// Drop near-duplicate consecutive/wrap-around vertices, same cleanup as
+		// trimConvexPolygon()'s own post-clip pass.
+		std::vector<Vec2> cleaned;
+		cleaned.reserve(clipped.size());
+		for (const Vec2& p : clipped)
+		{
+			if (cleaned.empty() || (p.x - cleaned.back().x) * (p.x - cleaned.back().x)
+			                           + (p.y - cleaned.back().y) * (p.y - cleaned.back().y)
+			                           > kExtensionEpsilon * kExtensionEpsilon)
+			{
+				cleaned.push_back(p);
+			}
+		}
+		if (cleaned.size() >= 2)
+		{
+			const double dx = cleaned.back().x - cleaned.front().x;
+			const double dy = cleaned.back().y - cleaned.front().y;
+			if (dx * dx + dy * dy <= kExtensionEpsilon * kExtensionEpsilon)
+			{
+				cleaned.pop_back();
+			}
+		}
+		if (cleaned.size() < 3)
+		{
+			result.status = ApplyConstraintsStatus::Empty;
+			return result;
+		}
+
+		result.status = ApplyConstraintsStatus::Success;
+		result.polygon.reserve(cleaned.size());
+		for (const Vec2& p : cleaned)
+		{
+			result.polygon.push_back(to3D(p));
+		}
+		return result;
+	}
 }

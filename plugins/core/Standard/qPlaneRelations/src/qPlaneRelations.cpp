@@ -167,6 +167,147 @@ namespace
 		return c;
 	}
 
+	//! R11j/B21-Rest: whether `constraint` describes the same plane as (`normal`,`d`) (either
+	//! orientation -- a constraint's own sign is keep-oriented and may differ from the plane's
+	//! raw sign). Used by performTrim() to exclude the CURRENT cutter's own plane from the set of
+	//! prior constraints it re-clips the trim result against (trimConvexPolygon() already applied
+	//! exactly that cut -- re-clipping the same plane is redundant, not wrong, but explicitly
+	//! skipped per the R11j spec).
+	bool isSamePlaneConstraint(const TrimConstraint& constraint, const CCVector3d& normal, double d)
+	{
+		constexpr double kEps = 1e-9;
+		const double cNorm = constraint.normal.norm();
+		if (cNorm < kEps)
+		{
+			return false;
+		}
+		const CCVector3d cn = constraint.normal / cNorm;
+		const double cd = constraint.d / cNorm;
+		CCVector3d n = normal;
+		n.normalize();
+		const bool same = (cn - n).norm() < kEps && std::fabs(cd - d) < kEps;
+		const bool opposite = (cn + n).norm() < kEps && std::fabs(cd + d) < kEps;
+		return same || opposite;
+	}
+
+	//! R11j/B21-Rest: `constraints` with every entry describing the same plane as (`cutterNormal`,
+	//! `cutterD`) removed -- see isSamePlaneConstraint()'s doc comment.
+	std::vector<TrimConstraint> withoutCutterPlane(const std::vector<TrimConstraint>& constraints,
+	                                               const CCVector3d& cutterNormal, double cutterD)
+	{
+		std::vector<TrimConstraint> filtered;
+		filtered.reserve(constraints.size());
+		for (const TrimConstraint& c : constraints)
+		{
+			if (!isSamePlaneConstraint(c, cutterNormal, cutterD))
+			{
+				filtered.push_back(c);
+			}
+		}
+		return filtered;
+	}
+
+	//! R11j/B21-Rest: whether two convex polygons (same plane, ordered boundaries) describe the
+	//! same shape within tolerance -- used to detect "this trim step, after re-clipping against
+	//! earlier constraints, changed nothing" (fully blocked by a prior trim, a documented no-op
+	//! case distinct from an outright degenerate/empty result). Tries every cyclic rotation and
+	//! both winding directions rather than assuming a specific vertex order/start, since neither
+	//! trimConvexPolygon()'s clip/extend output nor a facet's original boundary make any such
+	//! guarantee across calls.
+	bool polygonsMatch(const std::vector<CCVector3d>& a, const std::vector<CCVector3d>& b, double eps = 1e-6)
+	{
+		if (a.size() != b.size() || a.empty())
+		{
+			return false;
+		}
+		const size_t n = a.size();
+		for (bool reversed : { false, true })
+		{
+			for (size_t offset = 0; offset < n; ++offset)
+			{
+				bool allMatch = true;
+				for (size_t i = 0; i < n; ++i)
+				{
+					const size_t bIndex = reversed ? (offset + n - i) % n : (offset + i) % n;
+					if ((a[i] - b[bIndex]).norm() > eps)
+					{
+						allMatch = false;
+						break;
+					}
+				}
+				if (allMatch)
+				{
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	//! R11j/B21-Rest (also used by performCloseCorner()'s edge maintenance): the portion of
+	//! `polygon`'s boundary that still lies on the cutting plane (`cutterNormal`,`cutterD`) --
+	//! i.e. the surviving contact segment after `polygon` has potentially been re-clipped against
+	//! earlier trim constraints. A vertex "lies on" the cutting plane if its signed offset is
+	//! within `eps`; Sutherland-Hodgman clipping always introduces such vertices exactly at
+	//! plane-line crossings, so the vertices satisfying this are exactly the (possibly shortened,
+	//! possibly empty) remainder of the original contact edge -- no other polygon edge coincides
+	//! with the cutter's line. Returns false (leaving the out-params untouched) if fewer than 2
+	//! such vertices remain, i.e. no contact with the cutter's plane survives at all.
+	bool deriveContactSegmentOnPlane(const std::vector<CCVector3d>& polygon, const CCVector3d& cutterNormal,
+	                                 double cutterD, CCVector3d& outStart, CCVector3d& outEnd, double eps = 1e-6)
+	{
+		CCVector3d n = cutterNormal;
+		n.normalize();
+
+		std::vector<CCVector3d> onLine;
+		for (const CCVector3d& p : polygon)
+		{
+			if (std::fabs(n.dot(p) - cutterD) <= eps)
+			{
+				onLine.push_back(p);
+			}
+		}
+		if (onLine.size() < 2)
+		{
+			return false;
+		}
+
+		// Extremes along the line's own direction (any two on-line points differ only along that
+		// direction, since they all satisfy the same plane equation within `polygon`'s own plane).
+		CCVector3d dir = onLine[1] - onLine[0];
+		for (size_t i = 2; i < onLine.size() && dir.norm() < 1e-12; ++i)
+		{
+			dir = onLine[i] - onLine[0];
+		}
+		if (dir.norm() < 1e-12)
+		{
+			return false; // all on-line points coincide -- no real segment
+		}
+		dir.normalize();
+
+		double tMin = std::numeric_limits<double>::max();
+		double tMax = std::numeric_limits<double>::lowest();
+		CCVector3d pMin = onLine.front();
+		CCVector3d pMax = onLine.front();
+		for (const CCVector3d& p : onLine)
+		{
+			const double t = (p - onLine[0]).dot(dir);
+			if (t < tMin)
+			{
+				tMin = t;
+				pMin = p;
+			}
+			if (t > tMax)
+			{
+				tMax = t;
+				pMax = p;
+			}
+		}
+		outStart = pMin;
+		outEnd = pMax;
+		return true;
+	}
+
 	//! R11e/B18-Rest: `entity`'s own UID plus every ancestor UID in its own
 	//! PlaneRelations.TrimSourceChain (empty chain -- an "original" -- yields just itself).
 	//! Two entities represent "the same underlying pair side across generations" iff one's
@@ -3356,13 +3497,64 @@ void qPlaneRelations::performTrim(ccHObject* targetEntity, const CCVector3& targ
 		}
 	}
 
+	// R11j/B21-Rest: the trim above only ever knows about the CURRENT cutter -- re-clip each
+	// trimmed side against every OTHER real trim already applied to it (its own stored
+	// constraints, excluding the current cutter's own plane) so the "extend" branch can no
+	// longer silently regrow across an earlier real cut (see applyTrimConstraints()'s doc
+	// comment, and B21-Rest/R11j in projectPlan.md). Computed for BOTH sides (if "Trim both")
+	// before either facet is created, so a failure on either side aborts atomically.
+	const std::vector<TrimConstraint> targetPriorConstraints =
+	    withoutCutterPlane(PlanarEntityAdapter::readTrimConstraints(targetEntity), cutterSurface.normal, cutterSurface.d);
+	const ApplyConstraintsResult clippedTarget = RelationEngine::applyTrimConstraints(
+	    targetTrim.polygon, targetSurface.normal, targetSurface.d, targetPriorConstraints);
+	if (clippedTarget.status == ApplyConstraintsStatus::Empty)
+	{
+		if (m_dialog)
+		{
+			m_dialog->setStatusMessage(tr("Pick & Trim: '%1' would vanish once earlier trims are respected. No change made.").arg(targetEntity->getName()));
+		}
+		return;
+	}
+	const bool targetFullyBlocked = polygonsMatch(clippedTarget.polygon, targetSurface.boundary);
+
+	ApplyConstraintsResult clippedCutter;
+	bool cutterFullyBlocked = false;
+	if (trimBoth)
+	{
+		const std::vector<TrimConstraint> cutterPriorConstraints =
+		    withoutCutterPlane(PlanarEntityAdapter::readTrimConstraints(cutterEntity), targetSurface.normal, targetSurface.d);
+		clippedCutter = RelationEngine::applyTrimConstraints(
+		    cutterTrim.polygon, cutterSurface.normal, cutterSurface.d, cutterPriorConstraints);
+		if (clippedCutter.status == ApplyConstraintsStatus::Empty)
+		{
+			if (m_dialog)
+			{
+				m_dialog->setStatusMessage(tr("Pick & Trim: '%1' would vanish once earlier trims are respected. No change made.").arg(cutterEntity->getName()));
+			}
+			return;
+		}
+		cutterFullyBlocked = polygonsMatch(clippedCutter.polygon, cutterSurface.boundary);
+	}
+
+	if (targetFullyBlocked || cutterFullyBlocked)
+	{
+		// R11j/B21-Rest: this trim step's own effect (whatever trimConvexPolygon() computed) is
+		// entirely undone once earlier constraints are re-applied -- net change is nothing.
+		// Atomic no-op: no facet, no supersede, no edge change, on EITHER side.
+		if (m_dialog)
+		{
+			m_dialog->setStatusMessage(tr("Pick & Trim: no change -- earlier trims already exclude this cut entirely."));
+		}
+		return;
+	}
+
 	// R11i/B21: the constraint THIS trim step itself represents, for each side -- accumulated
 	// onto the new facet's own chain by createTrimmedFacetEntity() (constraints(sourceEntity) +
 	// this one).
-	ccHObject* newTarget = createTrimmedFacetEntity(targetEntity, targetSurface, targetTrim.polygon, cutterEntity,
+	ccHObject* newTarget = createTrimmedFacetEntity(targetEntity, targetSurface, clippedTarget.polygon, cutterEntity,
 	                                                toCCVector3d(targetKeepPoint), { makeConstraint(cutterSurface, toCCVector3d(targetKeepPoint)) });
 	ccHObject* newCutter = trimBoth
-	    ? createTrimmedFacetEntity(cutterEntity, cutterSurface, cutterTrim.polygon, targetEntity,
+	    ? createTrimmedFacetEntity(cutterEntity, cutterSurface, clippedCutter.polygon, targetEntity,
 	                              toCCVector3d(cutterKeepPoint), { makeConstraint(targetSurface, toCCVector3d(cutterKeepPoint)) })
 	    : nullptr;
 	if (!newTarget || (trimBoth && !newCutter))
@@ -3398,15 +3590,34 @@ void qPlaneRelations::performTrim(ccHObject* targetEntity, const CCVector3& targ
 		supersedeSource(cutterEntity, undoEntry);
 	}
 
-	// Contact edge: the union of both trims' contact segments on the shared intersection line
-	// (R10b Punkt 6) -- with "Trim both" off, this is exactly the target's own contact
-	// segment (the cutter side isn't trimmed, so it contributes no additional points).
-	std::vector<CCVector3d> contactCandidates = { targetTrim.contactStart, targetTrim.contactEnd };
+	// R11j/B21-Rest: contact segment derived from the POST-constraint-clip geometry (item 4) --
+	// re-clipping against earlier constraints can shorten or entirely remove the contact edge
+	// trimConvexPolygon() itself computed, so that raw contactStart/End can no longer be trusted
+	// once clippedTarget/clippedCutter differ from targetTrim/cutterTrim.
+	std::vector<CCVector3d> contactCandidates;
+	CCVector3d targetContactStart;
+	CCVector3d targetContactEnd;
+	const bool targetHasContact = deriveContactSegmentOnPlane(clippedTarget.polygon, cutterSurface.normal, cutterSurface.d,
+	                                                          targetContactStart, targetContactEnd);
+	if (targetHasContact)
+	{
+		contactCandidates.push_back(targetContactStart);
+		contactCandidates.push_back(targetContactEnd);
+	}
+	bool cutterHasContact = false;
 	if (trimBoth)
 	{
-		contactCandidates.push_back(cutterTrim.contactStart);
-		contactCandidates.push_back(cutterTrim.contactEnd);
+		CCVector3d cutterContactStart;
+		CCVector3d cutterContactEnd;
+		cutterHasContact = deriveContactSegmentOnPlane(clippedCutter.polygon, targetSurface.normal, targetSurface.d,
+		                                               cutterContactStart, cutterContactEnd);
+		if (cutterHasContact)
+		{
+			contactCandidates.push_back(cutterContactStart);
+			contactCandidates.push_back(cutterContactEnd);
+		}
 	}
+	const bool anyContactSurvives = targetHasContact || cutterHasContact;
 
 	ccHObject* cutterForEdge = trimBoth ? newCutter : cutterEntity;
 	const unsigned uidTarget = newTarget->getUniqueID();
@@ -3431,9 +3642,15 @@ void qPlaneRelations::performTrim(ccHObject* targetEntity, const CCVector3& targ
 	// R11e/B18-Rest: creates the pair's contact edge if none exists yet (lineage-aware), else
 	// REPLACES the existing one, extended to the union of its own segment and this trim's
 	// contact points -- never a duplicate edge for the same underlying pair across re-trims.
+	// R11j/B21-Rest (item 4): if no contact with the cutting plane survives the constraint
+	// re-clip on EITHER side, skip edge creation/update entirely rather than feeding a
+	// meaningless (or empty) contact segment in -- a status hint covers this for the user.
 	ccHObject* interactiveGroup = findOrCreateInteractiveGroup(root);
-	createOrUpdatePairEdge(root, interactiveGroup, newTarget, targetSurface, cutterForEdge, cutterSurface,
-	                       contactCandidates, params, undoEntry);
+	if (anyContactSurvives)
+	{
+		createOrUpdatePairEdge(root, interactiveGroup, newTarget, targetSurface, cutterForEdge, cutterSurface,
+		                       contactCandidates, params, undoEntry);
+	}
 
 	// R11a (B15): one undo entry per completed trim -- the created facet(s) are removed on
 	// undo, the superseded/deleted source(s) and the pair's contact edge (already recorded
@@ -3457,7 +3674,8 @@ void qPlaneRelations::performTrim(ccHObject* targetEntity, const CCVector3& targ
 		{
 			message += tr(", '%1' trimmed").arg(newCutter->getName());
 		}
-		message += tr(", contact edge in place.");
+		message += anyContactSurvives ? tr(", contact edge in place.")
+		                              : tr(", but no contact with the cutting plane survives earlier trims -- no edge.");
 		m_dialog->setStatusMessage(message);
 	}
 }
