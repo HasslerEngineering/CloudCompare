@@ -148,6 +148,39 @@ R11h (Undo-Rückstände B23 + Redo).
 
 ---
 
+## Eintrag 2026-07-06 — Session-Ende nach R11f/R11i (Kontextbudget), R11h/R11g offen
+
+R11f und R11i sind committet, build-/testgrün (50/50), manuelle qCC-Validierung für beide
+noch offen (siehe Prüflisten in den jeweiligen Einträgen oben). **R11h (Undo-Rückstände B23 +
+Redo) und R11g (Namens-Suffix B22) sind gemäß Kickoff-Vorgabe abtrennbar und wurden in dieser
+Session NICHT begonnen** -- R11h insbesondere (V35-Untersuchung + Fix + vollständiger
+Redo-Stack mit Schnappschüssen/UID-Nachzug) ist ein eigenständig substantieller Task, der ein
+frisches Kontextbudget verdient, statt am Ende dieser Session überstürzt (und damit
+fehleranfällig) umgesetzt zu werden.
+
+### Wiedereinstiegspunkt für die nächste Session
+1. **R11h** gemäß Kickoff-Prompt oben: V35 zuerst (P4-Szenario aus der R11c/d/e-Abnahme
+   reproduzieren -- Corner/Trim-Folge, dann Undo-Kette -- und exakt protokollieren, welche
+   Objekte übrig bleiben/sich vermehren und aus welchem Code-Pfad). Verdächtige Stellen, noch
+   nicht geprüft: `restoreDeletedFacet()`/`restoreDeletedEdge()` (R11d/R11e) erzeugen neue UIDs
+   -- prüfen, ob spätere Undo-Einträge im selben Stack noch auf die ALTEN UIDs zeigen und daher
+   beim eigenen Abruf ins Leere laufen (Symptom: "übrig bleiben" statt "verschwinden"); ebenso
+   `supersededSourceUids`-Restore (setzt Sichtbarkeit unconditional auf `true`, ohne zu prüfen,
+   ob inzwischen eine NEUERE Generation existiert, die diese Quelle bereits wieder ersetzt hat).
+2. Dann Redo (zweiter Stack, Schnappschuss-basiert, kein Recompute) gemäß Spec.
+3. **R11g** danach (klein, unabhängig): Basisnamen-Normalisierung in
+   `createTrimmedFacetEntity()` -- Zeile mit `sourceEntity->getName() + " (trimmed)"` durch
+   Suffix-Strip+Re-Append ersetzen.
+4. Abschließend: kombinierte P1-P6-Prüfliste (siehe Kickoff-Prompt) für R11f/R11g/R11h/R11i
+   zusammen an Johannes.
+
+### Automatisch validiert (Gesamtstand dieser Session)
+- `qPlaneRelations`-Release-Target grün gebaut (R11f, R11i einzeln).
+- `qPlaneRelationsTests.exe`: 50/50 grün.
+- `cmake --install` nach jedem Task ausgeführt (installierte Version enthält R11f+R11i).
+
+---
+
 ## Eintrag 2026-07-06 — Batch-Session: R11c/R11d/R11e (B17/B18/B19)
 
 ### V30 (Engine-Test, B17-Reproduktion, siehe `RelationEngine_CloseCorner_ObliquePlanes_ChainedTrimAloneMissesCorner`)
