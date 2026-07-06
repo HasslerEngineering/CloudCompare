@@ -596,6 +596,15 @@ QList<QAction*> qPlaneRelations::getActions()
 	return { m_action };
 }
 
+void qPlaneRelations::logToConsole(const QString& message) const
+{
+	if (!m_app)
+	{
+		return;
+	}
+	m_app->dispToConsole(QStringLiteral("[qPlaneRelations] ") + message, ccMainAppInterface::STD_CONSOLE_MESSAGE);
+}
+
 void qPlaneRelations::doAction()
 {
 	if (!m_app)
@@ -663,7 +672,9 @@ void qPlaneRelations::onUpdateCornersRequested()
 	    PlanarEntityAdapter::collect(m_app->getSelectedEntities());
 	if (collected.size() < 2)
 	{
-		m_dialog->setStatusMessage(tr("Update Corners: select at least 2 planar entities first."));
+		const QString msg = tr("Update Corners: select at least 2 planar entities first.");
+		m_dialog->setStatusMessage(msg);
+		logToConsole(msg);
 		return;
 	}
 
@@ -677,7 +688,9 @@ void qPlaneRelations::onUpdateCornersRequested()
 	ccHObject* root = findExistingResultsRoot(commonParent);
 	if (!root)
 	{
-		m_dialog->setStatusMessage(tr("Update Corners: no existing edges found for this selection."));
+		const QString msg = tr("Update Corners: no existing edges found for this selection.");
+		m_dialog->setStatusMessage(msg);
+		logToConsole(msg);
 		return;
 	}
 
@@ -699,6 +712,7 @@ void qPlaneRelations::onUpdateCornersRequested()
 		message += tr(" %1 edge(s) skipped: source not in selection.").arg(skipped.size());
 	}
 	m_dialog->setStatusMessage(message);
+	logToConsole(message);
 }
 
 ccPolyline* qPlaneRelations::createEdgeEntity(const PlaneRelation& relation, ccHObject* entityA,
@@ -1169,10 +1183,14 @@ ccPolyline* qPlaneRelations::createOrUpdatePairEdge(ccHObject* root, ccHObject* 
 
 	if (skipReplacementEntirely)
 	{
-		if (m_dialog)
 		{
-			m_dialog->setStatusMessage(tr("Close Corner: existing edge for '%1'/'%2' lies entirely beyond the corner -- left unchanged.")
-			                                .arg(entityA->getName(), entityB->getName()));
+			const QString msg = tr("Close Corner: existing edge for '%1'/'%2' lies entirely beyond the corner -- left unchanged.")
+			                        .arg(entityA->getName(), entityB->getName());
+			if (m_dialog)
+			{
+				m_dialog->setStatusMessage(msg);
+			}
+			logToConsole(msg);
 		}
 		return existingEdge;
 	}
@@ -1725,6 +1743,7 @@ void qPlaneRelations::onUndoRequested()
 	{
 		m_dialog->setStatusMessage(message);
 	}
+	logToConsole(message);
 }
 
 void qPlaneRelations::onRedoRequested()
@@ -1850,6 +1869,7 @@ void qPlaneRelations::onRedoRequested()
 	{
 		m_dialog->setStatusMessage(message);
 	}
+	logToConsole(message);
 }
 
 namespace
@@ -2322,9 +2342,11 @@ void qPlaneRelations::computeAndBuildResults(const RelationParams& params)
 	// post-mutation refresh instead of duplicating the call at every entity-creation site.
 	refreshResultsView();
 
-	// Status line wording per projectPlan.md Abschnitt 5/R4+R6: "N Entitaeten, M Paare,
-	// K Kanten, C Ecken".
-	ccLog::Print(QString("[qPlaneRelations] %1 Entitaeten, %2 Paare, %3 Kanten, %4 Ecken.")
+	// Status line wording per projectPlan.md Abschnitt 5/R4+R6: "N Entitäten, M Paare,
+	// K Kanten, C Ecken". R12c/V44: was spelled "Entitaeten" (ASCII workaround) -- now that the
+	// plugin's own CMakeLists.txt sets /utf-8 for MSVC (src/CMakeLists.txt), the real Umlaut
+	// round-trips correctly and there's no reason to keep dodging it.
+	ccLog::Print(QString("[qPlaneRelations] %1 Entitäten, %2 Paare, %3 Kanten, %4 Ecken.")
 	                 .arg(collected.size())
 	                 .arg(relations.size())
 	                 .arg(edgeCount)
@@ -2336,7 +2358,7 @@ void qPlaneRelations::computeAndBuildResults(const RelationParams& params)
 	                 .arg(isNewRoot ? QStringLiteral("new") : QStringLiteral("reused")));
 	if (m_dialog)
 	{
-		QString message = tr("%1 Entitaeten, %2 Paare, %3 Kanten, %4 Ecken.")
+		QString message = tr("%1 Entitäten, %2 Paare, %3 Kanten, %4 Ecken.")
 		                       .arg(collected.size())
 		                       .arg(relations.size())
 		                       .arg(edgeCount)
@@ -2348,6 +2370,7 @@ void qPlaneRelations::computeAndBuildResults(const RelationParams& params)
 			               .arg(skippedInteractiveEdges.size());
 		}
 		m_dialog->setStatusMessage(message);
+		logToConsole(message);
 	}
 }
 
@@ -3028,9 +3051,13 @@ void qPlaneRelations::onItemPicked(const ccPickingListener::PickedItem& pickedIt
 	// something outside this class's own removal paths deletes it) go stale between clicks.
 	if (!isEntityAlive(m_anchorEntity))
 	{
-		if (m_dialog)
 		{
-			m_dialog->setStatusMessage(tr("%1: the anchor surface is no longer valid -- gesture cancelled.").arg(modePrefix));
+			const QString msg = tr("%1: the anchor surface is no longer valid -- gesture cancelled.").arg(modePrefix);
+			if (m_dialog)
+			{
+				m_dialog->setStatusMessage(msg);
+			}
+			logToConsole(msg);
 		}
 		cancelCurrentGesture();
 		return;
@@ -3142,9 +3169,13 @@ void qPlaneRelations::handleCloseCornerPick(const ccPickingListener::PickedItem&
 	// isEntityAlive()'s doc comment).
 	if (!isEntityAlive(first.entity) || !isEntityAlive(second.entity))
 	{
-		if (m_dialog)
 		{
-			m_dialog->setStatusMessage(tr("Close Corner: an earlier-picked surface is no longer valid -- gesture cancelled."));
+			const QString msg = tr("Close Corner: an earlier-picked surface is no longer valid -- gesture cancelled.");
+			if (m_dialog)
+			{
+				m_dialog->setStatusMessage(msg);
+			}
+			logToConsole(msg);
 		}
 		cancelCurrentGesture();
 		return;
@@ -3169,9 +3200,13 @@ void qPlaneRelations::performCloseCorner(const CornerAnchor& first, const Corner
 	    || !PlanarEntityAdapter::fromEntity(second.entity, surface2)
 	    || !PlanarEntityAdapter::fromEntity(third.entity, surface3))
 	{
-		if (m_dialog)
 		{
-			m_dialog->setStatusMessage(tr("Close Corner: failed to read the geometry of one of the three surfaces."));
+			const QString msg = tr("Close Corner: failed to read the geometry of one of the three surfaces.");
+			if (m_dialog)
+			{
+				m_dialog->setStatusMessage(msg);
+			}
+			logToConsole(msg);
 		}
 		return;
 	}
@@ -3184,10 +3219,14 @@ void qPlaneRelations::performCloseCorner(const CornerAnchor& first, const Corner
 	CCVector3d corner;
 	if (!RelationEngine::computeThreePlaneCorner(surface1, surface2, surface3, corner))
 	{
-		if (m_dialog)
 		{
-			m_dialog->setStatusMessage(tr("Close Corner: '%1'/'%2'/'%3' don't form a valid corner (two or more are parallel/coplanar). No change made.")
-			                                .arg(first.entity->getName(), second.entity->getName(), third.entity->getName()));
+			const QString msg = tr("Close Corner: '%1'/'%2'/'%3' don't form a valid corner (two or more are parallel/coplanar). No change made.")
+			                        .arg(first.entity->getName(), second.entity->getName(), third.entity->getName());
+			if (m_dialog)
+			{
+				m_dialog->setStatusMessage(msg);
+			}
+			logToConsole(msg);
 		}
 		return;
 	}
@@ -3214,18 +3253,26 @@ void qPlaneRelations::performCloseCorner(const CornerAnchor& first, const Corner
 	const TrimResult trim1 = chainedTrim(surface1, first.point3D, surface2, surface3);
 	if (trim1.status != TrimStatus::Success)
 	{
-		if (m_dialog)
 		{
-			m_dialog->setStatusMessage(tr("Close Corner: '%1' %2. No change made.").arg(first.entity->getName(), trimStatusMessage(trim1.status)));
+			const QString msg = tr("Close Corner: '%1' %2. No change made.").arg(first.entity->getName(), trimStatusMessage(trim1.status));
+			if (m_dialog)
+			{
+				m_dialog->setStatusMessage(msg);
+			}
+			logToConsole(msg);
 		}
 		return;
 	}
 	const TrimResult trim2 = chainedTrim(surface2, second.point3D, surface1, surface3);
 	if (trim2.status != TrimStatus::Success)
 	{
-		if (m_dialog)
 		{
-			m_dialog->setStatusMessage(tr("Close Corner: '%1' %2. No change made.").arg(second.entity->getName(), trimStatusMessage(trim2.status)));
+			const QString msg = tr("Close Corner: '%1' %2. No change made.").arg(second.entity->getName(), trimStatusMessage(trim2.status));
+			if (m_dialog)
+			{
+				m_dialog->setStatusMessage(msg);
+			}
+			logToConsole(msg);
 		}
 		return;
 	}
@@ -3235,9 +3282,13 @@ void qPlaneRelations::performCloseCorner(const CornerAnchor& first, const Corner
 		trim3 = chainedTrim(surface3, third.point3D, surface1, surface2);
 		if (trim3.status != TrimStatus::Success)
 		{
-			if (m_dialog)
 			{
-				m_dialog->setStatusMessage(tr("Close Corner: '%1' %2. No change made.").arg(third.entity->getName(), trimStatusMessage(trim3.status)));
+				const QString msg = tr("Close Corner: '%1' %2. No change made.").arg(third.entity->getName(), trimStatusMessage(trim3.status));
+				if (m_dialog)
+				{
+					m_dialog->setStatusMessage(msg);
+				}
+				logToConsole(msg);
 			}
 			return;
 		}
@@ -3283,12 +3334,11 @@ void qPlaneRelations::performCloseCorner(const CornerAnchor& first, const Corner
 	// the user should be aware of.
 	const size_t overriddenCount = expanded1.overriddenConstraints.size() + expanded2.overriddenConstraints.size()
 	                              + (trimAll ? expanded3.overriddenConstraints.size() : 0);
-	if (overriddenCount > 0 && m_app)
+	if (overriddenCount > 0)
 	{
-		const QString overrideMessage = tr("[qPlaneRelations] Close Corner: %1 earlier trim(s) overridden while closing '%2'/'%3'/'%4'.")
-		                                     .arg(overriddenCount)
-		                                     .arg(first.entity->getName(), second.entity->getName(), third.entity->getName());
-		m_app->dispToConsole(overrideMessage, ccMainAppInterface::STD_CONSOLE_MESSAGE);
+		logToConsole(tr("Close Corner: %1 earlier trim(s) overridden while closing '%2'/'%3'/'%4'.")
+		                 .arg(overriddenCount)
+		                 .arg(first.entity->getName(), second.entity->getName(), third.entity->getName()));
 	}
 
 	// Umsetzungspunkt 3c: result facets -- exactly Pick & Trim's own helper (ccFacet::Create()
@@ -3306,9 +3356,13 @@ void qPlaneRelations::performCloseCorner(const CornerAnchor& first, const Corner
 	    : nullptr;
 	if (!newFirst || !newSecond || (trimAll && !newThird))
 	{
-		if (m_dialog)
 		{
-			m_dialog->setStatusMessage(tr("Close Corner: failed to build the trimmed ccFacet(s)."));
+			const QString msg = tr("Close Corner: failed to build the trimmed ccFacet(s).");
+			if (m_dialog)
+			{
+				m_dialog->setStatusMessage(msg);
+			}
+			logToConsole(msg);
 		}
 		if (newFirst)
 		{
@@ -3451,6 +3505,7 @@ void qPlaneRelations::performCloseCorner(const CornerAnchor& first, const Corner
 			message += tr(" %1 other edge(s) refreshed.").arg(maintainedCount);
 		}
 		m_dialog->setStatusMessage(message);
+		logToConsole(message);
 	}
 }
 
@@ -3466,9 +3521,13 @@ void qPlaneRelations::performTrim(ccHObject* targetEntity, const CCVector3& targ
 	PlanarSurface cutterSurface;
 	if (!PlanarEntityAdapter::fromEntity(targetEntity, targetSurface) || !PlanarEntityAdapter::fromEntity(cutterEntity, cutterSurface))
 	{
-		if (m_dialog)
 		{
-			m_dialog->setStatusMessage(tr("Pick & Trim: failed to read the geometry of '%1'/'%2'.").arg(targetEntity->getName(), cutterEntity->getName()));
+			const QString msg = tr("Pick & Trim: failed to read the geometry of '%1'/'%2'.").arg(targetEntity->getName(), cutterEntity->getName());
+			if (m_dialog)
+			{
+				m_dialog->setStatusMessage(msg);
+			}
+			logToConsole(msg);
 		}
 		return;
 	}
@@ -3496,9 +3555,13 @@ void qPlaneRelations::performTrim(ccHObject* targetEntity, const CCVector3& targ
 	    .arg(static_cast<int>(targetTrim.status)).arg(targetTrim.polygon.size()).arg(targetSurface.boundary.size()));
 	if (targetTrim.status != TrimStatus::Success)
 	{
-		if (m_dialog)
 		{
-			m_dialog->setStatusMessage(tr("Pick & Trim: '%1' %2.").arg(targetEntity->getName(), trimStatusMessage(targetTrim.status)));
+			const QString msg = tr("Pick & Trim: '%1' %2.").arg(targetEntity->getName(), trimStatusMessage(targetTrim.status));
+			if (m_dialog)
+			{
+				m_dialog->setStatusMessage(msg);
+			}
+			logToConsole(msg);
 		}
 		return;
 	}
@@ -3510,9 +3573,13 @@ void qPlaneRelations::performTrim(ccHObject* targetEntity, const CCVector3& targ
 		if (cutterTrim.status != TrimStatus::Success)
 		{
 			// Atomic: if either side fails, NEITHER is applied -- no partial trim.
-			if (m_dialog)
 			{
-				m_dialog->setStatusMessage(tr("Pick & Trim: '%1' %2. No change made.").arg(cutterEntity->getName(), trimStatusMessage(cutterTrim.status)));
+				const QString msg = tr("Pick & Trim: '%1' %2. No change made.").arg(cutterEntity->getName(), trimStatusMessage(cutterTrim.status));
+				if (m_dialog)
+				{
+					m_dialog->setStatusMessage(msg);
+				}
+				logToConsole(msg);
 			}
 			return;
 		}
@@ -3530,9 +3597,13 @@ void qPlaneRelations::performTrim(ccHObject* targetEntity, const CCVector3& targ
 	    targetTrim.polygon, targetSurface.normal, targetSurface.d, targetPriorConstraints);
 	if (clippedTarget.status == ApplyConstraintsStatus::Empty)
 	{
-		if (m_dialog)
 		{
-			m_dialog->setStatusMessage(tr("Pick & Trim: '%1' would vanish once earlier trims are respected. No change made.").arg(targetEntity->getName()));
+			const QString msg = tr("Pick & Trim: '%1' would vanish once earlier trims are respected. No change made.").arg(targetEntity->getName());
+			if (m_dialog)
+			{
+				m_dialog->setStatusMessage(msg);
+			}
+			logToConsole(msg);
 		}
 		return;
 	}
@@ -3548,9 +3619,13 @@ void qPlaneRelations::performTrim(ccHObject* targetEntity, const CCVector3& targ
 		    cutterTrim.polygon, cutterSurface.normal, cutterSurface.d, cutterPriorConstraints);
 		if (clippedCutter.status == ApplyConstraintsStatus::Empty)
 		{
-			if (m_dialog)
 			{
-				m_dialog->setStatusMessage(tr("Pick & Trim: '%1' would vanish once earlier trims are respected. No change made.").arg(cutterEntity->getName()));
+				const QString msg = tr("Pick & Trim: '%1' would vanish once earlier trims are respected. No change made.").arg(cutterEntity->getName());
+				if (m_dialog)
+				{
+					m_dialog->setStatusMessage(msg);
+				}
+				logToConsole(msg);
 			}
 			return;
 		}
@@ -3562,9 +3637,13 @@ void qPlaneRelations::performTrim(ccHObject* targetEntity, const CCVector3& targ
 		// R11j/B21-Rest: this trim step's own effect (whatever trimConvexPolygon() computed) is
 		// entirely undone once earlier constraints are re-applied -- net change is nothing.
 		// Atomic no-op: no facet, no supersede, no edge change, on EITHER side.
-		if (m_dialog)
 		{
-			m_dialog->setStatusMessage(tr("Pick & Trim: no change -- earlier trims already exclude this cut entirely."));
+			const QString msg = tr("Pick & Trim: no change -- earlier trims already exclude this cut entirely.");
+			if (m_dialog)
+			{
+				m_dialog->setStatusMessage(msg);
+			}
+			logToConsole(msg);
 		}
 		return;
 	}
@@ -3580,9 +3659,13 @@ void qPlaneRelations::performTrim(ccHObject* targetEntity, const CCVector3& targ
 	    : nullptr;
 	if (!newTarget || (trimBoth && !newCutter))
 	{
-		if (m_dialog)
 		{
-			m_dialog->setStatusMessage(tr("Pick & Trim: failed to build the trimmed ccFacet(s)."));
+			const QString msg = tr("Pick & Trim: failed to build the trimmed ccFacet(s).");
+			if (m_dialog)
+			{
+				m_dialog->setStatusMessage(msg);
+			}
+			logToConsole(msg);
 		}
 		if (newTarget)
 		{
@@ -3713,5 +3796,6 @@ void qPlaneRelations::performTrim(ccHObject* targetEntity, const CCVector3& targ
 			message += tr(" %1 other edge(s) refreshed.").arg(maintainedCount);
 		}
 		m_dialog->setStatusMessage(message);
+		logToConsole(message);
 	}
 }

@@ -107,6 +107,14 @@ private:
 		CloseCorner
 	};
 
+	//! R12c: every handlungsrelevante status message (aborts, no-ops, skips, overridden trims,
+	//! deleted edges, invalid anchors -- anything setStatusMessage() shows the user about an
+	//! actual outcome) also goes to the CC console via this, prefixed uniformly with
+	//! "[qPlaneRelations] " -- purely informative state indicators ("mode active", per-click
+	//! guidance during an in-progress gesture) are deliberately NOT routed through this (would
+	//! be noise, not signal). No-op if `m_app` is null.
+	void logToConsole(const QString& message) const;
+
 	void doAction();
 	//! Collects the current selection, runs the RelationEngine and (re-)builds the
 	//! "Plane Relations" results (Replace-Semantik: the previous run's "auto" entities are
