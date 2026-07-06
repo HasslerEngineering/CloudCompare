@@ -171,6 +171,10 @@ da `ccOctree : public QObject, public CCCoreLib::DgmOctree`), ohne dass RegionGr
 - Betrifft plugin-übergreifend jeden Werkzeugdialog mit T18-Muster, der ein globales
   Tastenkürzel braucht (SeededPlane erhält denselben Mechanismus bei Bedarf in einer
   Folgesession, s. `qPlaneRelations/session-handoff.md` R9i).
+- **R12a (2026-07-06):** `qPlaneRelations` hat das Space-`QShortcut` aus diesem Muster wieder
+  entfernt (band an den seither ersatzlos gestrichenen Pick-Pair-Modus, kein Rebind — zwei
+  gleichwertige Modi machen einen einzelnen Toggle mehrdeutig). Das Muster selbst bleibt gültig;
+  SeededPlane nutzt es weiterhin unverändert.
 
 ### Skalarfeld-Fakten (aus T2, 2026-07-03)
 

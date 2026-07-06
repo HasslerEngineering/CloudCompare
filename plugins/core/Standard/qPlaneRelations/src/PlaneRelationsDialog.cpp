@@ -75,7 +75,6 @@ PlaneRelationsDialog::PlaneRelationsDialog(QWidget* parent)
 	, m_trimAllCheck(new QCheckBox(tr("Trim all"), this))
 	, m_computeButton(new QPushButton(tr("Compute Relations"), this))
 	, m_updateCornersButton(new QPushButton(tr("Update Corners"), this))
-	, m_pickPairButton(new QPushButton(tr("Pick Pair (Esc)"), this))
 	, m_pickTrimButton(new QPushButton(tr("Pick & Trim (Esc)"), this))
 	, m_closeCornerButton(new QPushButton(tr("Close Corner (Esc)"), this))
 	, m_undoButton(new QPushButton(tr("Undo (Ctrl+Z)"), this))
@@ -110,7 +109,6 @@ PlaneRelationsDialog::PlaneRelationsDialog(QWidget* parent)
 	paramLayout->addRow(QString(), m_extendEdgesCheck);
 
 	QHBoxLayout* buttonLayout = new QHBoxLayout();
-	buttonLayout->addWidget(m_pickPairButton);
 	buttonLayout->addWidget(m_pickTrimButton);
 	buttonLayout->addWidget(m_trimBothCheck);
 	buttonLayout->addWidget(m_closeCornerButton);
@@ -140,7 +138,6 @@ PlaneRelationsDialog::PlaneRelationsDialog(QWidget* parent)
 
 	connect(m_computeButton, &QPushButton::clicked, this, &PlaneRelationsDialog::computeRequested);
 	connect(m_updateCornersButton, &QPushButton::clicked, this, &PlaneRelationsDialog::updateCornersRequested);
-	connect(m_pickPairButton, &QPushButton::clicked, this, &PlaneRelationsDialog::pickPairButtonClicked);
 	connect(m_pickTrimButton, &QPushButton::clicked, this, &PlaneRelationsDialog::pickTrimButtonClicked);
 	connect(m_closeCornerButton, &QPushButton::clicked, this, &PlaneRelationsDialog::closeCornerButtonClicked);
 	connect(m_hidePointCloudsCheck, &QCheckBox::toggled, this, &PlaneRelationsDialog::hidePointCloudsToggled);
@@ -148,13 +145,9 @@ PlaneRelationsDialog::PlaneRelationsDialog(QWidget* parent)
 	connect(m_undoButton, &QPushButton::clicked, this, &PlaneRelationsDialog::undoRequested);
 	connect(m_redoButton, &QPushButton::clicked, this, &PlaneRelationsDialog::redoRequested);
 
-	// R9i/B8: Space toggles Pick Pair mode, application-wide (Qt::ApplicationShortcut) so it
-	// fires whether the GL view or this dialog currently has OS focus -- see V9/V10 in
-	// session-handoff.md. onSpaceShortcutActivated() gates it to "dialog visible" and "no
-	// input widget focused".
-	QShortcut* pickPairSpaceShortcut = new QShortcut(QKeySequence(Qt::Key_Space), this);
-	pickPairSpaceShortcut->setContext(Qt::ApplicationShortcut);
-	connect(pickPairSpaceShortcut, &QShortcut::activated, this, &PlaneRelationsDialog::onSpaceShortcutActivated);
+	// R12a: Space (formerly toggling the now-removed Pick Pair mode, R9i/B8) is gone ersatzlos
+	// -- no rebind. With Pick & Trim and Close Corner as two equally-weighted modes, a single
+	// toggle shortcut would be ambiguous (which mode does it start?).
 
 	// R11a/V27: Ctrl+Z, same application-wide pattern -- confirmed unused elsewhere in
 	// qCC/libs (session-handoff.md V27), so no shortcut collision to avoid.
@@ -175,12 +168,6 @@ PlaneRelationsDialog::PlaneRelationsDialog(QWidget* parent)
 void PlaneRelationsDialog::setStatusMessage(const QString& message)
 {
 	m_statusLabel->setText(message);
-}
-
-void PlaneRelationsDialog::setPickPairActive(bool active)
-{
-	m_pickPairButton->setText(active ? tr("Exit Pick Pair (Esc)") : tr("Pick Pair (Esc)"));
-	m_pickPairButton->setStyleSheet(active ? QStringLiteral("background-color: #ffd479;") : QString());
 }
 
 void PlaneRelationsDialog::setPickTrimActive(bool active)
@@ -249,29 +236,6 @@ void PlaneRelationsDialog::showEvent(QShowEvent* event)
 			activateWindow();
 		}
 	});
-}
-
-void PlaneRelationsDialog::onSpaceShortcutActivated()
-{
-	if (!isVisible())
-	{
-		return;
-	}
-
-	// R9i acceptance: Space must not fire while a spinbox/table/line-edit has keyboard
-	// focus (typing a tolerance value, navigating the table). m_table->isAncestorOf() also
-	// catches its viewport (the actual focus target for a table without in-place editors).
-	QWidget* focused = QApplication::focusWidget();
-	const bool blockedByInputWidget = focused
-	    && (qobject_cast<QAbstractSpinBox*>(focused) || qobject_cast<QLineEdit*>(focused)
-	        || focused == m_table || m_table->isAncestorOf(focused));
-	if (blockedByInputWidget)
-	{
-		return;
-	}
-
-	// Same code path as the "Pick Pair" button itself (R9i requirement 1).
-	emit pickPairButtonClicked();
 }
 
 void PlaneRelationsDialog::onUndoShortcutActivated()

@@ -554,7 +554,7 @@ qPlaneRelations::qPlaneRelations(QObject* parent)
 	: QObject(parent)
 	, ccStdPluginInterface(":/CC/plugin/qPlaneRelations/info.json")
 	, m_interactiveModeActive(false)
-	, m_gesture(InteractiveGesture::PickPair)
+	, m_gesture(InteractiveGesture::PickTrim)
 	, m_interactiveWindow(nullptr)
 	, m_previousInteractionMode(ccGLWindowInterface::MODE_TRANSFORM_CAMERA)
 	, m_hasAnchor(false)
@@ -613,7 +613,6 @@ void qPlaneRelations::doAction()
 	{
 		m_dialog = new PlaneRelationsDialog(m_app->getMainWindow());
 		connect(m_dialog, &PlaneRelationsDialog::computeRequested, this, &qPlaneRelations::onComputeRequested);
-		connect(m_dialog, &PlaneRelationsDialog::pickPairButtonClicked, this, &qPlaneRelations::onPickPairButtonClicked);
 		connect(m_dialog, &PlaneRelationsDialog::pickTrimButtonClicked, this, &qPlaneRelations::onPickTrimButtonClicked);
 		connect(m_dialog, &PlaneRelationsDialog::closeCornerButtonClicked, this, &qPlaneRelations::onCloseCornerButtonClicked);
 		connect(m_dialog, &PlaneRelationsDialog::aboutToCloseWhileActive, this, &qPlaneRelations::onDialogClosingWhileActive);
@@ -2371,13 +2370,13 @@ void qPlaneRelations::startInteractiveMode(InteractiveGesture gesture)
 	ccGLWindowInterface* window = m_app->getActiveGLWindow();
 	if (!window)
 	{
-		ccLog::Warning("[qPlaneRelations] No active 3D view -- cannot start Pick Pair/Pick & Trim mode.");
+		ccLog::Warning("[qPlaneRelations] No active 3D view -- cannot start Pick & Trim/Close Corner mode.");
 		return;
 	}
 
 	if (!m_app->pickingHub())
 	{
-		ccLog::Warning("[qPlaneRelations] No picking hub available -- cannot start Pick Pair/Pick & Trim mode.");
+		ccLog::Warning("[qPlaneRelations] No picking hub available -- cannot start Pick & Trim/Close Corner mode.");
 		return;
 	}
 
@@ -2431,11 +2430,6 @@ void qPlaneRelations::startInteractiveMode(InteractiveGesture gesture)
 			m_dialog->setCloseCornerActive(true);
 			m_dialog->setStatusMessage(tr("Close Corner: click the first of three surfaces."));
 			break;
-		case InteractiveGesture::PickPair:
-		default:
-			m_dialog->setPickPairActive(true);
-			m_dialog->setStatusMessage(tr("Pick Pair: click a plane to set the anchor."));
-			break;
 		}
 	}
 }
@@ -2479,26 +2473,18 @@ void qPlaneRelations::stopInteractiveMode()
 	// touching it here is the whole fix.
 
 	const InteractiveGesture endedGesture = m_gesture;
-	m_gesture = InteractiveGesture::PickPair;
+	m_gesture = InteractiveGesture::PickTrim;
 
 	if (m_dialog)
 	{
-		// All three reset unconditionally -- only one could have been active, and this also
-		// covers the "switch mode" callers (onPickPairButtonClicked()/onPickTrimButtonClicked()/
-		// onCloseCornerButtonClicked()) that call stopInteractiveMode() on the OTHER mode
-		// before starting their own.
-		m_dialog->setPickPairActive(false);
+		// Both reset unconditionally -- only one could have been active, and this also covers
+		// the "switch mode" callers (onPickTrimButtonClicked()/onCloseCornerButtonClicked())
+		// that call stopInteractiveMode() on the OTHER mode before starting their own.
 		m_dialog->setPickTrimActive(false);
 		m_dialog->setCloseCornerActive(false);
-		QString endedMessage = tr("Pick Pair mode ended.");
-		if (endedGesture == InteractiveGesture::PickTrim)
-		{
-			endedMessage = tr("Pick & Trim mode ended.");
-		}
-		else if (endedGesture == InteractiveGesture::CloseCorner)
-		{
-			endedMessage = tr("Close Corner mode ended.");
-		}
+		QString endedMessage = (endedGesture == InteractiveGesture::CloseCorner)
+		    ? tr("Close Corner mode ended.")
+		    : tr("Pick & Trim mode ended.");
 		m_dialog->setStatusMessage(endedMessage);
 	}
 }
@@ -2843,15 +2829,9 @@ bool qPlaneRelations::eventFilter(QObject* watched, QEvent* event)
 			cancelCurrentGesture();
 			if (m_dialog)
 			{
-				QString message = tr("Pick Pair: gesture cancelled -- click a plane to set the anchor.");
-				if (m_gesture == InteractiveGesture::PickTrim)
-				{
-					message = tr("Pick & Trim: gesture cancelled -- click the surface to keep/trim first.");
-				}
-				else if (m_gesture == InteractiveGesture::CloseCorner)
-				{
-					message = tr("Close Corner: gesture cancelled -- click the first of three surfaces.");
-				}
+				const QString message = (m_gesture == InteractiveGesture::CloseCorner)
+				    ? tr("Close Corner: gesture cancelled -- click the first of three surfaces.")
+				    : tr("Pick & Trim: gesture cancelled -- click the surface to keep/trim first.");
 				m_dialog->setStatusMessage(message);
 			}
 		}
@@ -2864,35 +2844,6 @@ bool qPlaneRelations::eventFilter(QObject* watched, QEvent* event)
 	}
 
 	return QObject::eventFilter(watched, event);
-}
-
-void qPlaneRelations::onPickPairButtonClicked()
-{
-	// R10b/R11b: another gesture is active instead -- switch modes rather than acting on
-	// ITS gesture state (mutual exclusion, see startInteractiveMode() doc comment).
-	if (m_interactiveModeActive && m_gesture != InteractiveGesture::PickPair)
-	{
-		stopInteractiveMode();
-		startInteractiveMode(InteractiveGesture::PickPair);
-		return;
-	}
-
-	if (!m_interactiveModeActive)
-	{
-		startInteractiveMode(InteractiveGesture::PickPair);
-	}
-	else if (m_hasAnchor)
-	{
-		cancelCurrentGesture();
-		if (m_dialog)
-		{
-			m_dialog->setStatusMessage(tr("Pick Pair: gesture cancelled -- click a plane to set the anchor."));
-		}
-	}
-	else
-	{
-		stopInteractiveMode();
-	}
 }
 
 void qPlaneRelations::onPickTrimButtonClicked()
@@ -3043,9 +2994,9 @@ void qPlaneRelations::onItemPicked(const ccPickingListener::PickedItem& pickedIt
 	// dropped) -- give it a specific hint (B1 finding) instead of the generic "missed"
 	// wording used for an empty-space click.
 	const bool hitPointCloud = entity && entity->isKindOf(CC_TYPES::POINT_CLOUD);
-	// R10b: the two modes share every guard clause below (V13) -- only the status-line prefix
-	// and the actual gesture-resolve step (bottom of this function) differ.
-	const QString modePrefix = (m_gesture == InteractiveGesture::PickTrim) ? tr("Pick & Trim") : tr("Pick Pair");
+	// R12a: this point on only ever reached for Pick & Trim now (Close Corner diverted above,
+	// Pick Pair removed) -- no more per-gesture prefix/message branching needed.
+	const QString modePrefix = tr("Pick & Trim");
 
 	if (!m_hasAnchor)
 	{
@@ -3060,16 +3011,14 @@ void qPlaneRelations::onItemPicked(const ccPickingListener::PickedItem& pickedIt
 			return;
 		}
 
-		// R10b: for Pick & Trim, the anchor's pick point IS the keep point for the target
-		// surface (m_anchorPoint3D, set by setAnchor() below) -- no separate storage needed.
+		// The anchor's pick point IS the keep point for the target surface (m_anchorPoint3D,
+		// set by setAnchor() below) -- no separate storage needed.
 		setAnchor(entity, p3D);
 		showOverlay(true);
 		updateOverlay(pickedItem.clickPoint.x(), pickedItem.clickPoint.y());
 		if (m_dialog)
 		{
-			m_dialog->setStatusMessage((m_gesture == InteractiveGesture::PickTrim)
-			    ? tr("Pick & Trim: keep side of '%1' set -- click the cutting surface.").arg(entity->getName())
-			    : tr("Pick Pair: anchor set on '%1' -- click the second plane.").arg(entity->getName()));
+			m_dialog->setStatusMessage(tr("Pick & Trim: keep side of '%1' set -- click the cutting surface.").arg(entity->getName()));
 		}
 		return;
 	}
@@ -3111,82 +3060,8 @@ void qPlaneRelations::onItemPicked(const ccPickingListener::PickedItem& pickedIt
 	// down afterwards -- the mode stays active for the next pair.
 	setPlanarHighlight(entity, ccColor::Rgb(0, 200, 255)); // Farbe B
 
-	if (m_gesture == InteractiveGesture::PickTrim)
-	{
-		const bool trimBoth = m_dialog && m_dialog->trimBothSides();
-		performTrim(m_anchorEntity, m_anchorPoint3D, entity, p3D, trimBoth);
-		clearPlanarHighlight(entity);
-		cancelCurrentGesture();
-		return;
-	}
-
-	const QString nameA = m_anchorEntity->getName();
-	const QString nameB = entity->getName();
-
-	PlanarSurface surfaceA;
-	PlanarSurface surfaceB;
-	if (!PlanarEntityAdapter::fromEntity(m_anchorEntity, surfaceA) || !PlanarEntityAdapter::fromEntity(entity, surfaceB))
-	{
-		if (m_dialog)
-		{
-			m_dialog->setStatusMessage(tr("Pick Pair: failed to read the geometry of '%1'/'%2'.").arg(nameA).arg(nameB));
-		}
-		clearPlanarHighlight(entity);
-		cancelCurrentGesture();
-		return;
-	}
-
-	const RelationParams params = m_dialog ? m_dialog->relationParams() : RelationParams();
-	const ForcedEdgeResult result = RelationEngine::computeForcedEdge(surfaceA, surfaceB, params);
-
-	if (result.reason == ForcedEdgeReason::Success)
-	{
-		ccHObject* commonParent = findCommonAncestor({ m_anchorEntity, entity });
-		ccHObject* root = findExistingResultsRoot(commonParent);
-		if (!root)
-		{
-			// R9 additive semantics: only a macro "Compute Relations" run replaces a results
-			// root (see R8); the interactive mode creates one lazily if none exists yet.
-			root = makeResultsGroup("Plane Relations");
-			QVariantMap rootMetadata;
-			rootMetadata[kMetaSchemaVersion] = kPlaneRelationsMetadataSchemaVersion;
-			rootMetadata[kMetaCollectionType] = QStringLiteral("RelationResults");
-			rootMetadata[kMetaSourcePlugin] = QStringLiteral("qPlaneRelations");
-			root->setMetaData(rootMetadata, true);
-			attachResultsRoot(root, commonParent);
-			m_resultsRoot = root;
-		}
-
-		// R9d: interactive edges live under an "Interactive" subfolder of the results root,
-		// tagged separately from the root's own "auto" children -- Compute Relations' replace
-		// sweep only removes direct children tagged Source=="auto", so this survives it.
-		ccHObject* interactiveGroup = findOrCreateInteractiveGroup(root);
-		ccPolyline* edge = createEdgeEntity(result.relation, m_anchorEntity, entity, true);
-		if (edge && interactiveGroup)
-		{
-			interactiveGroup->addChild(edge);
-
-			// R11a (B15): a Pick Pair edge creates nothing else and supersedes no source --
-			// undo is simply "remove this edge".
-			UndoEntry undoEntry;
-			undoEntry.description = tr("Pick Pair edge '%1'").arg(edge->getName());
-			undoEntry.createdEntityUids = { edge->getUniqueID() };
-			pushUndoEntry(std::move(undoEntry));
-		}
-
-		if (m_dialog)
-		{
-			m_dialog->setStatusMessage(tr("Pick Pair: edge '%1' created.").arg(edge ? edge->getName() : QString()));
-		}
-	}
-	else
-	{
-		if (m_dialog)
-		{
-			m_dialog->setStatusMessage(tr("Pick Pair: '%1' and '%2' are parallel/coplanar -- no edge forced.").arg(nameA).arg(nameB));
-		}
-	}
-
+	const bool trimBoth = m_dialog && m_dialog->trimBothSides();
+	performTrim(m_anchorEntity, m_anchorPoint3D, entity, p3D, trimBoth);
 	clearPlanarHighlight(entity);
 	cancelCurrentGesture();
 }

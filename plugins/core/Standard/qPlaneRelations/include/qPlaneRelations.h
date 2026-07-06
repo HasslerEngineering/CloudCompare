@@ -48,18 +48,14 @@ public:
 protected slots:
 	void onComputeRequested();
 
-	//! R9: two-stage semantics (see PlaneRelationsDialog::pickPairButtonClicked doc comment
-	//! and AGENTS.md T17): no mode active -> start it; mode active with an anchor set ->
-	//! cancel just the current gesture; mode active without an anchor -> exit the mode. R10b:
-	//! if Pick & Trim is currently active instead, switches modes (full teardown, then start
-	//! Pick Pair fresh) rather than acting on Pick & Trim's gesture state.
-	void onPickPairButtonClicked();
-	//! R10b: same two-stage semantics as onPickPairButtonClicked(), for "Pick & Trim". Switches
-	//! away from Pick Pair if that is currently active instead.
+	//! R9: two-stage semantics (see AGENTS.md T17): no mode active -> start it; mode active
+	//! with an anchor set -> cancel just the current gesture; mode active without an anchor ->
+	//! exit the mode. R12a: Pick Pair itself is gone (removed ersatzlos); this is now the only
+	//! two-click gesture, "Close Corner" (three clicks) has its own handler below.
 	void onPickTrimButtonClicked();
 	//! R11b (B16): same two-stage semantics, for "Close Corner" (three clicks instead of
-	//! two -- see handleCloseCornerPick()). Switches away from Pick Pair/Pick & Trim if
-	//! either is currently active instead.
+	//! two -- see handleCloseCornerPick()). Switches away from Pick & Trim if that is
+	//! currently active instead.
 	void onCloseCornerButtonClicked();
 	//! R9: the dialog was closed while the interactive mode was active -- full teardown.
 	void onDialogClosingWhileActive();
@@ -94,15 +90,18 @@ protected slots:
 	void onRedoRequested();
 
 private:
-	//! R10b/R11b: which of the three interactive gestures is active while
-	//! m_interactiveModeActive is true (V13: single shared mode/anchor/overlay state
-	//! machine, not a separate parallel member set per gesture). Declared first in the
+	//! R10b/R11b (R12a: down to two since Pick Pair's removal): which interactive gesture is
+	//! active while m_interactiveModeActive is true (V13: single shared mode/anchor/overlay
+	//! state machine, not a separate parallel member set per gesture). Declared first in the
 	//! private section so every member declaration below it (which uses this type as a
 	//! parameter, e.g. startInteractiveMode()) can see it -- unlike member function BODIES,
 	//! plain member declarations don't get the "complete-class" deferred-lookup treatment.
 	enum class InteractiveGesture
 	{
-		PickPair,
+		//! R12a: Pick Pair (the original two-click "just force an edge" gesture) has been
+		//! removed ersatzlos -- Pick & Trim/Close Corner cover the use case. PickTrim is
+		//! therefore the default/first gesture now (see m_gesture's constructor init and
+		//! stopInteractiveMode()'s reset).
 		PickTrim,
 		//! R11b (B16): three-click "Close Corner" -- see m_cornerAnchors.
 		CloseCorner

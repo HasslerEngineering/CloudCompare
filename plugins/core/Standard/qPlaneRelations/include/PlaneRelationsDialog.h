@@ -45,18 +45,15 @@ public:
 	RelationParams relationParams() const;
 	void setRelationRows(const std::vector<RelationTableRow>& rows);
 
-	//! R9: reflects the interactive mode's actual state in the button's text/style. Driven
+	//! R9/R10b: reflects the interactive mode's actual state in the button's text/style. Driven
 	//! externally by qPlaneRelations (not a checkable button -- see the two-stage ESC-like
-	//! click semantics in qPlaneRelations::onPickPairButtonClicked()).
-	void setPickPairActive(bool active);
-
-	//! R10b: same idea as setPickPairActive(), for the "Pick & Trim" button.
+	//! click semantics in qPlaneRelations::onPickTrimButtonClicked()).
 	void setPickTrimActive(bool active);
 	//! R10b: state of the "Trim both" checkbox (default checked) -- read at gesture-resolve
 	//! time, like relationParams().
 	bool trimBothSides() const;
 
-	//! R11b (B16): same idea as setPickPairActive(), for the "Close Corner" button.
+	//! R11b (B16): same idea as setPickTrimActive(), for the "Close Corner" button.
 	void setCloseCornerActive(bool active);
 	//! R11b: state of the "Trim all" checkbox (default checked) -- read at Close Corner's
 	//! third-click resolve time, like trimBothSides().
@@ -72,8 +69,7 @@ public:
 	void setHidePlanesChecked(bool checked);
 
 	//! R11a (B15): enables/disables both the "Undo" button and the Ctrl+Z shortcut's effect
-	//! (the shortcut slot itself checks this rather than disabling the QShortcut, matching
-	//! the Space/Pick-Pair pattern).
+	//! (the shortcut slot itself checks this rather than disabling the QShortcut).
 	void setUndoEnabled(bool enabled);
 
 	//! R11h (B23): same idea as setUndoEnabled(), for "Redo"/Ctrl+Y.
@@ -83,16 +79,13 @@ signals:
 	void computeRequested();
 	//! R9h: "Update Corners" button clicked.
 	void updateCornersRequested();
-	//! R9: emitted on every click of the "Pick Pair" button, regardless of current state --
-	//! qPlaneRelations decides whether this starts the mode, cancels the current gesture, or
-	//! exits the mode entirely (two-stage semantics, see AGENTS.md T17).
-	void pickPairButtonClicked();
-	//! R10b: same two-stage-click semantics as pickPairButtonClicked(), for "Pick & Trim".
-	//! Clicking this while Pick Pair is active switches modes (mutual exclusion); the Space
-	//! shortcut stays exclusively bound to pickPairButtonClicked().
+	//! R9/R10b: emitted on every click of the "Pick & Trim" button, regardless of current
+	//! state -- qPlaneRelations decides whether this starts the mode, cancels the current
+	//! gesture, or exits the mode entirely (two-stage semantics, see AGENTS.md T17). R12a: no
+	//! shortcut bound to this (Space, formerly Pick Pair's, was removed ersatzlos -- two
+	//! equally-weighted modes make a single toggle ambiguous).
 	void pickTrimButtonClicked();
-	//! R11b (B16): same two-stage-click semantics, for "Close Corner" (three clicks). Space
-	//! stays exclusively bound to Pick Pair.
+	//! R11b (B16): same two-stage-click semantics, for "Close Corner" (three clicks).
 	void closeCornerButtonClicked();
 	//! R9: fired from closeEvent(), before the dialog actually closes.
 	void aboutToCloseWhileActive();
@@ -120,15 +113,9 @@ protected:
 	void showEvent(QShowEvent* event) override;
 
 private slots:
-	//! R9i/B8: fired by the application-wide Space shortcut. Re-emits pickPairButtonClicked()
-	//! (the exact same code path as the button) unless the dialog is currently hidden or an
-	//! input widget (spinbox/table/line edit) has keyboard focus -- see V9/V10 in
-	//! session-handoff.md for why an application-scoped QShortcut was chosen over an
-	//! eventFilter on the GL widget.
-	void onSpaceShortcutActivated();
 	//! R11a/V27: application-wide Ctrl+Z (confirmed unused elsewhere in qCC/libs, see
-	//! session-handoff.md V27 -- free to bind, no shortcut collision to avoid). Same
-	//! focus/visibility guards as onSpaceShortcutActivated(); additionally checks
+	//! session-handoff.md V27 -- free to bind, no shortcut collision to avoid). Guards against
+	//! firing while a spinbox/table/line-edit has keyboard focus; additionally checks
 	//! m_undoButton->isEnabled() (set via setUndoEnabled()) so the shortcut and the button
 	//! always agree on whether Undo is currently possible.
 	void onUndoShortcutActivated();
@@ -150,7 +137,6 @@ private:
 	QCheckBox* m_trimAllCheck;
 	QPushButton* m_computeButton;
 	QPushButton* m_updateCornersButton;
-	QPushButton* m_pickPairButton;
 	QPushButton* m_pickTrimButton;
 	QPushButton* m_closeCornerButton;
 	QPushButton* m_undoButton;
