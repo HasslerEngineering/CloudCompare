@@ -2466,9 +2466,17 @@ void qPlaneRelations::stopInteractiveMode()
 	m_interactiveWindow = nullptr;
 	m_interactiveModeActive = false;
 
-	// R9e: "Hide point clouds" is scoped to the interactive mode -- restore whatever it
-	// hid on any mode exit (Keep/ESC-stage-2/dialog close), not just an explicit uncheck.
-	restoreObstructingClouds();
+	// R11l/B24 (revises R9e): "Hide point clouds" is bound ONLY to the checkbox itself and to
+	// the dialog closing (onDialogClosingWhileActive(), which does its own explicit
+	// restoreObstructingClouds()/restorePlanarCandidates() independent of this function) --
+	// NEITHER a tool/mode switch NOR stopping the interactive mode altogether (this function is
+	// exactly what implements both) touches it anymore. Previously this unconditionally called
+	// restoreObstructingClouds() + unchecked the box on every call, including the "switch mode"
+	// callers below (stopInteractiveMode() then immediately startInteractiveMode() again) --
+	// which meant clouds reappeared and had to be re-hidden by hand on every single mode switch
+	// (B24). `m_hiddenCloudsPreviousVisibility` (see hideObstructingClouds()/
+	// restoreObstructingClouds()) is deliberately mode-independent state already; simply not
+	// touching it here is the whole fix.
 
 	const InteractiveGesture endedGesture = m_gesture;
 	m_gesture = InteractiveGesture::PickPair;
@@ -2482,7 +2490,6 @@ void qPlaneRelations::stopInteractiveMode()
 		m_dialog->setPickPairActive(false);
 		m_dialog->setPickTrimActive(false);
 		m_dialog->setCloseCornerActive(false);
-		m_dialog->setHidePointCloudsChecked(false);
 		QString endedMessage = tr("Pick Pair mode ended.");
 		if (endedGesture == InteractiveGesture::PickTrim)
 		{
