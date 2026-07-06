@@ -1070,10 +1070,12 @@ namespace RelationEngine
 		CCVector3d n = normal;
 		n.normalize();
 
-		// R11i (B21): a constraint is a promise already made (an earlier real trim) -- if the
-		// corner point itself doesn't satisfy it, the corner lies behind/outside that prior cut
-		// and expanding to include it would silently undo the earlier trim. Refuse atomically,
-		// before touching the polygon at all.
+		// R11k (design revised, replaces R11i's atomic refusal): split constraints into those
+		// `point` respects (still clipped against below, exactly as R11i did) and those it
+		// violates (overridden -- excluded from the clip, reported back so the caller can build
+		// a status message/console line and strip them from the resulting facet's own chain).
+		std::vector<TrimConstraint> respectedConstraints;
+		respectedConstraints.reserve(constraints.size());
 		for (const TrimConstraint& c : constraints)
 		{
 			const double cNorm = c.normal.norm();
@@ -1083,8 +1085,11 @@ namespace RelationEngine
 			}
 			if ((c.normal.dot(point) - c.d) / cNorm < -kExtensionEpsilon)
 			{
-				result.status = ExpandStatus::CornerBehindPriorTrim;
-				return result;
+				result.overriddenConstraints.push_back(c);
+			}
+			else
+			{
+				respectedConstraints.push_back(c);
 			}
 		}
 
@@ -1116,10 +1121,11 @@ namespace RelationEngine
 
 		std::vector<Vec2> hull = convexHull2D(hullInput);
 
-		// R11i (B21): clip the expanded hull back against every prior constraint, restricted to
-		// THIS plane -- hull(polygon + point) alone can reach across a constraint's line on the
-		// side AWAY from `point` (nothing in the hull construction itself prevents that).
-		for (const TrimConstraint& c : constraints)
+		// R11i (B21) / R11k: clip the expanded hull back against every RESPECTED prior constraint
+		// (overridden ones already excluded above), restricted to THIS plane -- hull(polygon +
+		// point) alone can reach across a constraint's line on the side AWAY from `point`
+		// (nothing in the hull construction itself prevents that).
+		for (const TrimConstraint& c : respectedConstraints)
 		{
 			if (hull.size() < 3)
 			{

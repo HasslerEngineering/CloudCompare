@@ -161,10 +161,16 @@ private:
 	//! new facet's metadata as `chain(sourceEntity) + appliedConstraints` (same accumulation
 	//! pattern as TrimSourceChain, R11d) so a later Close Corner run on this facet knows every
 	//! cut it has ever survived, not just the ones from this one call.
+	//! R11k: `overriddenConstraints` (default empty) are entries -- from either
+	//! `chain(sourceEntity)` or `appliedConstraints` -- that performCloseCorner() overrode for
+	//! this operation (expandConvexPolygonToPoint()'s own ExpandToPointResult::
+	//! overriddenConstraints). Stripped from the final metadata: an overridden constraint must
+	//! not haunt the next operation on this facet as a ghost gate.
 	ccHObject* createTrimmedFacetEntity(ccHObject* sourceEntity, const PlanarSurface& sourceSurface,
 	                                    const std::vector<CCVector3d>& polygon, ccHObject* cutterEntity,
 	                                    const CCVector3d& keepPoint,
-	                                    const std::vector<TrimConstraint>& appliedConstraints = {});
+	                                    const std::vector<TrimConstraint>& appliedConstraints = {},
+	                                    const std::vector<TrimConstraint>& overriddenConstraints = {});
 	//! R10b/R11e: the existing edge under `root` (its direct children plus its Interactive
 	//! subfolder) whose SourceA/BUniqueID metadata matches the PAIR IDENTITY of
 	//! {entityA, entityB}, if any -- nullptr otherwise. R11e/B18-Rest: pair identity is

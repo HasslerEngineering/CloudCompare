@@ -155,23 +155,39 @@ struct TrimConstraint
 	double d = 0.0;
 };
 
-//! R11i (B21): outcome of expandConvexPolygonToPoint().
+//! R11i (B21) / R11k (design revised): outcome of expandConvexPolygonToPoint(). Always
+//! Success now -- see R11k's doc comment on ExpandToPointResult for why the earlier
+//! CornerBehindPriorTrim refusal was removed. Kept as an enum (rather than dropping the field
+//! outright) so a future, different refusal reason has a slot to land in without another
+//! signature change.
 enum class ExpandStatus
 {
 	//! `polygon` is valid.
-	Success,
-	//! `point` itself violates at least one of the given `constraints` (lies outside that
-	//! prior trim's kept half-space, beyond tolerance) -- expanding to include it would
-	//! silently undo an earlier, already-confirmed trim. Refused, no result.
-	CornerBehindPriorTrim
+	Success
 };
 
 //! R11i (B21): result of expandConvexPolygonToPoint(). `polygon` is only meaningful when
-//! `status == ExpandStatus::Success`.
+//! `status == ExpandStatus::Success` (currently the only possible status, see ExpandStatus).
+//!
+//! R11k (design revised, P3 from the R11f-R11i acceptance round): the original R11i rule --
+//! "a prior real trim is a promise; if `point` violates it, refuse the whole expansion
+//! atomically" -- is replaced by an explicit user decision: Close Corner OVERRIDES a violated
+//! prior trim instead of refusing. A constraint `point` violates (beyond tolerance) is simply
+//! left out of the clip -- never rejected -- and recorded in `overriddenConstraints` (oldest
+//! first, same order as `constraints`) purely for the caller to build a status message /
+//! console log line and to STRIP those entries from the constraint chain it persists onto the
+//! resulting facet (an overridden constraint must not haunt the next operation on that facet as
+//! a ghost gate). Every constraint `point` does NOT violate is still clipped against, exactly as
+//! in R11i -- this only removes the atomic refusal, not the "don't silently regrow past a
+//! *respected* constraint" protection.
 struct ExpandToPointResult
 {
 	ExpandStatus status = ExpandStatus::Success;
 	std::vector<CCVector3d> polygon;
+	//! R11k: the subset of the input `constraints` that `point` violated and that were
+	//! therefore excluded from the clip (and must be excluded from the resulting facet's own
+	//! constraint chain too). Empty when nothing was overridden.
+	std::vector<TrimConstraint> overriddenConstraints;
 };
 
 //! R11j (B21-Rest): outcome of applyTrimConstraints().
@@ -285,13 +301,17 @@ namespace RelationEngine
 	//! Close Corner's chained trims, with the corner point itself.
 	//!
 	//! R11i (B21): `constraints` (default empty, backward compatible) are every real trim cut
-	//! previously applied to this polygon's facet (see TrimConstraint's doc comment). First
-	//! gates `point` itself against every constraint (ExpandStatus::CornerBehindPriorTrim if it
-	//! fails any); on success, the expanded hull is additionally clipped (Sutherland-Hodgman,
-	//! restricted to this plane) against every constraint -- without this, hull(polygon + point)
-	//! alone can reach back across a constraint's line on the side AWAY from `point`, silently
-	//! re-adding area an earlier trim removed (B21's "Fläche in Bereichen hinzugefügt, die zuvor
-	//! bereits weggetrimmt waren").
+	//! previously applied to this polygon's facet (see TrimConstraint's doc comment). The
+	//! expanded hull is clipped (Sutherland-Hodgman, restricted to this plane) against every
+	//! constraint `point` does NOT violate -- without this, hull(polygon + point) alone can
+	//! reach back across a constraint's line on the side AWAY from `point`, silently re-adding
+	//! area an earlier trim removed (B21's "Fläche in Bereichen hinzugefügt, die zuvor bereits
+	//! weggetrimmt waren").
+	//!
+	//! R11k (design revised): a constraint `point` DOES violate is no longer a refusal reason --
+	//! it is simply excluded from the clip and reported back via
+	//! ExpandToPointResult::overriddenConstraints (see that field's own doc comment for the
+	//! rationale). `status` is therefore always ExpandStatus::Success.
 	ExpandToPointResult expandConvexPolygonToPoint(const std::vector<CCVector3d>& polygon,
 	                                               const CCVector3d& normal, double d,
 	                                               const CCVector3d& point,

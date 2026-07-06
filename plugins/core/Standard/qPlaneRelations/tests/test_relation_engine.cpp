@@ -1514,79 +1514,57 @@ TEST_CASE(RelationEngine_ExpandConvexPolygonToPoint_PointAlreadyInside_Unchanged
 	      "point already on the boundary: area must stay the same");
 }
 
-// --- R11i (B21): expandConvexPolygonToPoint() respects prior real trims --------------------
+// --- R11i (B21) / R11k (design revised): expandConvexPolygonToPoint() and prior real trims -
 
-// V33: reproduces B21 -- surface A is FIRST trimmed against a fourth, uninvolved plane D (a
-// genuine crossing cut, keeping the half AWAY from the eventual corner), THEN goes through the
-// normal Close-Corner chain (trim vs B, vs C) and expandConvexPolygonToPoint() toward `corner`.
-// Without the D constraint, expandConvexPolygonToPoint() has no idea D's cut ever happened --
-// `corner` itself lies on the discarded (near) side of D, so hull(polygon + corner) reaches
-// straight back across D's line, silently re-adding area D's trim removed (exactly the B21
-// symptom: "Fläche in Bereichen hinzugefügt, die zuvor bereits weggetrimmt waren"). Test bleibt
-// dauerhaft: it documents the point-level gate (ExpandStatus::CornerBehindPriorTrim) that R11i
-// adds for exactly this case.
-TEST_CASE(RelationEngine_ExpandConvexPolygonToPoint_V33_CornerBehindPriorTrim_Refused)
+// V38: replaces the old V33 ("CornerBehindPriorTrim refused") expectation -- R11k revises the
+// design so Close Corner OVERRIDES a violated prior trim instead of refusing. Fixture: a floor
+// square, and a corner point P far outside it. D is a stand-in for an earlier real trim's
+// constraint that P violates (P lies "behind" it) -- must now be OVERRIDDEN (reported back, not
+// refused). E is a second constraint P DOES respect -- must still be clipped against, exactly as
+// R11i always did; E deliberately conflicts with part of the ORIGINAL floor polygon too (not just
+// the P-ward expansion), so the test actually exercises the clip rather than trivially passing.
+TEST_CASE(RelationEngine_ExpandConvexPolygonToPoint_V38_OverridesViolatedPriorTrim_StillClipsRespected)
 {
-	PlanarSurface planeA;
-	planeA.normal = CCVector3d(1, 0.3, 0.2);
-	planeA.normal.normalize();
-	planeA.d = 2.0;
-	PlanarSurface planeB;
-	planeB.normal = CCVector3d(-0.2, 1, 0.4);
-	planeB.normal.normalize();
-	planeB.d = 1.5;
-	PlanarSurface planeC;
-	planeC.normal = CCVector3d(0.1, -0.3, 1);
-	planeC.normal.normalize();
-	planeC.d = 3.0;
+	const PlanarSurface floor = makeFloor(); // x,y in [-2,2], z=0, normal (0,0,1)
+	const CCVector3d corner(5, 0, 0);        // far outside the floor square
 
-	CCVector3d corner;
-	CHECK(RelationEngine::computeThreePlaneCorner(planeA, planeB, planeC, corner), "corner must be found");
+	// D: keep x <= -1 -- `corner` (x=5) violates this by a wide margin.
+	const TrimConstraint constraintD{ CCVector3d(-1, 0, 0), 1.0 };
+	CHECK(constraintD.normal.dot(corner) - constraintD.d < 0.0, "sanity: corner must violate D");
 
-	const PlanarSurface surfaceA = smallSurfaceFarFrom(planeA.normal, planeA.d, corner, planeB.normal, planeC.normal, "A");
-	const CCVector3d center = centroidOf(surfaceA.boundary);
+	// E: keep y <= 1 -- `corner` (y=0) respects this, but the floor's own y in (1,2] strip does
+	// not (proves clipping isn't a no-op).
+	const TrimConstraint constraintE{ CCVector3d(0, -1, 0), -1.0 };
+	CHECK(constraintE.normal.dot(corner) - constraintE.d >= 0.0, "sanity: corner must respect E");
+	CHECK(constraintE.normal.dot(CCVector3d(2, 2, 0)) - constraintE.d < 0.0, "sanity: floor's own far corner (2,2,0) violates E");
 
-	// D: a fourth, uninvolved plane whose line cuts surfaceA's ORIGINAL small polygon exactly
-	// in half, along the same direction surfaceA was offset from `corner` -- keeping the half
-	// AWAY from `corner` (i.e. `corner` itself lies on the DISCARDED side, by construction).
-	const CCVector3d offsetDirA = perpendicularDirectionAwayFrom(planeA.normal, planeB.normal, planeC.normal);
-	PlanarSurface planeD;
-	planeD.normal = offsetDirA; // already unit and in planeA's own plane (perpendicular to planeA.normal)
-	planeD.d = offsetDirA.dot(center); // passes exactly through surfaceA's own center -- a real crossing cut
-	// Click/keep point strictly on the KEPT (away-from-corner) side -- not exactly ON D's line
-	// (which passes through `center` itself, an AmbiguousSide case), but still well within the
-	// small 0.3-half-width square for the later chained B/C trims.
-	const CCVector3d keepA = center + offsetDirA * 0.15;
-	const TrimResult trimD = RelationEngine::trimConvexPolygon(surfaceA, planeD, keepA, defaultParams());
-	CHECK(trimD.status == TrimStatus::Success, "D must be a genuine crossing cut of surfaceA's small polygon");
-	CHECK(!polygonBoundaryContainsPoint(trimD.polygon, corner), "sanity: corner must not already be on the D-trimmed polygon");
+	// R11k: D alone -- must be overridden (not refused), corner must be included.
+	const ExpandToPointResult withD = RelationEngine::expandConvexPolygonToPoint(floor.boundary, floor.normal, floor.d, corner, { constraintD });
+	CHECK(withD.status == ExpandStatus::Success, "R11k: a violated constraint must no longer refuse");
+	CHECK(withD.overriddenConstraints.size() == 1, "D must be reported as overridden, got " << withD.overriddenConstraints.size());
+	if (withD.overriddenConstraints.size() == 1)
+	{
+		CHECK(approxVec(withD.overriddenConstraints[0].normal, constraintD.normal) && approx(withD.overriddenConstraints[0].d, constraintD.d),
+		      "overridden entry must be exactly D");
+	}
+	CHECK(polygonBoundaryContainsPoint(withD.polygon, corner), "corner must now be included -- D no longer blocks it");
 
-	// The D-derived TrimConstraint, exactly as performTrim()/performCloseCorner() would store
-	// it (keep-oriented: offsetDirA.dot(p) >= planeD.d keeps the far-from-corner half).
-	const TrimConstraint constraintD{ planeD.normal, planeD.d };
-	// Sanity: `corner` itself violates this constraint (it's on the discarded, near side) --
-	// this is exactly what must trigger the refusal below.
-	CHECK(constraintD.normal.dot(corner) - constraintD.d < 0.0, "sanity: corner must lie on D's discarded side");
-
-	// Close-Corner's normal chain, applied to the ALREADY-D-trimmed polygon (not the original).
-	PlanarSurface dTrimmedA;
-	dTrimmedA.normal = surfaceA.normal;
-	dTrimmedA.d = surfaceA.d;
-	dTrimmedA.boundary = trimD.polygon;
-	const TrimResult trimA = closeCornerChainedTrim(dTrimmedA, keepA, planeB, planeC);
-	CHECK(trimA.status == TrimStatus::Success, "the chained B/C trims on top of the D-trimmed polygon must still succeed");
-
-	// B21 reproduction: WITHOUT the D constraint, expansion toward `corner` succeeds and grows
-	// straight back across D's line (unaware D's cut ever happened).
-	const ExpandToPointResult withoutConstraint = RelationEngine::expandConvexPolygonToPoint(trimA.polygon, planeA.normal, planeA.d, corner);
-	CHECK(withoutConstraint.status == ExpandStatus::Success, "B21 repro: without the constraint, expansion succeeds and silently regrows past D");
-	CHECK(polygonBoundaryContainsPoint(withoutConstraint.polygon, corner), "B21 repro: the regrown polygon reaches all the way to the (D-discarded-side) corner");
-
-	// R11i fix: WITH the D constraint passed in, expansion is refused atomically -- `corner`
-	// itself is behind a prior real trim.
-	const ExpandToPointResult withConstraint = RelationEngine::expandConvexPolygonToPoint(trimA.polygon, planeA.normal, planeA.d, corner, { constraintD });
-	CHECK(withConstraint.status == ExpandStatus::CornerBehindPriorTrim, "R11i fix: corner behind D's prior trim must be refused");
-	CHECK(withConstraint.polygon.empty(), "refused expansion must not populate a (misleading) result polygon");
+	// D + E together: D still overridden (same as above), but E -- respected by `corner` -- must
+	// still clip the result. The floor's own far corner (2,2,0) must be gone (E cuts it off), and
+	// every surviving vertex must respect E.
+	const ExpandToPointResult withBoth = RelationEngine::expandConvexPolygonToPoint(floor.boundary, floor.normal, floor.d, corner, { constraintD, constraintE });
+	CHECK(withBoth.status == ExpandStatus::Success, "must still succeed with both constraints given");
+	CHECK(withBoth.overriddenConstraints.size() == 1, "only D (not E) must be overridden, got " << withBoth.overriddenConstraints.size());
+	CHECK(polygonBoundaryContainsPoint(withBoth.polygon, corner), "corner must still be included (D overridden)");
+	CHECK(!polygonContainsPointNear(withBoth.polygon, CCVector3d(2, 2, 0)), "E must clip away the floor's own far corner (2,2,0)");
+	for (const CCVector3d& p : withBoth.polygon)
+	{
+		CHECK(constraintE.normal.dot(p) - constraintE.d >= -kTolerance, "every surviving vertex must respect the RESPECTED constraint E");
+	}
+	CHECK(isConvexPolygon(withBoth.polygon, floor.normal), "result must stay convex");
+	CHECK(polygonArea(withBoth.polygon, floor.normal) < polygonArea(withD.polygon, floor.normal) - kTolerance,
+	      "E must actually remove area compared to the D-only result, got " << polygonArea(withBoth.polygon, floor.normal)
+	          << " vs " << polygonArea(withD.polygon, floor.normal));
 }
 
 // A constraint that `point` (and the whole polygon) already satisfies must not change the

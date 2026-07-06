@@ -793,7 +793,8 @@ ccPointCloud* qPlaneRelations::createCornerEntity(const CornerPoint& corner, con
 ccHObject* qPlaneRelations::createTrimmedFacetEntity(ccHObject* sourceEntity, const PlanarSurface& sourceSurface,
                                                      const std::vector<CCVector3d>& polygon, ccHObject* cutterEntity,
                                                      const CCVector3d& keepPoint,
-                                                     const std::vector<TrimConstraint>& appliedConstraints)
+                                                     const std::vector<TrimConstraint>& appliedConstraints,
+                                                     const std::vector<TrimConstraint>& overriddenConstraints)
 {
 	if (!sourceEntity || !cutterEntity || polygon.size() < 3)
 	{
@@ -860,6 +861,24 @@ ccHObject* qPlaneRelations::createTrimmedFacetEntity(ccHObject* sourceEntity, co
 	// accumulation pattern as trimSourceChain above.
 	std::vector<TrimConstraint> trimConstraints = PlanarEntityAdapter::readTrimConstraints(sourceEntity);
 	trimConstraints.insert(trimConstraints.end(), appliedConstraints.begin(), appliedConstraints.end());
+
+	// R11k: strip every entry this operation overrode (from either source) -- an overridden
+	// constraint must not persist as a ghost gate on the new facet.
+	if (!overriddenConstraints.empty())
+	{
+		std::vector<TrimConstraint> filtered;
+		filtered.reserve(trimConstraints.size());
+		for (const TrimConstraint& c : trimConstraints)
+		{
+			const bool wasOverridden = std::any_of(overriddenConstraints.begin(), overriddenConstraints.end(),
+			                                       [&c](const TrimConstraint& o) { return isSamePlaneConstraint(c, o.normal, o.d); });
+			if (!wasOverridden)
+			{
+				filtered.push_back(c);
+			}
+		}
+		trimConstraints = std::move(filtered);
+	}
 
 	QVariantMap metadata;
 	metadata[kMetaSchemaVersion] = kPlaneRelationsMetadataSchemaVersion;
@@ -3256,52 +3275,46 @@ void qPlaneRelations::performCloseCorner(const CornerAnchor& first, const Corner
 	// fall short of actually touching `corner`. expandConvexPolygonToPoint() closes that gap
 	// (a no-op if the trim already reached the corner, e.g. the "Trim all off" Dachsparren case
 	// where surface 1/2 already meet AT the untouched surface 3's plane).
-	// R11i/B21: gated/clipped against every real trim constraint the surface has ever survived
-	// (its own prior history plus this run's own two chained trims) -- refuses atomically if
-	// `corner` itself lies behind one of them (B21: "Fläche in Bereichen hinzugefügt, die zuvor
-	// bereits weggetrimmt waren").
+	// R11k (design revised from R11i/B21): gated/clipped against every real trim constraint the
+	// surface has ever survived (its own prior history plus this run's own two chained trims) --
+	// a constraint `corner` violates is no longer a refusal reason, it is OVERRIDDEN (see
+	// expandConvexPolygonToPoint()'s own doc comment) and reported below.
 	const ExpandToPointResult expanded1 = RelationEngine::expandConvexPolygonToPoint(trim1.polygon, surface1.normal, surface1.d, corner, allConstraintsFor(first.entity, newConstraints1));
-	if (expanded1.status != ExpandStatus::Success)
-	{
-		if (m_dialog)
-		{
-			m_dialog->setStatusMessage(tr("Close Corner: the corner lies behind a prior trim of '%1'. No change made.").arg(first.entity->getName()));
-		}
-		return;
-	}
 	const ExpandToPointResult expanded2 = RelationEngine::expandConvexPolygonToPoint(trim2.polygon, surface2.normal, surface2.d, corner, allConstraintsFor(second.entity, newConstraints2));
-	if (expanded2.status != ExpandStatus::Success)
-	{
-		if (m_dialog)
-		{
-			m_dialog->setStatusMessage(tr("Close Corner: the corner lies behind a prior trim of '%1'. No change made.").arg(second.entity->getName()));
-		}
-		return;
-	}
 	ExpandToPointResult expanded3;
 	if (trimAll)
 	{
 		expanded3 = RelationEngine::expandConvexPolygonToPoint(trim3.polygon, surface3.normal, surface3.d, corner, allConstraintsFor(third.entity, newConstraints3));
-		if (expanded3.status != ExpandStatus::Success)
-		{
-			if (m_dialog)
-			{
-				m_dialog->setStatusMessage(tr("Close Corner: the corner lies behind a prior trim of '%1'. No change made.").arg(third.entity->getName()));
-			}
-			return;
-		}
 	}
 	const std::vector<CCVector3d>& polygon1 = expanded1.polygon;
 	const std::vector<CCVector3d>& polygon2 = expanded2.polygon;
 	const std::vector<CCVector3d>& polygon3 = expanded3.polygon;
 
+	// R11k: how many prior trims got overridden overall, for the status/console line -- the
+	// message doesn't need to attribute WHICH surface, just that Close Corner overrode something
+	// the user should be aware of.
+	const size_t overriddenCount = expanded1.overriddenConstraints.size() + expanded2.overriddenConstraints.size()
+	                              + (trimAll ? expanded3.overriddenConstraints.size() : 0);
+	if (overriddenCount > 0 && m_app)
+	{
+		const QString overrideMessage = tr("[qPlaneRelations] Close Corner: %1 earlier trim(s) overridden while closing '%2'/'%3'/'%4'.")
+		                                     .arg(overriddenCount)
+		                                     .arg(first.entity->getName(), second.entity->getName(), third.entity->getName());
+		m_app->dispToConsole(overrideMessage, ccMainAppInterface::STD_CONSOLE_MESSAGE);
+	}
+
 	// Umsetzungspunkt 3c: result facets -- exactly Pick & Trim's own helper (ccFacet::Create()
 	// + ensureFacetPolygonMesh() + display propagation + sibling placement + provenance
-	// metadata), reused as-is.
-	ccHObject* newFirst = createTrimmedFacetEntity(first.entity, surface1, polygon1, second.entity, toCCVector3d(first.point3D), newConstraints1);
-	ccHObject* newSecond = createTrimmedFacetEntity(second.entity, surface2, polygon2, first.entity, toCCVector3d(second.point3D), newConstraints2);
+	// metadata), reused as-is. R11k: overridden constraints are stripped from each new facet's
+	// own chain (createTrimmedFacetEntity()'s `overriddenConstraints` param) so they don't haunt
+	// a later operation on it as a ghost gate.
+	ccHObject* newFirst = createTrimmedFacetEntity(first.entity, surface1, polygon1, second.entity, toCCVector3d(first.point3D),
+	                                               newConstraints1, expanded1.overriddenConstraints);
+	ccHObject* newSecond = createTrimmedFacetEntity(second.entity, surface2, polygon2, first.entity, toCCVector3d(second.point3D),
+	                                                newConstraints2, expanded2.overriddenConstraints);
 	ccHObject* newThird = trimAll
-	    ? createTrimmedFacetEntity(third.entity, surface3, polygon3, first.entity, toCCVector3d(third.point3D), newConstraints3)
+	    ? createTrimmedFacetEntity(third.entity, surface3, polygon3, first.entity, toCCVector3d(third.point3D),
+	                              newConstraints3, expanded3.overriddenConstraints)
 	    : nullptr;
 	if (!newFirst || !newSecond || (trimAll && !newThird))
 	{
@@ -3429,6 +3442,10 @@ void qPlaneRelations::performCloseCorner(const CornerAnchor& first, const Corner
 			message += tr("/'%1'").arg(newThird->getName());
 		}
 		message += tr(" trimmed, %1 corner(s).").arg(cornerCount);
+		if (overriddenCount > 0)
+		{
+			message += tr(" %1 earlier trim(s) overridden.").arg(overriddenCount);
+		}
 		m_dialog->setStatusMessage(message);
 	}
 }
