@@ -6,10 +6,28 @@ fuer neue Agenten. Repo-Regeln stehen in `AGENTS.md`; fachliche Wahrheit/Backlog
 
 ## Aktueller Stand
 
-R11f, R11i, R11h, R11g **und jetzt auch R11j, R11k, R11m, R11l** sind umgesetzt. Build und
-Engine-Tests zuletzt gruen: `qPlaneRelations` Release-Target gebaut, `qPlaneRelationsTests.exe`
-53/53 gruen (V37/V38 neu, V33 durch V38 ersetzt), `cmake --install` erfolgreich. Manuelle
-qCC-Abnahme P1-P5 unten ist offen -- kein neuer Code-Task beginnen, bis Johannes zurueckmeldet.
+R11f, R11i, R11h, R11g, R11j, R11k, R11m, R11l sind umgesetzt. Build und Engine-Tests zuletzt
+gruen: `qPlaneRelations` Release-Target gebaut, `qPlaneRelationsTests.exe` 53/53 gruen,
+`cmake --install` erfolgreich.
+
+**Abnahmeergebnis P1-P5 (R11j/R11k/R11m/R11l-Runde): VOLLSTAENDIG BESTANDEN.** Alle Pruefpunkte
+positiv, insbesondere das Rundlauf-Szenario (P1) konvergiert wie erwartet. Damit ist R11 komplett
+abgeschlossen, keine offenen Befunde aus dieser Runde.
+
+### Design-Entscheidungen fuer die naechste Runde (R12, von Johannes getroffen)
+
+1. **Pick Pair entfaellt ersatzlos** (Button + Gestenmodus) -- Pick & Trim und Close Corner
+   decken den Nutzen ab. -> **R12a**.
+2. **Space-Shortcut entfaellt ERSATZLOS**, kein Rebind -- bei zwei gleichwertigen Modi (Pick &
+   Trim, Close Corner) ist ein einzelner Toggle mehrdeutig. -> **R12a**.
+3. **Ergebnistabelle einklappbar, Default eingeklappt**; Compute Relations/Update Corners/
+   Parameter bleiben sichtbar. -> **R12b**.
+4. **Trim-Checkboxen fest bei den Buttons** (kein separater Bereich). -> **R12b**.
+5. **Stippling-Optik bleibt** (kein Opaque-facets-Umbau jetzt); "Opaque facets" bleibt Backlog,
+   Wiedervorlage-Trigger: DXF-Export oder Kunden-Screenshots verlangen es.
+
+Neue Tasks R12a/R12b/R12c geplant, Reihenfolge verbindlich R12a -> R12b -> R12c; R12c bei
+Kontextbudget-Knappheit abtrennbar.
 
 **Abnahmeergebnis P1-P6 (R11f-R11i-Runde, vorherige Runde):** P1, P4, P5, P6 **bestanden**. P2
 und P3 mit Befund (siehe unten) -- daraus R11j/R11k/R11m/R11l geschnitten, alle vier jetzt
@@ -67,29 +85,22 @@ Trims" (bewusste Nutzerentscheidung) -> Fix-Task **R11k**.
 6. **P6 Regression -- BESTANDEN:** Close-Corner-Standardfall mit `Trim all` an, Dachsparren-Fall
    mit `Trim all` aus, Pick Pair, beide Hide-Checkboxen, Space-Toggle, ESC-Leiter.
 
-## Wichtigste offene Abnahme (R11j/R11k/R11m/R11l -- NEU, diese Runde)
+## Vorherige Abnahme (bestanden, R11j/R11k/R11m/R11l-Runde -- Referenz)
 
-Vorher alle laufenden `CloudCompare.exe`-Instanzen schliessen und sicherstellen, dass die
-installierte Version R11j+R11k+R11m+R11l enthaelt (`cmake --install` in dieser Session bereits
-erfolgreich durchgelaufen).
-
-1. **P1 (KRITISCHSTER PUNKT, R11j):** Das Rundlauf-Szenario der letzten Abnahme exakt
-   wiederholen -- Close Corner OHNE `Trim all` auf die Referenzflaeche, danach reihum normale
-   Trims. Erwartet: kein Zurueckwachsen, die Sequenz konvergiert, jeder Trim macht die Szene
-   monoton "richtiger".
-2. **P2 (R11k):** Getrimmtes Facet erneut trimmen, dann Close Corner mit diesem Facet -> Facet
-   waechst zur Ecke ZU, Statuszeile UND CC-Konsolen-Log melden ueberstimmte Trims. Beide Varianten
-   aus der letzten Abnahme (P2/P3 der Referenz oben) muessen jetzt funktionieren.
-3. **P3 (R11m):** Nach mehreren Trims enden alle Kanten an den aktuellen Facet-Grenzen; keine
-   Linien fuehren ueber getrimmte Bereiche hinaus. Facet so trimmen, dass ein Kontakt ganz
-   verschwindet -> Kante verschwindet aus dem Tree (nicht nur versteckt).
-4. **P4 (R11l):** "Hide point clouds" aktivieren, dann Pick & Trim <-> Close Corner wechseln,
-   Gesten per ESC abbrechen, Trims ausfuehren -> Wolken bleiben durchgehend ausgeblendet; erst
-   Dialog-Schliessen stellt sie wieder her.
-5. **P5 (Regression, WICHTIG wegen R11m-Undo-Integration):** komplette Undo/Redo-Kette aus der
-   letzten P4-Abnahme wiederholen, jetzt mit Kanten-Schrumpfung/-Loeschung in der Kette -> exakter
-   Vorzustand nach Undo, korrekte Rueckkehr nach Redo, keine Wiedergaenger. Dazu Standard-
-   Raumecke, Dachsparren-Fall (`Trim all` aus), Space-Toggle, ESC-Leiter.
+1. **P1 (KRITISCHSTER PUNKT, R11j) -- BESTANDEN:** Rundlauf-Szenario -- Close Corner OHNE
+   `Trim all` auf die Referenzflaeche, danach reihum normale Trims. Kein Zurueckwachsen, die
+   Sequenz konvergiert.
+2. **P2 (R11k) -- BESTANDEN:** Getrimmtes Facet erneut trimmen, dann Close Corner mit diesem
+   Facet -> Facet waechst zur Ecke zu, Statuszeile UND CC-Konsolen-Log meldeten ueberstimmte
+   Trims.
+3. **P3 (R11m) -- BESTANDEN:** Nach mehreren Trims enden alle Kanten an den aktuellen
+   Facet-Grenzen; ein vollstaendig verschwundener Kontakt liess die Kante aus dem Tree
+   verschwinden (nicht nur versteckt).
+4. **P4 (R11l) -- BESTANDEN:** "Hide point clouds" aktiviert, Pick & Trim <-> Close Corner
+   gewechselt, Gesten per ESC abgebrochen, Trims ausgefuehrt -> Wolken blieben durchgehend
+   ausgeblendet; erst Dialog-Schliessen stellte sie wieder her.
+5. **P5 (Regression) -- BESTANDEN:** komplette Undo/Redo-Kette inkl. Kanten-Schrumpfung/-Loeschung,
+   Standard-Raumecke, Dachsparren-Fall, Space-Toggle, ESC-Leiter -- alles exakt.
 
 ## Implementierter Funktionsumfang
 
