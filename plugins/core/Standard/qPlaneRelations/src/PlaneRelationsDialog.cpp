@@ -88,6 +88,13 @@ PlaneRelationsDialog::PlaneRelationsDialog(QWidget* parent)
 	m_trimBothCheck->setChecked(true);
 	// R11b: "Trim all" default ON, same rationale as "Trim both".
 	m_trimAllCheck->setChecked(true);
+	// R11f/V32 (B20): deliberately NO `toggled` connection on m_trimBothCheck/m_trimAllCheck --
+	// both are read on demand at gesture-resolve time only (trimBothSides()/trimAllSurfaces()),
+	// never cached. Toggling either mid-gesture is therefore always safe: it changes nothing
+	// about the in-progress anchor/highlight/overlay state, only which value gets read once the
+	// gesture resolves. (B20's crash report -- toggle "Trim both" between the two Pick & Trim
+	// clicks -- is NOT reproducible via this checkbox's own signal path; see qPlaneRelations.cpp's
+	// isEntityAlive() for the defensive fix that was added regardless.)
 	// R11a: nothing to undo yet when the dialog first opens.
 	m_undoButton->setEnabled(false);
 

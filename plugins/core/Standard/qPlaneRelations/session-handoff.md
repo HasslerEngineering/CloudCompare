@@ -33,6 +33,59 @@ R11f → R11i → R11h → R11g gemäß Kickoff-Prompt, je ein Commit, Reihenfol
 
 ---
 
+## Eintrag 2026-07-06 — Einzeltask-Session: R11f (Absturz bei Checkbox-Toggle waehrend Geste, B20)
+
+### V32 (Code-Nachweis)
+Erschöpfende Suche (`grep -rn "trimBothCheck\|trimAllCheck"`) bestätigt: **weder
+`m_trimBothCheck` noch `m_trimAllCheck` haben eine `toggled`-Signalverbindung** --
+`PlaneRelationsDialog.cpp` erzeugt beide Checkboxen, setzt den Default-Zustand, das war's.
+Beide werden ausschließlich on-demand beim Gesten-Abschluss gelesen
+(`trimBothSides()`/`trimAllSurfaces()`, aufgerufen in `onItemPicked()`/
+`handleCloseCornerPick()`), nie zwischengespeichert. **Die Hypothese "Toggle-Handler räumt
+Gesten-Zustand ab" ist damit widerlegt** -- es gibt schlicht keinen Handler, der das könnte.
+
+Das Umschalten selbst ist also bereits by construction sicher (Umsetzungspunkt 1 der Spec
+war strukturell schon erfüllt, jetzt zusätzlich per Kommentar an der Konstruktionsstelle
+dokumentiert, damit das nicht erneut angezweifelt wird).
+
+**Der tatsächliche Absturz-Mechanismus bleibt ohne Live-Repro (Debugger/Stacktrace) nicht
+abschließend lokalisierbar** -- plausibelste Hypothese: der Fokuswechsel zur Dialog-Checkbox
+und zurück zur 3D-Ansicht ist der eigentliche Auslöser (nicht der Toggle-Wert selbst), der
+irgendeinen Zustand invalidiert, den `m_anchorEntity` danach als Raw-Pointer voraussetzt.
+`purgeEntityFromTrackedState()` (R10h/V26) nullt `m_anchorEntity` bislang ausschließlich bei
+Entfernungen, die das PLUGIN SELBST auslöst (Undo, `supersedeSource()`,
+`createOrUpdatePairEdge()`) -- jeder andere Pfad, der den Anker-Entity aus dem Baum entfernt
+(inkl. denkbarer, heute nicht bekannter Fälle), hinterließe einen dangling Pointer, der beim
+nächsten Klick-2-Dereferenzieren crasht. Nicht weiter spekuliert (Spec-Vorgabe: Code-Pfad
+lückenlos belegen statt raten) -- stattdessen die in Umsetzungspunkt 2 verlangte defensive
+Absicherung umgesetzt, die GENAU diese Klasse von Bug abfängt, unabhängig vom exakten Trigger.
+
+### Umsetzung
+Neuer Helper `qPlaneRelations::isEntityAlive(ccHObject*) const` (V28-Muster:
+`m_app->dbRootObject()->find(uid) == entity`) -- an jeder Stelle aufgerufen, die einen ÄLTEREN
+(nicht den soeben gepickten) Anker dereferenziert: `onItemPicked()`s Klick-2-Pfad (vor dem
+ersten `m_anchorEntity->...`-Zugriff) und `handleCloseCornerPick()`s Klick-3-Auflösung (für
+`first.entity`/`second.entity`, `third.entity` ist der soeben gepickte, immer gültig). Bei
+ungültigem Anker: `cancelCurrentGesture()` + Statusmeldung, kein Absturz.
+
+### Erledigt
+- **R11f:** `isEntityAlive()`, Guards in `onItemPicked()`/`handleCloseCornerPick()`,
+  dokumentierender Kommentar an den Checkbox-Konstruktionsstellen. Build grün, 48/48
+  Engine-Tests grün (Engine unberührt).
+
+### Automatisch validiert
+- `qPlaneRelations`-Release-Target grün gebaut.
+- `qPlaneRelationsTests.exe`: 48/48 grün (unverändert).
+
+### Nicht automatisch validiert
+- Manuelle qCC-Validierung von R11f steht aus -- siehe die kombinierte P1-P6-Prüfliste am
+  Ende der R11f/R11g/R11h/R11i-Session (folgt nach R11i/R11h/R11g).
+
+### Nächster Schritt
+R11i (Geometrie: Expansion respektiert frühere Trims, B21).
+
+---
+
 ## Eintrag 2026-07-06 — Batch-Session: R11c/R11d/R11e (B17/B18/B19)
 
 ### V30 (Engine-Test, B17-Reproduktion, siehe `RelationEngine_CloseCorner_ObliquePlanes_ChainedTrimAloneMissesCorner`)

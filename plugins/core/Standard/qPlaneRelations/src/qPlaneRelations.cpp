@@ -1175,6 +1175,19 @@ void qPlaneRelations::purgeEntityFromTrackedState(ccHObject* entity)
 	}
 }
 
+bool qPlaneRelations::isEntityAlive(ccHObject* entity) const
+{
+	if (!entity || !m_app)
+	{
+		return false;
+	}
+	ccHObject* dbRoot = m_app->dbRootObject();
+	// V28 pattern (ccHObject::find() is a recursive-from-root lookup by UniqueID) -- comparing
+	// the resolved pointer back against `entity` also catches the (practically impossible, but
+	// free to guard against) case of a NEW object having since reclaimed the same UniqueID.
+	return dbRoot && dbRoot->find(entity->getUniqueID()) == entity;
+}
+
 void qPlaneRelations::onUndoRequested()
 {
 	if (m_undoStack.empty() || m_hasAnchor || !m_app)
@@ -2404,6 +2417,19 @@ void qPlaneRelations::onItemPicked(const ccPickingListener::PickedItem& pickedIt
 		return;
 	}
 
+	// R11f/V32/B20: defensive guard, BEFORE any m_anchorEntity dereference below -- see
+	// isEntityAlive()'s doc comment for why a raw anchor pointer can (in principle, if
+	// something outside this class's own removal paths deletes it) go stale between clicks.
+	if (!isEntityAlive(m_anchorEntity))
+	{
+		if (m_dialog)
+		{
+			m_dialog->setStatusMessage(tr("%1: the anchor surface is no longer valid -- gesture cancelled.").arg(modePrefix));
+		}
+		cancelCurrentGesture();
+		return;
+	}
+
 	// An anchor is already set -- this is (an attempt at) click 2.
 	if (!validPlanar)
 	{
@@ -2579,6 +2605,18 @@ void qPlaneRelations::handleCloseCornerPick(const ccPickingListener::PickedItem&
 	const CornerAnchor first = m_cornerAnchors[0];
 	const CornerAnchor second = m_cornerAnchors[1];
 	const CornerAnchor third = m_cornerAnchors[2];
+	// R11f/V32/B20: same defensive guard as the two-click modes -- `first`/`second` were
+	// picked at earlier clicks (`third` is the just-picked entity, always valid, see
+	// isEntityAlive()'s doc comment).
+	if (!isEntityAlive(first.entity) || !isEntityAlive(second.entity))
+	{
+		if (m_dialog)
+		{
+			m_dialog->setStatusMessage(tr("Close Corner: an earlier-picked surface is no longer valid -- gesture cancelled."));
+		}
+		cancelCurrentGesture();
+		return;
+	}
 	const bool trimAll = m_dialog && m_dialog->trimAllSurfaces();
 	performCloseCorner(first, second, third, trimAll);
 	cancelCurrentGesture();

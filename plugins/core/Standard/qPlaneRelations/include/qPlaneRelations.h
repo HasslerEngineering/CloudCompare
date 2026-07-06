@@ -336,6 +336,16 @@ private:
 	//! anchor/corner-anchor state. Without this, a later restore/highlight call would
 	//! dereference a dangling pointer.
 	void purgeEntityFromTrackedState(ccHObject* entity);
+	//! R11f/V32/B20: whether `entity` is still a live member of the DB tree (found under
+	//! `m_app->dbRootObject()` by pointer AND UniqueID) -- `m_anchorEntity`/`CornerAnchor::
+	//! entity` are raw pointers with no lifetime tracking beyond `purgeEntityFromTrackedState()`
+	//! (which only runs on removals THIS plugin itself performs); anything else that removes an
+	//! anchored entity out from under an in-progress gesture (manual DB-tree deletion, a future
+	//! code path this class doesn't yet know about) would otherwise leave a dangling pointer
+	//! that crashes on the next click-2/click-3 dereference. Called defensively at every gesture-
+	//! resolve point that dereferences a previously-picked anchor, never at pick time itself
+	//! (the just-picked entity came straight from the picking hub, always valid).
+	bool isEntityAlive(ccHObject* entity) const;
 
 	//! R11a: LIFO stack of reversible interactive actions. Unbounded depth (entries are a
 	//! handful of unsigned ints each) -- cleared on dialog close (onDialogClosingWhileActive()).
