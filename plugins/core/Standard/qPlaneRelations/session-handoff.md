@@ -50,6 +50,12 @@ Umgesetzt, je ein Commit:
   zusaetzlich mit "[qPlaneRelations] "-Praefix ins CC-Konsolen-Log; rein informative
   Zustandsanzeigen (Modus gestartet/beendet, Klick-Fuehrung waehrend laufender Geste) bleiben
   aussen vor.
+- **R12b-Ergaenzung/B26** (`80b74e5e`): vor der R12b-Abnahme nachgetragen -- Statuszeile darf
+  die Dialogbreite nie treiben. `m_statusLabel` bekommt horizontale SizePolicy `Ignored`, Text
+  wird bei Ueberlaenge per `QFontMetrics::elidedText()` (`ElideMiddle`) auf die aktuelle
+  Label-Breite gekuerzt, volle Meldung als Tooltip; `resizeEvent()` elidiert bei jeder
+  Dialoggroessenaenderung neu. Zusammen mit dem R12c-Konsolen-Log geht keine Information
+  verloren.
 
 **Abnahmeergebnis P1-P6 (R11f-R11i-Runde, vorherige Runde):** P1, P4, P5, P6 **bestanden**. P2
 und P3 mit Befund (siehe unten) -- daraus R11j/R11k/R11m/R11l geschnitten, alle vier jetzt
@@ -115,6 +121,10 @@ installierte Version R12a+R12b+R12c enthaelt.
 1. **P1 (R12b, wichtigster Punkt):** Dialog oeffnen -> schmales Panel, Tabelle eingeklappt; Tabelle
    aus-/einklappen -> Dialog waechst/schrumpft korrekt; alle vier Gruppen (Interactive/Display/
    History/Automatic) klar erkennbar; Spinboxen schmal.
+   **5. Statuszeile (B26):** Die Statuszeile darf die Dialogbreite NIEMALS treiben. Pruefpunkt:
+   Trim mit absichtlich lang benannter Flaeche (Name >100 Zeichen) durchfuehren -> Dialogbreite
+   bleibt konstant, Statuszeile elidiert (ElideMiddle), Tooltip auf der Statuszeile zeigt die
+   volle Meldung, dieselbe volle Meldung erscheint zusaetzlich im CC-Konsolen-Log (R12c).
 2. **P2 (R12a):** Kein Pick-Pair-Button; Space hat KEINE Wirkung mehr (weder im Dialog noch in der
    3D-Ansicht); Pick & Trim und Close Corner starten/arbeiten wie bisher; ESC-Leiter unveraendert
    (Stage 1 Geste, Stage 2 Modus).
