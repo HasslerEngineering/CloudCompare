@@ -1238,6 +1238,103 @@ Ketten-Trim: F1 wird wiederhergestellt, F2 ist weg.
 **Akzeptanz:** qCC: 3× Close Corner auf derselben Ecke → genau drei Kanten, Kanten enden
 in P. Undo einer Corner-Operation → keine verwaisten Eckpunkte.
 
+### R11f — Absturz: Checkbox-Toggle während laufender Geste (B20)
+**Verifikation zuerst (V32, Befund ins Handoff):** Absturz-Mechanismus am Code nachweisen.
+Kandidaten (nicht abschließend): Der "Trim both"-Toggle-Handler (bzw. ein damit verbundener
+Slot) räumt Gesten-Zustand ab oder startet den Modus neu (`stopInteractiveMode()`/
+`cancelCurrentGesture()`/Highlight-Clear), während `m_hasAnchor` gesetzt bleibt → dangling
+`m_anchorEntity` / doppelte Freigabe beim zweiten Klick; oder `updateUndoButtonState()`-
+Verkettung; oder Signal-Doppel-Connect. Wenn möglich per Debug-Build/Stacktrace oder
+gezieltem Logging reproduzieren; mindestens aber den Code-Pfad lückenlos belegen.
+
+**Umsetzung:**
+1. Das Umschalten von "Trim both" (und "Trim all" bei Close Corner) WÄHREND einer laufenden
+   Geste ist erlaubt und sicher: Es ändert ausschließlich das beim Gesten-Abschluss gelesene
+   Flag, fasst keinen Anker-/Highlight-/Overlay-Zustand an.
+2. Defensiv: `onItemPicked()`s Abschlusspfade prüfen `m_anchorEntity` vor Benutzung auf
+   Gültigkeit (`find()` über UID oder Null-/Baum-Check gemäß V32-Befund) — kontrollierter
+   Abbruch der Geste mit Statusmeldung statt Absturz, falls der Anker je ungültig wird.
+
+**Akzeptanz:** qCC: Anker setzen → Checkbox mehrfach umschalten → zweite Fläche picken: Trim
+läuft korrekt mit dem ZULETZT eingestellten Flag-Wert, kein Absturz. Gleiches für Close
+Corner mit "Trim all" nach Klick 1 und nach Klick 2.
+
+### R11i — Geometrie: Expansion respektiert frühere Trims (B21)
+**Verifikation zuerst:**
+- V33 (Engine-Test, VOR dem Fix, muss B21 reproduzieren): Polygon zuerst an einer vierten,
+  unbeteiligten Ebene trimmen (Fall a, kreuzend), DANN Close-Corner-Sequenz (zwei verkettete
+  Trims + `expandConvexPolygonToPoint`) mit einem P, das so liegt, dass die Hülle über die
+  alte vierte Schnittlinie zurückwächst → nachweisen, dass Ergebnisfläche jenseits der alten
+  Linie liegt (= B21 reproduziert). Test bleibt dauerhaft.
+- V34: Kanten-Seite — nachweisen, ob `createOrUpdatePairEdge()`s Segment-Vereinigung
+  (Altkante + neues Kontaktsegment + P) über P hinaus in die Gegenrichtung spannen kann
+  (Parameter-min/max auf der Linie, wenn die Altkante auf der anderen Seite von P liegt oder
+  aus einem früheren, weiter entfernten Kontakt stammt) — Befund mit konkretem Zahlenbeispiel.
+
+**Umsetzung:**
+1. Neue Facet-Metadaten: Liste der angewendeten Schnitt-Constraints (je Trim: Ebenengleichung
+   + Behalten-Seite; Arbeitsname `PlaneRelations.TrimConstraints`). Fortschreibung analog
+   `TrimSourceChain`: `constraints(neu) = constraints(vorgänger) + [aktueller Schnitt]`.
+   `performTrim()` UND `performCloseCorner()` schreiben sie; `PlanarEntityAdapter` liest sie
+   (Alt-Facets ohne das Feld: leere Liste, dokumentieren).
+2. `expandConvexPolygonToPoint()` erhält die Constraint-Liste: Ergebnis = Hülle(Polygon + P),
+   anschließend gegen jede gespeicherte Behalten-Halbebene geclippt (Sutherland-Hodgman-
+   Baustein aus R10a). Liegt P selbst außerhalb eines Constraints (Toleranz): Status
+   "CornerBehindPriorTrim" → `performCloseCorner()` bricht atomar ab, Statusmeldung nennt die
+   betroffene Fläche. (Frühere Trims sind Zusagen — die Ecke darf sie nicht rückgängig
+   machen; der Nutzer kann per Undo die alten Trims aufheben, wenn er die Ecke doch will.)
+3. Kanten-Fix gemäß V34: Das Kantensegment eines Paares endet hart in P, wenn P auf der
+   Linie liegt (P als Klammer-Endpunkt, nicht als bloßer weiterer min/max-Kandidat);
+   Altsegment-Anteile JENSEITS von P werden nicht übernommen, außer die Altkante lag
+   vollständig jenseits — dann unverändert lassen + Statushinweis (nicht stillschweigend
+   kürzen; Befund dokumentieren, falls dieser Fall konstruierbar ist).
+4. Engine-Tests: V33-Szenario respektiert jetzt die alte Schnittlinie; P-hinter-Constraint →
+   sauberer Abbruchstatus; Kanten-Segment-Fall aus V34.
+
+**Akzeptanz:** Tests grün (Bestand + neue). qCC: Fläche trimmen, dann Ecke mit dieser Fläche
+schließen → kein Zurückwachsen über den alten Schnitt; keine überflüssigen/überlangen Kanten
+(Kanten enden im Eckpunkt).
+
+### R11h — Undo-Rückstände (B23) + Redo
+**Verifikation zuerst:**
+- V35: Das P4-Szenario reproduzieren (Corner/Trim-Folge, dann Undo-Kette) und exakt
+  nachweisen, WELCHE Objekte übrig bleiben bzw. sich vermehren und aus welchem Code-Pfad sie
+  stammen (Kandidaten: `restoreDeletedFacet()` erzeugt Wiedergänger, deren spätere
+  Einträge/Referenzen nicht bereinigt werden; Corner-Undo entfernt per Snapshot
+  wiederhergestellte, aber inzwischen ersetzte Generationen nicht; `supersededSourceUids`-
+  Restore macht Quellen sichtbar, obwohl eine neuere Generation existiert). Befund VOR dem
+  Fix ins Handoff.
+
+**Umsetzung:**
+1. Fix gemäß V35 — Ziel-Invariante: Nach einem Undo entspricht der DB-Tree-Zustand
+   (Sichtbarkeit, Anzahl der Facets je Seed-Ursprung, Superseded-Tags) EXAKT dem Zustand vor
+   der rückgängig gemachten Aktion. Engine-nah nicht testbar → manueller Prüfpunkt.
+2. Redo: zweiter Stack (LIFO). Undo verschiebt den ausgeführten Eintrag inkl. aller nötigen
+   Schnappschüsse (erzeugte Entities: Geometrie+Metadaten; aktualisierte Kanten: Vorher/
+   Nachher; gelöschte Zwischen-Facets) auf den Redo-Stack; Redo wendet die Aktion daraus
+   wieder an (ohne Neuberechnung, rein aus Schnappschüssen) und schiebt sie zurück auf den
+   Undo-Stack. Jede NEUE interaktive Aktion leert den Redo-Stack (Standard-Semantik).
+   UID-Wechsel bei Wiederherstellung: alle Stack-Einträge, die betroffene UIDs referenzieren,
+   werden beim Wechsel nachgezogen (oder Einträge referenzieren Snapshots statt UIDs --
+   Entscheidung dokumentieren). Absturzfreiheit hat Vorrang vor Perfektion: nicht auflösbare
+   Einträge überspringen + Statusmeldung (R11a-Muster).
+3. Shortcut: V36 — prüfen, ob Ctrl+Y frei ist (Muster V27). Falls belegt: nur Button. Button
+   "Redo", enabled nur bei nicht-leerem Redo-Stack und ohne laufende Geste.
+
+**Akzeptanz:** P4-Szenario aus der letzten Abnahme: nach kompletter Undo-Kette keine
+Wiedergänger/Duplikate im Tree. Trim → Undo → Redo → Undo: Endzustand jeweils exakt korrekt.
+Neue Aktion nach Undo leert den Redo-Stack (Redo-Button disabled).
+
+### R11g — Namen: maximal ein "(trimmed)" (B22)
+**Umsetzung:**
+1. Basisnamen-Normalisierung beim Erzeugen jedes Trim-/Corner-Facets: alle vorhandenen
+   " (trimmed)"-Suffixe des Quellnamens entfernen, dann genau einmal anhängen. "Seed 1 Plane
+   (trimmed)" bleibt über beliebig viele Generationen "Seed 1 Plane (trimmed)".
+2. Undo-/Redo-Schnappschüsse speichern Namen wie vorgefunden (Alt-Namen mit Mehrfach-Suffix
+   bleiben bei Wiederherstellung unverändert -- keine Migration).
+
+**Akzeptanz:** 5× hintereinander trimmen → Name trägt genau ein "(trimmed)".
+
 ### Backlog
 - "Opaque facets"-Option (Facets ohne Stippling/Transparenz rendern) — kosmetisch,
   kein Blocker (Beobachtung aus der R10d-Abnahme).

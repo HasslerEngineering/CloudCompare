@@ -7,6 +7,32 @@ Befunde-Abschnitte sind das wichtigste Signal für die Planungsebene.
 
 ---
 
+## Eintrag 2026-07-06 — Abnahmeergebnis R11c/R11d/R11e (Johannes) + Befunde B20-B23, Kickoff R11f/R11g/R11h/R11i
+
+### Abnahmeergebnis R11c/R11d/R11e-Prüfliste (Johannes)
+P1, P2, P3, P5, P6 bestanden. P4 (Undo-Kette) mit Befund -- siehe B23.
+
+### Vier neue Befunde
+
+**B20 (Absturz, kritisch):** Pick & Trim, erste Fläche gepickt, dann "Trim both"-Checkbox
+umgeschaltet, dann zweite Fläche gepickt → CloudCompare stürzt ab. Siehe R11f unten.
+
+**B21 (Geometrie):** Close Corner erzeugt gelegentlich überflüssige Linien/Kanten;
+Kanten-/Flächen-Verlängerung wächst gelegentlich in die Gegenrichtung und fügt Fläche in
+Bereichen hinzu, die zuvor bereits weggetrimmt waren. Siehe R11i unten.
+
+**B22 (Namen):** Facet-Namen akkumulieren "(trimmed)"-Suffixe (Screenshot: bis zu 9×) --
+gewünscht: maximal EIN "(trimmed)". Siehe R11g unten.
+
+**B23 (aus P4):** Nach Undo wachsen im DB-Tree Elemente desselben Seed-Ursprungs an --
+getrimmte Flächen scheinen weiterzuexistieren. Zusätzlich gewünscht: Redo (Ctrl+Y). Siehe
+R11h unten.
+
+### Nächster Schritt
+R11f → R11i → R11h → R11g gemäß Kickoff-Prompt, je ein Commit, Reihenfolge verbindlich.
+
+---
+
 ## Eintrag 2026-07-06 — Batch-Session: R11c/R11d/R11e (B17/B18/B19)
 
 ### V30 (Engine-Test, B17-Reproduktion, siehe `RelationEngine_CloseCorner_ObliquePlanes_ChainedTrimAloneMissesCorner`)
