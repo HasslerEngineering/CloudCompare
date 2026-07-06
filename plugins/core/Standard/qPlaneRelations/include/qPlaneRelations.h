@@ -374,21 +374,51 @@ private:
 	//! findExistingEdgeForPair()) -- OR, if one already does, REPLACES it: snapshots its
 	//! current geometry+metadata into `undoEntry.updatedEdgeSnapshots`, deletes it
 	//! (purgeEntityFromTrackedState() then removeFromDB()), and creates a new edge whose
-	//! geometry is the union of the OLD edge's own segment and `contactCandidates` (never
-	//! shortens) and whose SourceA/BUniqueID metadata is raised to `entityA`/`entityB`'s
-	//! CURRENT UIDs (prevents ever-growing redirect chains -- the edge always points directly
-	//! at whichever facet currently carries the geometry). Either way the new/only edge's UID
-	//! is appended to `undoEntry.createdEntityUids`.
+	//! SourceA/BUniqueID metadata is raised to `entityA`/`entityB`'s CURRENT UIDs (prevents
+	//! ever-growing redirect chains -- the edge always points directly at whichever facet
+	//! currently carries the geometry). Either way the new/only edge's UID is appended to
+	//! `undoEntry.createdEntityUids`.
+	//! R11m (B25): the new geometry is `contactCandidates` alone (this call's own, CURRENT
+	//! contact segment) -- no longer unioned with the OLD edge's own (possibly stale, wider)
+	//! segment. That union was B25's root cause: it made every pair edge grow-only forever, even
+	//! once the underlying facet had since been trimmed smaller by a later, unrelated operation.
 	//! R11i (B21/V34): `hardClampPoint`, when given (Close Corner's own corner point, never set
 	//! by performTrim()), is a HARD boundary on this pair's line rather than one more min/max
 	//! candidate -- an old edge segment that reaches past it (on its own side) is clamped there
 	//! instead of silently extending the new segment beyond it; if the whole old segment lies
 	//! beyond it, it is left untouched entirely (status message, no replacement) rather than
 	//! shortened. See createOrUpdatePairEdge()'s own body comment for a concrete example.
-	void createOrUpdatePairEdge(ccHObject* root, ccHObject* interactiveGroup, ccHObject* entityA,
-	                           const PlanarSurface& surfaceA, ccHObject* entityB, const PlanarSurface& surfaceB,
-	                           std::vector<CCVector3d> contactCandidates, const RelationParams& params,
-	                           UndoEntry& undoEntry, const CCVector3d* hardClampPoint = nullptr);
+	//! R11m: returns the pair's edge as it stands after the call -- the freshly (re)created one,
+	//! the untouched existing one (skipReplacementEntirely case), or nullptr if none exists
+	//! (deleted-only, or nothing to create). Callers use this to exclude the pair they just
+	//! handled explicitly from maintainAffectedEdges()'s own sweep.
+	ccPolyline* createOrUpdatePairEdge(ccHObject* root, ccHObject* interactiveGroup, ccHObject* entityA,
+	                                  const PlanarSurface& surfaceA, ccHObject* entityB, const PlanarSurface& surfaceB,
+	                                  std::vector<CCVector3d> contactCandidates, const RelationParams& params,
+	                                  UndoEntry& undoEntry, const CCVector3d* hardClampPoint = nullptr);
+	//! R11m (B25): re-derives every OTHER "InteractiveEdge" under `root` (root's own direct
+	//! children plus its Interactive subfolder) whose lineage touches `commonParent`'s subtree,
+	//! from CURRENT geometry -- catches a pair edge whose own facet was shrunk by an operation
+	//! that didn't directly touch THIS pair (so createOrUpdatePairEdge() never revisited it).
+	//! `skipEdgeUids` excludes the edge(s) the CALLER already just (re)created explicitly this
+	//! same run (re-deriving them again here would be redundant, not wrong). For each remaining
+	//! candidate: resolves both sides' CURRENT live entity (PlanarEntityAdapter::collect() +
+	//! collectSupersessionRedirects() over `commonParent`, same mechanism
+	//! rebuildCornersFromExistingEdges() uses) -- unresolvable on either side (item 3: a
+	//! non-facet-lineage interactive edge, e.g. a plain Pick Pair edge between two never-
+	//! retrimmed sources) leaves the edge untouched. Resolvable: recomputes the pair's real
+	//! contact via RelationEngine::computePairRelation() on the two CURRENT PlanarSurfaces (the
+	//! strict, gated M1 clip -- deliberately not the forced/union semantics
+	//! createOrUpdatePairEdge() itself uses for a freshly-clicked trim, since there's no user
+	//! click to anchor a "confirmed contact" story here; the current real geometry is the only
+	//! available truth). No real contact left: the edge is DELETED (snapshotted for undo first),
+	//! never merely hidden (B25/projectPlan.md invariant). Real contact still exists: the edge is
+	//! replaced with the recomputed segment, same UpdatedEdgeSnapshot/createdEntityUids undo
+	//! coverage as createOrUpdatePairEdge().
+	//! Returns how many other edges were refreshed (rebuilt or deleted) -- purely informational,
+	//! callers may fold it into their own final status message.
+	int maintainAffectedEdges(ccHObject* root, ccHObject* commonParent, const std::vector<unsigned>& skipEdgeUids,
+	                         const RelationParams& params, UndoEntry& undoEntry);
 	//! R11e: recreates a replaced contact edge from `snapshot` (new ccPolyline, new UniqueID --
 	//! same reasoning/consequences as restoreDeletedFacet()), reattached under the DB-tree
 	//! object with UniqueID `snapshot.parentUid` if it still exists, else under the DB root.

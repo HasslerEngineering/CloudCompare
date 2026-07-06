@@ -1085,14 +1085,14 @@ ccPolyline* qPlaneRelations::findExistingEdgeForPair(ccHObject* root, ccHObject*
 	return groupFindPair(findInteractiveGroup(root));
 }
 
-void qPlaneRelations::createOrUpdatePairEdge(ccHObject* root, ccHObject* interactiveGroup, ccHObject* entityA,
-                                             const PlanarSurface& surfaceA, ccHObject* entityB, const PlanarSurface& surfaceB,
-                                             std::vector<CCVector3d> contactCandidates, const RelationParams& params,
-                                             UndoEntry& undoEntry, const CCVector3d* hardClampPoint)
+ccPolyline* qPlaneRelations::createOrUpdatePairEdge(ccHObject* root, ccHObject* interactiveGroup, ccHObject* entityA,
+                                                    const PlanarSurface& surfaceA, ccHObject* entityB, const PlanarSurface& surfaceB,
+                                                    std::vector<CCVector3d> contactCandidates, const RelationParams& params,
+                                                    UndoEntry& undoEntry, const CCVector3d* hardClampPoint)
 {
 	if (!entityA || !entityB || !interactiveGroup)
 	{
-		return;
+		return nullptr;
 	}
 
 	ccPolyline* existingEdge = findExistingEdgeForPair(root, entityA, entityB);
@@ -1175,7 +1175,7 @@ void qPlaneRelations::createOrUpdatePairEdge(ccHObject* root, ccHObject* interac
 			m_dialog->setStatusMessage(tr("Close Corner: existing edge for '%1'/'%2' lies entirely beyond the corner -- left unchanged.")
 			                                .arg(entityA->getName(), entityB->getName()));
 		}
-		return;
+		return existingEdge;
 	}
 
 	// R11e/B18-Rest: an existing edge for this pair (any generation, see
@@ -1198,15 +1198,19 @@ void qPlaneRelations::createOrUpdatePairEdge(ccHObject* root, ccHObject* interac
 		}
 	}
 
-	if (!hardClampPoint && haveOldSegment)
-	{
-		contactCandidates.push_back(oldStart);
-		contactCandidates.push_back(oldEnd);
-	}
-
+	// R11m/B25: NO union with the old edge's own endpoints here (removed -- previously present
+	// for the non-hardClamp path, R11e's original behaviour). That fallback is exactly what made
+	// edges grow-only forever: once a facet was trimmed smaller by an UNRELATED later operation,
+	// its pair edge (only ever touched again by a re-trim of THIS SAME pair) kept re-absorbing
+	// its own stale, wider endpoints on every subsequent update instead of shrinking to match.
+	// `contactCandidates` is already exactly the CURRENT operation's own fresh contact segment(s)
+	// on this pair's line (see performTrim()/performCloseCorner()'s own callers) -- that is the
+	// whole of "current geometry" this function has any business using. Edges belonging to OTHER
+	// pairs affected only indirectly (their own facet shrank via a trim that didn't touch THIS
+	// pair) are handled separately by maintainAffectedEdges().
 	if (contactCandidates.empty())
 	{
-		return;
+		return nullptr;
 	}
 	const std::pair<CCVector3d, CCVector3d> segment = unionSegmentOnLine(contactCandidates);
 
@@ -1242,6 +1246,7 @@ void qPlaneRelations::createOrUpdatePairEdge(ccHObject* root, ccHObject* interac
 		interactiveGroup->addChild(edge);
 		undoEntry.createdEntityUids.push_back(edge->getUniqueID());
 	}
+	return edge;
 }
 
 bool qPlaneRelations::buildEdgeSnapshot(ccPolyline* edge, UpdatedEdgeSnapshot& outSnapshot) const
@@ -1961,6 +1966,107 @@ void qPlaneRelations::collectResolvedEdgeRelations(ccHObject* group,
 			skippedEdgeNames->push_back(edge->getName());
 		}
 	}
+}
+
+int qPlaneRelations::maintainAffectedEdges(ccHObject* root, ccHObject* commonParent, const std::vector<unsigned>& skipEdgeUids,
+                                           const RelationParams& params, UndoEntry& undoEntry)
+{
+	if (!root || !commonParent || !m_app)
+	{
+		return 0;
+	}
+
+	// Same resolution mechanism rebuildCornersFromExistingEdges() uses for corners: `collected`
+	// is every currently-live planar surface under `commonParent`, `supersessionRedirects` maps
+	// every historical (superseded) UID -- including whole chains -- to whichever facet
+	// currently carries that geometry.
+	const ccHObject::Container selection = { commonParent };
+	const std::vector<PlanarEntityAdapter::CollectedEntity> collected = PlanarEntityAdapter::collect(selection);
+	const std::unordered_map<unsigned, unsigned> supersessionRedirects = PlanarEntityAdapter::collectSupersessionRedirects(selection);
+
+	std::vector<ccPolyline*> candidates;
+	auto gather = [&](ccHObject* group) {
+		if (!group)
+		{
+			return;
+		}
+		for (unsigned i = 0; i < group->getChildrenNumber(); ++i)
+		{
+			ccHObject* child = group->getChild(i);
+			if (!child || !child->isKindOf(CC_TYPES::POLY_LINE))
+			{
+				continue;
+			}
+			if (child->getMetaData(kMetaSource).toString() != QString(kSourceInteractive))
+			{
+				continue; // R11m item 3: only Pick & Trim/Close Corner's own facet-lineage edges
+			}
+			if (!child->hasMetaData(kMetaSourceAUniqueId) || !child->hasMetaData(kMetaSourceBUniqueId))
+			{
+				continue;
+			}
+			if (std::find(skipEdgeUids.begin(), skipEdgeUids.end(), child->getUniqueID()) != skipEdgeUids.end())
+			{
+				continue; // already freshly (re)created by this same run's own createOrUpdatePairEdge() call
+			}
+			candidates.push_back(static_cast<ccPolyline*>(child));
+		}
+	};
+	gather(root);
+	gather(findInteractiveGroup(root));
+
+	int skippedUnresolvable = 0;
+	int maintainedCount = 0;
+	for (ccPolyline* edge : candidates)
+	{
+		const unsigned uidA = edge->getMetaData(kMetaSourceAUniqueId).toUInt();
+		const unsigned uidB = edge->getMetaData(kMetaSourceBUniqueId).toUInt();
+		const int indexA = resolveUniqueIdWithRedirects(uidA, collected, supersessionRedirects);
+		const int indexB = resolveUniqueIdWithRedirects(uidB, collected, supersessionRedirects);
+		if (indexA < 0 || indexB < 0 || indexA == indexB)
+		{
+			// Item 3: unresolvable facet lineage (or a source outside `commonParent`'s subtree
+			// entirely) -- leave this edge untouched, no assumption about what it means.
+			++skippedUnresolvable;
+			continue;
+		}
+
+		const PlanarEntityAdapter::CollectedEntity& sideA = collected[indexA];
+		const PlanarEntityAdapter::CollectedEntity& sideB = collected[indexB];
+
+		// Strict/gated M1 contact (RelationEngine::computePairRelation()), not the forced/union
+		// semantics createOrUpdatePairEdge() itself uses -- there is no fresh user click to
+		// anchor a "confirmed contact, span the gap" story for a pair neither side of this
+		// operation directly clicked on; the current real geometry is the only available truth,
+		// and it must never claim contact beyond what still genuinely exists (B25's core
+		// invariant: edges end at the current facet boundaries).
+		const PlaneRelation relation = RelationEngine::computePairRelation(sideA.surface, sideB.surface, params);
+
+		UpdatedEdgeSnapshot snapshot;
+		if (buildEdgeSnapshot(edge, snapshot))
+		{
+			undoEntry.updatedEdgeSnapshots.push_back(std::move(snapshot));
+		}
+		purgeEntityFromTrackedState(edge);
+		m_app->removeFromDB(edge, true);
+
+		if (!relation.hasEdge)
+		{
+			continue; // no real contact left -- deleted, not recreated (never merely hidden)
+		}
+
+		ccHObject* group = findInteractiveGroup(root);
+		ccPolyline* rebuilt = createEdgeEntity(relation, sideA.entity, sideB.entity, true);
+		if (rebuilt)
+		{
+			(group ? group : root)->addChild(rebuilt);
+			undoEntry.createdEntityUids.push_back(rebuilt->getUniqueID());
+			++maintainedCount;
+		}
+	}
+
+	(void)skippedUnresolvable; // diagnostic only -- item 3 says "leave untouched", not "report"
+	return maintainedCount;
 }
 
 int qPlaneRelations::rebuildCornersFromExistingEdges(ccHObject* root,
@@ -3386,8 +3492,15 @@ void qPlaneRelations::performCloseCorner(const CornerAnchor& first, const Corner
 	// an old edge segment from before this run can never silently pull the result past it.
 	// Pair (1,2): both sides always trimmed -- contact segment is the union of both trims'
 	// contact points (same pattern as performTrim()'s "Trim both" contact edge).
-	createOrUpdatePairEdge(root, interactiveGroup, newFirst, surface1, newSecond, surface2,
-	                       { trim1.contactStart, trim1.contactEnd, trim2.contactStart, trim2.contactEnd }, params, undoEntry, &corner);
+	std::vector<unsigned> touchedEdgeUids;
+	auto trackEdge = [&](ccPolyline* edge) {
+		if (edge)
+		{
+			touchedEdgeUids.push_back(edge->getUniqueID());
+		}
+	};
+	trackEdge(createOrUpdatePairEdge(root, interactiveGroup, newFirst, surface1, newSecond, surface2,
+	                                 { trim1.contactStart, trim1.contactEnd, trim2.contactStart, trim2.contactEnd }, params, undoEntry, &corner));
 	// Pairs (1,3) and (2,3): with "Trim all" on, both sides contributed a contact segment
 	// (union, symmetric to pair (1,2)); with "Trim all" off, only the trimmed side (1 or 2)
 	// has one -- surface 3 itself wasn't trimmed, so its own contact segment doesn't exist
@@ -3399,7 +3512,7 @@ void qPlaneRelations::performCloseCorner(const CornerAnchor& first, const Corner
 			candidates.push_back(trim3.contactStart);
 			candidates.push_back(trim3.contactEnd);
 		}
-		createOrUpdatePairEdge(root, interactiveGroup, newFirst, surface1, effectiveThird, surface3, candidates, params, undoEntry, &corner);
+		trackEdge(createOrUpdatePairEdge(root, interactiveGroup, newFirst, surface1, effectiveThird, surface3, candidates, params, undoEntry, &corner));
 	}
 	{
 		std::vector<CCVector3d> candidates = { trim2.contactStart, trim2.contactEnd };
@@ -3408,8 +3521,13 @@ void qPlaneRelations::performCloseCorner(const CornerAnchor& first, const Corner
 			candidates.push_back(trim3.contactStart);
 			candidates.push_back(trim3.contactEnd);
 		}
-		createOrUpdatePairEdge(root, interactiveGroup, newSecond, surface2, effectiveThird, surface3, candidates, params, undoEntry, &corner);
+		trackEdge(createOrUpdatePairEdge(root, interactiveGroup, newSecond, surface2, effectiveThird, surface3, candidates, params, undoEntry, &corner));
 	}
+
+	// R11m/B25: this Close Corner shrank/replaced first/second(/third) -- any OTHER pair edge
+	// whose lineage points to one of the OLD (now-superseded) entities must be re-derived from
+	// current geometry too (the three calls above only ever touch these three specific pairs).
+	const int maintainedCount = maintainAffectedEdges(root, commonParent, touchedEdgeUids, params, undoEntry);
 
 	// Umsetzungspunkt 3e: corner point via the existing corner stage (same core
 	// rebuildCornersFromExistingEdges() "Update Corners" uses) -- Source="auto",
@@ -3445,6 +3563,10 @@ void qPlaneRelations::performCloseCorner(const CornerAnchor& first, const Corner
 		if (overriddenCount > 0)
 		{
 			message += tr(" %1 earlier trim(s) overridden.").arg(overriddenCount);
+		}
+		if (maintainedCount > 0)
+		{
+			message += tr(" %1 other edge(s) refreshed.").arg(maintainedCount);
 		}
 		m_dialog->setStatusMessage(message);
 	}
@@ -3657,17 +3779,28 @@ void qPlaneRelations::performTrim(ccHObject* targetEntity, const CCVector3& targ
 	}
 
 	// R11e/B18-Rest: creates the pair's contact edge if none exists yet (lineage-aware), else
-	// REPLACES the existing one, extended to the union of its own segment and this trim's
-	// contact points -- never a duplicate edge for the same underlying pair across re-trims.
+	// REPLACES it with THIS trim's own current contact segment (R11m/B25: no longer unioned with
+	// the old edge's stale endpoints) -- never a duplicate edge for the same underlying pair
+	// across re-trims.
 	// R11j/B21-Rest (item 4): if no contact with the cutting plane survives the constraint
 	// re-clip on EITHER side, skip edge creation/update entirely rather than feeding a
 	// meaningless (or empty) contact segment in -- a status hint covers this for the user.
 	ccHObject* interactiveGroup = findOrCreateInteractiveGroup(root);
+	std::vector<unsigned> touchedEdgeUids;
 	if (anyContactSurvives)
 	{
-		createOrUpdatePairEdge(root, interactiveGroup, newTarget, targetSurface, cutterForEdge, cutterSurface,
-		                       contactCandidates, params, undoEntry);
+		if (ccPolyline* touchedEdge = createOrUpdatePairEdge(root, interactiveGroup, newTarget, targetSurface, cutterForEdge, cutterSurface,
+		                                                     contactCandidates, params, undoEntry))
+		{
+			touchedEdgeUids.push_back(touchedEdge->getUniqueID());
+		}
 	}
+
+	// R11m/B25: this trim shrank/replaced newTarget (and newCutter, if trimBoth) -- any OTHER
+	// pair edge whose lineage points to the OLD (now-superseded) entity/entities must be
+	// re-derived from current geometry too (it was never revisited by the call above, since that
+	// only touches the (target,cutter) pair itself).
+	const int maintainedCount = maintainAffectedEdges(root, commonParent, touchedEdgeUids, params, undoEntry);
 
 	// R11a (B15): one undo entry per completed trim -- the created facet(s) are removed on
 	// undo, the superseded/deleted source(s) and the pair's contact edge (already recorded
@@ -3693,6 +3826,10 @@ void qPlaneRelations::performTrim(ccHObject* targetEntity, const CCVector3& targ
 		}
 		message += anyContactSurvives ? tr(", contact edge in place.")
 		                              : tr(", but no contact with the cutting plane survives earlier trims -- no edge.");
+		if (maintainedCount > 0)
+		{
+			message += tr(" %1 other edge(s) refreshed.").arg(maintainedCount);
+		}
 		m_dialog->setStatusMessage(message);
 	}
 }
