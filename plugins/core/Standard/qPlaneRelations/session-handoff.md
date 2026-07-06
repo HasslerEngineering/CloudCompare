@@ -250,6 +250,69 @@ R11g (Namens-Suffix, B22) -- letzter offener Task dieser Kickoff-Reihe.
 
 ---
 
+## Eintrag 2026-07-06 — Einzeltask-Session (Fortsetzung): R11g (Namens-Suffix max. 1x, B22)
+
+### Umsetzung
+Neuer Helper `stripTrimmedSuffix()` (Anonymous Namespace, `qPlaneRelations.cpp`): entfernt
+wiederholt jedes trailing " (trimmed)"-Suffix. `createTrimmedFacetEntity()` ruft ihn auf dem
+Quellnamen auf, BEVOR genau ein Suffix neu angehängt wird -- "Seed 1 Plane (trimmed)" bleibt
+über beliebig viele Generationen "Seed 1 Plane (trimmed)" statt sich zu
+"... (trimmed) (trimmed) (trimmed)..." aufzustapeln. Undo-/Redo-Schnappschüsse (R11h,
+`DeletedSourceSnapshot`/`UpdatedEdgeSnapshot`) speichern den Namen weiterhin wörtlich wie
+vorgefunden -- keine Migration von Alt-Namen mit Mehrfach-Suffix.
+
+### Erledigt
+- **R11g:** `stripTrimmedSuffix()` + Anwendung in `createTrimmedFacetEntity()`. Build grün,
+  50/50 Engine-Tests grün (Engine unberührt).
+
+### Automatisch validiert
+- `qPlaneRelations`-Release-Target grün gebaut.
+- `qPlaneRelationsTests.exe`: 50/50 grün (unverändert).
+- `cmake --install` erfolgreich.
+
+### Nicht automatisch validiert
+- Manuelle qCC-Validierung von R11g steht aus -- siehe Prüfliste P1-P6 unten (Punkt P5).
+
+### Kombinierte manuelle qCC-Prüfliste für Johannes (R11f + R11g + R11h + R11i)
+
+Vorher: alle laufenden `CloudCompare.exe`-Instanzen schließen (bereits für den Install dieser
+Session nötig), dann `cmake --install C:\AI\CloudCompare\CloudCompare-build --config Release`
+falls noch nicht geschehen (in dieser Session bereits ausgeführt).
+
+**P1 (kritischster Punkt, R11f/B20):** Anker setzen (Pick & Trim), "Trim both" mehrfach
+umschalten, dann zweiten Klick setzen → korrekter Trim mit dem ZULETZT eingestellten
+Flag-Wert, kein Absturz. Mehrere Reihenfolgen probieren (Toggle vor/nach dem zweiten Klick),
+auch bei Close Corner mit "Trim all" nach Klick 1 und nach Klick 2.
+
+**P2 (R11i/B21):** Fläche an einer unbeteiligten Ebene trimmen, dann eine Ecke schließen, an
+der diese Fläche beteiligt ist → kein Zurückwachsen über den alten Schnitt hinaus; Kanten
+enden im Eckpunkt, keine überflüssigen/überlangen Linien.
+
+**P3 (R11i/B21):** Ecke schließen, deren Eckpunkt hinter einem früheren Trim liegt (auf der
+verworfenen Seite) → Statusmeldung, keine Szenenänderung (kein Facet/keine Kante entsteht).
+
+**P4 (R11h/B23, wichtigster Undo-Punkt):** Das P4-Szenario der letzten Abnahme wiederholen
+(Trim → Close Corner, die dieselbe Fläche wiederverwendet → Pick-Pair-Kante), dann komplette
+Undo-Kette rückwärts → keine Wiedergänger/Duplikate im DB-Tree, exakter Vorzustand. Danach
+Redo-Kette testen: Redo (Ctrl+Y oder Button) mehrfach → Aktionen kehren in der richtigen
+Reihenfolge zurück; Trim → Undo → Redo → Undo: Endzustand nach jedem Schritt exakt korrekt.
+Neue interaktive Aktion nach einem Undo → Redo-Button/Ctrl+Y wird wieder deaktiviert (Redo-Stack
+geleert).
+
+**P5 (R11g/B22):** Dieselbe Fläche 5× hintereinander (ver)trimmen → Name trägt genau EIN
+"(trimmed)"-Suffix, ein Facet im Tree (keine Stapel, siehe auch R11d/B18-Nachweis).
+
+**P6 (Regression):** Close-Corner-Standardfall (Raumecke, EIN Lauf, "Trim all" an →
+geschlossene Ecke, drei Kanten, ein Eckpunkt), Dachsparren ("Trim all" aus), Pick Pair, beide
+Hide-Checkboxen, Space-Toggle, ESC-Leiter (Stage 1: Geste abbrechen; Stage 2: Modus
+verlassen).
+
+### Nächster Schritt
+1. **Johannes führt P1-P6 durch**, meldet Befunde zurück.
+2. Bei Befunden: kleine Nachbesserungs-Tasks spezifizieren (R11j, R11k, ... je nach Umfang).
+
+---
+
 ## Eintrag 2026-07-06 — Batch-Session: R11c/R11d/R11e (B17/B18/B19)
 
 ### V30 (Engine-Test, B17-Reproduktion, siehe `RelationEngine_CloseCorner_ObliquePlanes_ChainedTrimAloneMissesCorner`)

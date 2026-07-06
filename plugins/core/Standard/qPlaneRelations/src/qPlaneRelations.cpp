@@ -123,6 +123,21 @@ namespace
 		return CCVector3d(v.x, v.y, v.z);
 	}
 
+	//! R11g/B22: strips every trailing " (trimmed)" suffix (repeated re-trims of the same
+	//! surface previously accumulated one per generation, e.g. "Seed 1 Plane (trimmed) (trimmed)
+	//! (trimmed)..." after enough re-trims) -- the caller re-appends exactly one. Undo/redo
+	//! snapshots restore names verbatim (as found, no migration) -- this only ever runs on the
+	//! NEWLY built name at creation time, see createTrimmedFacetEntity().
+	QString stripTrimmedSuffix(QString name)
+	{
+		static const QString kSuffix = QStringLiteral(" (trimmed)");
+		while (name.endsWith(kSuffix))
+		{
+			name.chop(kSuffix.length());
+		}
+		return name;
+	}
+
 	//! R11i/B21: serializes a constraint list to the QVariantList-of-QVariantList format
 	//! PlanarEntityAdapter::readTrimConstraints() expects (see kMetaTrimConstraints's own
 	//! doc comment).
@@ -683,7 +698,9 @@ ccHObject* qPlaneRelations::createTrimmedFacetEntity(ccHObject* sourceEntity, co
 	// still better to have a pickable, contour-only facet than none at all.
 	ensureFacetPolygonMesh(facet);
 
-	facet->setName(sourceEntity->getName() + QStringLiteral(" (trimmed)"));
+	// R11g/B22: normalize to exactly one "(trimmed)" suffix, however many prior generations
+	// this facet's source name already accumulated.
+	facet->setName(stripTrimmedSuffix(sourceEntity->getName()) + QStringLiteral(" (trimmed)"));
 	facet->setVisible(true);
 	facet->lockVisibility(false);
 

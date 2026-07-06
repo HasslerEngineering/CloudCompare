@@ -1,7 +1,8 @@
 # Projektplan: qPlaneRelations für CloudCompare
 
-Stand: 2026-07-06 (R11c/R11d/R11e implementiert -- Eckpunkt-Inklusion B17, Zwischen-Facets
-löschen B18, Kanten-Hygiene+Undo-Ecken B18-Rest/B19 -- build-/testgrün 48/48, manuelle
+Stand: 2026-07-06 (R11c-R11i implementiert -- Eckpunkt-Inklusion B17, Zwischen-Facets löschen
+B18, Kanten-Hygiene+Undo-Ecken B18-Rest/B19, Absturz-Absicherung B20, Constraint-respektierende
+Expansion B21, Undo-Rückstände+Redo B23, Namens-Suffix B22 -- build-/testgrün 50/50, manuelle
 qCC-Validierung P1-P6 offen, siehe session-handoff.md) · Ablageort im Repo:
 `plugins/core/Standard/qPlaneRelations/projectPlan.md`
 Übergreifende Arbeitsregeln und Build-Recipe: `AGENTS.md` im Repo-Root (gilt repo-weit).
@@ -1238,7 +1239,7 @@ Ketten-Trim: F1 wird wiederhergestellt, F2 ist weg.
 **Akzeptanz:** qCC: 3× Close Corner auf derselben Ecke → genau drei Kanten, Kanten enden
 in P. Undo einer Corner-Operation → keine verwaisten Eckpunkte.
 
-### R11f — Absturz: Checkbox-Toggle während laufender Geste (B20)
+### R11f — Absturz: Checkbox-Toggle während laufender Geste (B20) — ✅ ERLEDIGT (2026-07-06, Build gruen, 50/50 Tests gruen; manuelle qCC-Validierung offen)
 **Verifikation zuerst (V32, Befund ins Handoff):** Absturz-Mechanismus am Code nachweisen.
 Kandidaten (nicht abschließend): Der "Trim both"-Toggle-Handler (bzw. ein damit verbundener
 Slot) räumt Gesten-Zustand ab oder startet den Modus neu (`stopInteractiveMode()`/
@@ -1259,7 +1260,7 @@ gezieltem Logging reproduzieren; mindestens aber den Code-Pfad lückenlos belege
 läuft korrekt mit dem ZULETZT eingestellten Flag-Wert, kein Absturz. Gleiches für Close
 Corner mit "Trim all" nach Klick 1 und nach Klick 2.
 
-### R11i — Geometrie: Expansion respektiert frühere Trims (B21)
+### R11i — Geometrie: Expansion respektiert frühere Trims (B21) — ✅ ERLEDIGT (2026-07-06, Build gruen, 50/50 Tests gruen; manuelle qCC-Validierung offen)
 **Verifikation zuerst:**
 - V33 (Engine-Test, VOR dem Fix, muss B21 reproduzieren): Polygon zuerst an einer vierten,
   unbeteiligten Ebene trimmen (Fall a, kreuzend), DANN Close-Corner-Sequenz (zwei verkettete
@@ -1295,7 +1296,7 @@ Corner mit "Trim all" nach Klick 1 und nach Klick 2.
 schließen → kein Zurückwachsen über den alten Schnitt; keine überflüssigen/überlangen Kanten
 (Kanten enden im Eckpunkt).
 
-### R11h — Undo-Rückstände (B23) + Redo
+### R11h — Undo-Rückstände (B23) + Redo — ✅ ERLEDIGT (2026-07-06, Build gruen, 50/50 Tests gruen; manuelle qCC-Validierung offen)
 **Verifikation zuerst:**
 - V35: Das P4-Szenario reproduzieren (Corner/Trim-Folge, dann Undo-Kette) und exakt
   nachweisen, WELCHE Objekte übrig bleiben bzw. sich vermehren und aus welchem Code-Pfad sie
@@ -1325,7 +1326,7 @@ schließen → kein Zurückwachsen über den alten Schnitt; keine überflüssige
 Wiedergänger/Duplikate im Tree. Trim → Undo → Redo → Undo: Endzustand jeweils exakt korrekt.
 Neue Aktion nach Undo leert den Redo-Stack (Redo-Button disabled).
 
-### R11g — Namen: maximal ein "(trimmed)" (B22)
+### R11g — Namen: maximal ein "(trimmed)" (B22) — ✅ ERLEDIGT (2026-07-06, Build gruen, 50/50 Tests gruen; manuelle qCC-Validierung offen)
 **Umsetzung:**
 1. Basisnamen-Normalisierung beim Erzeugen jedes Trim-/Corner-Facets: alle vorhandenen
    " (trimmed)"-Suffixe des Quellnamens entfernen, dann genau einmal anhängen. "Seed 1 Plane
