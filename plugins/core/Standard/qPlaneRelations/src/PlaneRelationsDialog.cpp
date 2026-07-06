@@ -5,6 +5,7 @@
 #include <QCheckBox>
 #include <QCloseEvent>
 #include <QDoubleSpinBox>
+#include <QFontMetrics>
 #include <QFormLayout>
 #include <QGridLayout>
 #include <QGroupBox>
@@ -13,9 +14,11 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QResizeEvent>
 #include <QShortcut>
 #include <QShowEvent>
 #include <QSignalBlocker>
+#include <QSizePolicy>
 #include <QTableWidget>
 #include <QTableWidgetItem>
 #include <QTimer>
@@ -158,6 +161,13 @@ PlaneRelationsDialog::PlaneRelationsDialog(QWidget* parent)
 	m_resultsToggleButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
 	m_resultsToggleButton->setArrowType(Qt::RightArrow);
 
+	// B26: the status label must NEVER drive the dialog's width -- standard Qt pattern for a
+	// label that should shrink with its layout instead of demanding room for its longest-ever
+	// text (Ignored keeps its sizeHint out of the layout's width calculation entirely; the
+	// vertical policy is left at the label's own default). setStatusMessage()/resizeEvent()
+	// elide the actual text to whatever width this leaves it.
+	m_statusLabel->setSizePolicy(QSizePolicy::Ignored, m_statusLabel->sizePolicy().verticalPolicy());
+
 	QVBoxLayout* mainLayout = new QVBoxLayout(this);
 	mainLayout->addWidget(interactiveGroup);
 	mainLayout->addWidget(displayGroup);
@@ -194,7 +204,7 @@ PlaneRelationsDialog::PlaneRelationsDialog(QWidget* parent)
 
 	// R9c: the dialog opens passively (no auto-compute) -- make that explicit instead of
 	// showing a blank status line.
-	m_statusLabel->setText(tr("No results yet -- click Compute Relations."));
+	setStatusMessage(tr("No results yet -- click Compute Relations."));
 
 	// R12b: default collapsed -- Compute Relations/Update Corners/parameters stay visible, only
 	// the table itself starts hidden (design decision, projectPlan.md). Calling this (rather
@@ -205,7 +215,20 @@ PlaneRelationsDialog::PlaneRelationsDialog(QWidget* parent)
 
 void PlaneRelationsDialog::setStatusMessage(const QString& message)
 {
-	m_statusLabel->setText(message);
+	m_fullStatusMessage = message;
+	updateStatusLabelDisplay();
+}
+
+void PlaneRelationsDialog::updateStatusLabelDisplay()
+{
+	// ElideMiddle: entity names sharing a long common prefix typically differ near the end
+	// (e.g. two Pick & Trim sources from the same scan run) -- keeping both ends visible is
+	// more useful than ElideRight for this label's actual content.
+	const QFontMetrics metrics(m_statusLabel->font());
+	m_statusLabel->setText(metrics.elidedText(m_fullStatusMessage, Qt::ElideMiddle, m_statusLabel->width()));
+	// Full, unelided message always available -- tooltip here, CC console log for
+	// handlungsrelevante messages (see qPlaneRelations::logToConsole(), R12c).
+	m_statusLabel->setToolTip(m_fullStatusMessage);
 }
 
 void PlaneRelationsDialog::setPickTrimActive(bool active)
@@ -281,6 +304,16 @@ void PlaneRelationsDialog::showEvent(QShowEvent* event)
 			activateWindow();
 		}
 	});
+}
+
+void PlaneRelationsDialog::resizeEvent(QResizeEvent* event)
+{
+	QDialog::resizeEvent(event);
+	// B26: the label's own width just changed (even though its size POLICY never drives ours,
+	// see the constructor) -- re-elide against the new width so long messages don't stay
+	// truncated tighter than necessary after the user widens the dialog, nor overflow after a
+	// shrink.
+	updateStatusLabelDisplay();
 }
 
 void PlaneRelationsDialog::onUndoShortcutActivated()

@@ -12,6 +12,7 @@ class QCloseEvent;
 class QDoubleSpinBox;
 class QLabel;
 class QPushButton;
+class QResizeEvent;
 class QShowEvent;
 class QTableWidget;
 class QToolButton;
@@ -41,6 +42,13 @@ class PlaneRelationsDialog : public QDialog
 public:
 	explicit PlaneRelationsDialog(QWidget* parent = nullptr);
 
+	//! B26: never lets the status text drive the dialog's width -- the label's own horizontal
+	//! size policy is Ignored, and the displayed text is elided (QFontMetrics::elidedText(),
+	//! ElideMiddle -- entity names sharing a long common prefix usually differ near the end,
+	//! e.g. "Wall_North_Segment_..._A" vs "..._B") to whatever width the label currently has.
+	//! The full, unelided message is always still available: as the widget's tooltip, and
+	//! (R12c) via the CC console log for every handlungsrelevante message. Re-elided on resize
+	//! (see resizeEvent()) since the label's available width can change afterwards.
 	void setStatusMessage(const QString& message);
 	//! Reads the parameter fields (defaults per projectPlan.md Abschnitt 4/R5).
 	RelationParams relationParams() const;
@@ -112,6 +120,11 @@ protected:
 	//! qPlaneRelations::doAction()) has actually completed before the user's next physical
 	//! click -- see qPlaneRelations.cpp::doAction() for the other half of this fix.
 	void showEvent(QShowEvent* event) override;
+	//! B26: the status label's available width changes with the dialog's own width (e.g. the
+	//! user manually widening it, or the Results table toggle changing the natural size) --
+	//! re-elide `m_fullStatusMessage` against the label's new width so it never silently reverts
+	//! to an un-elided (width-driving) state.
+	void resizeEvent(QResizeEvent* event) override;
 
 private slots:
 	//! R11a/V27: application-wide Ctrl+Z (confirmed unused elsewhere in qCC/libs, see
@@ -131,6 +144,11 @@ private slots:
 	void setResultsExpanded(bool expanded);
 
 private:
+	//! B26: elides `m_fullStatusMessage` to m_statusLabel's CURRENT width and applies it (text +
+	//! tooltip). Called from setStatusMessage() (new message) and resizeEvent() (same message,
+	//! new width).
+	void updateStatusLabelDisplay();
+
 	QDoubleSpinBox* m_proximityGateSpin;
 	QDoubleSpinBox* m_parallelAngleSpin;
 	QDoubleSpinBox* m_coplanarDistanceSpin;
@@ -150,4 +168,7 @@ private:
 	QToolButton* m_resultsToggleButton;
 	QTableWidget* m_table;
 	QLabel* m_statusLabel;
+	//! B26: the last message passed to setStatusMessage(), UNELIDED -- what the tooltip shows,
+	//! and what resizeEvent() re-elides against the label's new width.
+	QString m_fullStatusMessage;
 };
