@@ -88,6 +88,10 @@ protected slots:
 	//! Pick Pair edge). No-op (button/shortcut both disabled, see updateUndoButtonState())
 	//! while the stack is empty or a gesture is in progress.
 	void onUndoRequested();
+	//! R11h (B23): "Redo"/Ctrl+Y -- re-applies the most recently undone action, purely from
+	//! snapshots (no recomputation). No-op while the redo stack is empty or a gesture is in
+	//! progress (same guard as onUndoRequested()).
+	void onRedoRequested();
 
 private:
 	//! R10b/R11b: which of the three interactive gestures is active while
@@ -233,13 +237,19 @@ private:
 		std::vector<CCVector3d> boundary;
 		CCVector3d normal;
 		double d = 0.0;
-		//! R11d: PlaneRelations.TrimSourceChain as it was on the deleted facet (ancestor
-		//! UniqueIDs, oldest first, as decimal strings) -- carried over verbatim onto the
-		//! recreated facet so chain-based redirect resolution (collectSupersessionRedirects())
-		//! keeps working across the delete/undo-recreate round-trip.
-		QStringList trimSourceChain;
+		//! R11h: verbatim copy of the deleted facet's full metadata map (ccObject::metaData()),
+		//! restored as-is -- replaces R11d's original hand-picked-fields approach (which lost
+		//! PlaneRelations.TrimConstraints, added in R11i after this struct existed: a field-by-
+		//! field copy silently drops any metadata key nobody thought to list here). Includes
+		//! TrimSourceChain, TrimConstraints, TrimSourceUniqueID, etc. automatically.
+		QVariantMap metadata;
 		//! Where to reattach the recreated facet (its parent's UniqueID at deletion time).
 		unsigned parentUid = 0;
+		//! R11h/V35 (B23): the UniqueID this snapshot's facet had BEFORE deletion -- lets
+		//! rewriteUidEverywhere() find and fix up every OTHER still-pending undo-stack entry
+		//! that references it (see that method's doc comment for the leftover-facet bug this
+		//! closes) once restoreDeletedFacet() creates the replacement under a new UID.
+		unsigned originalUid = 0;
 	};
 
 	//! R11e (B18-Rest): a full snapshot (geometry + verbatim metadata) of a contact edge taken
@@ -259,6 +269,8 @@ private:
 		//! Where to reattach the recreated edge (its parent's UniqueID at replacement time --
 		//! the results root or its Interactive subfolder).
 		unsigned parentUid = 0;
+		//! R11h/V35 (B23): same purpose as DeletedSourceSnapshot::originalUid, for edges.
+		unsigned originalUid = 0;
 	};
 
 	//! R11a/V28: one reversible interactive action (Pick & Trim, Pick Pair edge, R11b Close
@@ -290,8 +302,45 @@ private:
 		//! else (see onUndoRequested()'s doc comment for why no automatic Update-Corners rerun).
 		unsigned cornerRootUid = 0;
 	};
+
+	//! R11h (B23): the mirror-image of an UndoEntry -- what it takes to RE-APPLY an action that
+	//! was just undone, purely from snapshots (never by recomputing the original trim/edge
+	//! geometry, per spec). Built WHILE undoing (onUndoRequested() constructs one alongside
+	//! reverting the UndoEntry) and pushed to m_redoStack; onRedoRequested() consumes it and
+	//! pushes a fresh UndoEntry back, so Undo/Redo/Undo/... can alternate indefinitely.
+	struct RedoEntry
+	{
+		QString description;
+		//! Facets/edges undo REMOVED (they were `createdEntityUids` of the original action) --
+		//! snapshotted just before removal so redo can recreate them (reuses
+		//! DeletedSourceSnapshot/UpdatedEdgeSnapshot as generic "how to rebuild this entity"
+		//! containers, not just for the delete-vs-hide case they were originally named for).
+		std::vector<DeletedSourceSnapshot> facetsToRecreate;
+		std::vector<UpdatedEdgeSnapshot> edgesToRecreate;
+		//! Original sources undo un-hid (via supersededSourceUids) -- redo re-hides + re-tags
+		//! them Superseded. Stable UIDs (an "original" is never deleted/recreated), safe to
+		//! store directly, no rewriteUidEverywhere() concern.
+		std::vector<unsigned> sourcesToResupersede;
+		//! Facets/edges undo just RECREATED (from the original UndoEntry's deletedSourceSnapshots/
+		//! updatedEdgeSnapshots) -- these are the NEW UIDs restoreDeletedFacet()/
+		//! restoreDeletedEdge() returned, captured right when undo created them, so redo can
+		//! delete them again by UID without needing any rewrite step.
+		std::vector<unsigned> facetsToRedelete;
+		std::vector<unsigned> edgesToRedelete;
+		//! Mirrors UndoEntry::cornerRootUid, kept only for symmetry/documentation -- redo does
+		//! NOT need to re-clear/recompute corners itself (Update Corners recomputes on demand
+		//! whenever the user next runs it; redo doesn't recreate corner-point entities any more
+		//! than the original action's own undo did).
+		unsigned cornerRootUid = 0;
+	};
+
 	//! Pushes `entry` and refreshes the Undo button's enabled state.
 	void pushUndoEntry(UndoEntry entry);
+	//! R11h: pushes `entry` onto the redo stack and refreshes the Redo button's enabled state.
+	void pushRedoEntry(RedoEntry entry);
+	//! R11h: clears the redo stack (standard undo/redo semantics -- any NEW interactive action
+	//! invalidates whatever was undone before it) and refreshes the Redo button's enabled state.
+	void clearRedoStack();
 	//! R11d (B18): a trimmed `source` is never mutated in place, only ever replaced -- this
 	//! decides what happens to the REPLACED entity, and records the reversal into `undoEntry`.
 	//! Consolidates performTrim()'s and performCloseCorner()'s previously-duplicated
@@ -339,9 +388,31 @@ private:
 	//! object with UniqueID `snapshot.parentUid` if it still exists, else under the DB root.
 	//! Returns nullptr (nothing created) if `snapshot` has degenerate (coincident) endpoints.
 	ccHObject* restoreDeletedEdge(const UpdatedEdgeSnapshot& snapshot);
+	//! R11h: builds a DeletedSourceSnapshot from a LIVE facet (not necessarily one about to be
+	//! deleted -- also used by onRedoRequested() to snapshot a facet it's about to re-delete).
+	//! Factored out of supersedeSource()'s delete branch. Returns false (snapshot untouched) if
+	//! `facet` isn't a facet with a readable boundary.
+	bool buildFacetSnapshot(ccHObject* facet, DeletedSourceSnapshot& outSnapshot) const;
+	//! R11h: builds an UpdatedEdgeSnapshot from a LIVE edge. Factored out of
+	//! createOrUpdatePairEdge()'s replace branch. Returns false if `edge` has fewer than 2
+	//! vertices.
+	bool buildEdgeSnapshot(ccPolyline* edge, UpdatedEdgeSnapshot& outSnapshot) const;
+	//! R11h/V35 (B23): when restoreDeletedFacet()/restoreDeletedEdge() recreates an entity under
+	//! a NEW UniqueID, any OTHER still-pending stack entry (an older action, not yet undone/
+	//! redone, sitting deeper in m_undoStack or m_redoStack) that still references `oldUid` in
+	//! its own createdEntityUids/facetsToRedelete/edgesToRedelete would otherwise fail to find
+	//! it on its own turn (V35 root cause of B23: a Pick & Trim's own undo entry could no longer
+	//! find/remove the facet it created, because a LATER Close Corner run had since superseded+
+	//! deleted that facet, and the Close Corner's own undo -- which runs FIRST, LIFO -- had
+	//! already recreated it under a new UID by the time the Trim's undo got its turn). Rewrites
+	//! every occurrence of `oldUid` to `newUid` in both stacks. No-op if `oldUid == newUid` or
+	//! `oldUid == 0`.
+	void rewriteUidEverywhere(unsigned oldUid, unsigned newUid);
 	//! R11a Punkt 3: enabled iff the stack is non-empty AND no gesture is currently in
 	//! progress (m_hasAnchor) -- called after every push/pop and every m_hasAnchor change.
 	void updateUndoButtonState();
+	//! R11h: same idea as updateUndoButtonState(), for the Redo button/m_redoStack.
+	void updateRedoButtonState();
 	//! R10h/V26-derived: before an entity is actually removed (by undo, or any future caller),
 	//! purges every raw ccHObject* this class holds that refers to `entity` or one of its
 	//! descendants -- m_hiddenPlanesPreviousVisibility (node AND guard fields),
@@ -363,6 +434,10 @@ private:
 	//! R11a: LIFO stack of reversible interactive actions. Unbounded depth (entries are a
 	//! handful of unsigned ints each) -- cleared on dialog close (onDialogClosingWhileActive()).
 	std::vector<UndoEntry> m_undoStack;
+	//! R11h: LIFO stack of undone actions, ready to be re-applied. Cleared whenever a NEW
+	//! interactive action is pushed onto m_undoStack (standard undo/redo semantics -- see
+	//! pushUndoEntry()) and on dialog close, same lifecycle as m_undoStack.
+	std::vector<RedoEntry> m_redoStack;
 
 	//! R8: lowest common ancestor of `entities` in the DB tree (walks each entity's
 	//! getParent() chain up to the DB root and intersects them from the root side).

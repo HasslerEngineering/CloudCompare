@@ -76,6 +76,9 @@ public:
 	//! the Space/Pick-Pair pattern).
 	void setUndoEnabled(bool enabled);
 
+	//! R11h (B23): same idea as setUndoEnabled(), for "Redo"/Ctrl+Y.
+	void setRedoEnabled(bool enabled);
+
 signals:
 	void computeRequested();
 	//! R9h: "Update Corners" button clicked.
@@ -102,6 +105,9 @@ signals:
 	//! R11a (B15): "Undo" button clicked, or Ctrl+Z pressed (same code path, see
 	//! onUndoShortcutActivated()).
 	void undoRequested();
+	//! R11h (B23): "Redo" button clicked, or Ctrl+Y pressed (same code path, see
+	//! onRedoShortcutActivated()).
+	void redoRequested();
 
 protected:
 	//! R9: the dialog may be closed while the interactive mode is active -- make sure the
@@ -126,6 +132,10 @@ private slots:
 	//! m_undoButton->isEnabled() (set via setUndoEnabled()) so the shortcut and the button
 	//! always agree on whether Undo is currently possible.
 	void onUndoShortcutActivated();
+	//! R11h/V36: application-wide Ctrl+Y (confirmed unused elsewhere in qCC/libs, same check as
+	//! V27 for Ctrl+Z -- free to bind). Same focus/visibility guards as
+	//! onUndoShortcutActivated(); checks m_redoButton->isEnabled() (set via setRedoEnabled()).
+	void onRedoShortcutActivated();
 
 private:
 	QDoubleSpinBox* m_proximityGateSpin;
@@ -144,6 +154,7 @@ private:
 	QPushButton* m_pickTrimButton;
 	QPushButton* m_closeCornerButton;
 	QPushButton* m_undoButton;
+	QPushButton* m_redoButton;
 	QTableWidget* m_table;
 	QLabel* m_statusLabel;
 };

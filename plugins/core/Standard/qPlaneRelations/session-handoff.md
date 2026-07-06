@@ -181,6 +181,75 @@ fehleranfällig) umgesetzt zu werden.
 
 ---
 
+## Eintrag 2026-07-06 — Einzeltask-Session (Fortsetzung): R11h (Undo-Rückstände B23 + Redo)
+
+### V35 (Root-Cause, ohne Live-Repro -- Code-Analyse)
+Konkretes Bruchszenario (LIFO-Undo-Reihenfolge ist der Kern des Problems): Trim erzeugt F1
+(UID 100) aus Original A. Close Corner verwendet F1 als eine der drei Flächen -- da F1 ein
+plugin-eigenes Trim-Facet ist, wird es GELÖSCHT (R11d `supersedeSource()`), F2 entsteht;
+Close Corners eigener Undo-Eintrag bekommt `DeletedSourceSnapshot{originalUid wäre gewesen,
+aber R11d/R11e speicherten diese UID bislang GAR NICHT}` -- Trims eigener Undo-Eintrag bleibt
+unverändert mit `createdEntityUids = [100]`.
+
+Undo-Reihenfolge ist LIFO: Close Corner wird ZUERST rückgängig gemacht (später erzeugt, zuerst
+zurückgenommen), Trim DANACH. Close Corners Undo ruft `restoreDeletedFacet()` auf und erzeugt
+F1' unter einer NEUEN UID (z. B. 300) -- unvermeidbar (dokumentiert seit R11d). **Trims EIGENER
+Undo-Eintrag kennt aber immer noch nur die ALTE UID 100** -- wenn er als nächstes an der Reihe
+ist, `dbRoot->find(100)` liefert `nullptr` (100 existiert nicht mehr), das Facet wird als
+"already gone, skipped" gezählt -- **aber F1' (UID 300) existiert weiterhin im Baum und wird
+NIE entfernt.** Das ist exakt B23: "Elemente desselben Seed-Ursprungs wachsen an" -- ein
+Wiedergänger, den kein Undo-Schritt je bereinigt, weil die UID-Kette zwischen den beiden
+Undo-Einträgen nie nachgezogen wurde.
+
+### Umsetzung
+1. `DeletedSourceSnapshot`/`UpdatedEdgeSnapshot` erhalten `originalUid` (UID vor dem Löschen)
+   UND speichern jetzt volle, wörtliche Metadaten (`QVariantMap metadata`, via
+   `ccObject::metaData()`) statt einzelner Felder -- Nebenbefund: die alte
+   `DeletedSourceSnapshot::trimSourceChain`-Umsetzung verlor beim Wiederherstellen die in R11i
+   neu hinzugekommenen `PlaneRelations.TrimConstraints`-Metadaten (Feld-für-Feld-Kopie kennt
+   neue Felder nicht) -- durch die wörtliche Kopie jetzt automatisch behoben.
+2. Neuer Helper `rewriteUidEverywhere(oldUid, newUid)`: nach jedem `restoreDeletedFacet()`/
+   `restoreDeletedEdge()`-Aufruf (in `onUndoRequested()` UND `onRedoRequested()`) durchsucht er
+   ALLE noch ausstehenden Einträge in `m_undoStack` UND `m_redoStack` und ersetzt jedes
+   Vorkommen der alten UID -- schließt die V35-Lücke unabhängig davon, wie viele Generationen
+   dazwischenliegen.
+3. `buildFacetSnapshot()`/`buildEdgeSnapshot()`: aus den bisherigen Inline-Schnappschuss-Blöcken
+   in `supersedeSource()`/`createOrUpdatePairEdge()` herausgezogene, wiederverwendbare Helper --
+   werden jetzt auch von `onUndoRequested()` (Snapshot VOR dem Entfernen erzeugter Entities, für
+   Redo) und `onRedoRequested()` (Snapshot VOR dem erneuten Löschen) genutzt.
+4. Redo: zweiter Stack `m_redoStack` (`RedoEntry`, spiegelbildlich zu `UndoEntry`).
+   `onUndoRequested()` baut WÄHREND des Rückgängigmachens einen `RedoEntry` (Schnappschüsse der
+   entfernten Entities, UIDs der wiederhergestellten/erneut zu löschenden Entities, UIDs der
+   wieder sichtbar gemachten Originale) und schiebt ihn auf `m_redoStack`. `onRedoRequested()`
+   spielt daraus einen frischen `UndoEntry` zurück auf `m_undoStack` -- rein aus Schnappschüssen,
+   keine Neuberechnung. `pushUndoEntry()` (neue Aktion) leert `m_redoStack`
+   (Standard-Semantik); `onRedoRequested()` selbst pusht direkt auf `m_undoStack` (NICHT über
+   `pushUndoEntry()`, das würde den Rest des Redo-Stacks fälschlich mitlöschen).
+5. V36: `grep` nach `Key_Y` in `qCC`/`libs` -- keine Treffer, frei. Ctrl+Y-`QShortcut` nach
+   R9i/R11a-Muster (`Qt::ApplicationShortcut`, dieselben Eingabe-Widget-Guards). Neuer
+   "Redo (Ctrl+Y)"-Button neben "Undo (Ctrl+Z)".
+
+### Erledigt
+- **R11h:** `originalUid`-Felder, wörtliche Metadaten-Schnappschüsse, `rewriteUidEverywhere()`,
+  `buildFacetSnapshot()`/`buildEdgeSnapshot()`, `RedoEntry`/`m_redoStack`/`onRedoRequested()`,
+  Redo-Button + Ctrl+Y-Shortcut (Dialog). Build grün, 50/50 Engine-Tests grün (Engine
+  unberührt -- reine qCC_db-/UI-Logik, kein automatisierter Test möglich, wie R9d/R10f/R11d/R11e).
+
+### Automatisch validiert
+- `qPlaneRelations`-Release-Target grün gebaut.
+- `qPlaneRelationsTests.exe`: 50/50 grün (unverändert).
+- `cmake --install` erfolgreich (nach Schließen einer noch laufenden qCC-Instanz, die die DLL
+  gesperrt hatte).
+
+### Nicht automatisch validiert
+- Komplette manuelle qCC-Validierung von R11h (insbesondere das V35-Bruchszenario und die
+  Undo/Redo/Undo-Kette) steht aus -- siehe kombinierte P1-P6-Prüfliste (folgt nach R11g).
+
+### Nächster Schritt
+R11g (Namens-Suffix, B22) -- letzter offener Task dieser Kickoff-Reihe.
+
+---
+
 ## Eintrag 2026-07-06 — Batch-Session: R11c/R11d/R11e (B17/B18/B19)
 
 ### V30 (Engine-Test, B17-Reproduktion, siehe `RelationEngine_CloseCorner_ObliquePlanes_ChainedTrimAloneMissesCorner`)

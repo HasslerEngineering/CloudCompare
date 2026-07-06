@@ -465,6 +465,7 @@ void qPlaneRelations::doAction()
 		connect(m_dialog, &PlaneRelationsDialog::hidePlanesToggled, this, &qPlaneRelations::onHidePlanesToggled);
 		connect(m_dialog, &PlaneRelationsDialog::updateCornersRequested, this, &qPlaneRelations::onUpdateCornersRequested);
 		connect(m_dialog, &PlaneRelationsDialog::undoRequested, this, &qPlaneRelations::onUndoRequested);
+		connect(m_dialog, &PlaneRelationsDialog::redoRequested, this, &qPlaneRelations::onRedoRequested);
 	}
 
 	// R9c: opening the dialog is passive -- no computation, no deletion of existing
@@ -748,31 +749,13 @@ void qPlaneRelations::supersedeSource(ccHObject* source, UndoEntry& undoEntry)
 
 	// R11d/B18: plugin-owned trim facet (has its own TrimSourceUniqueID, i.e. it was itself
 	// created by an earlier Pick & Trim/Close Corner run) -- delete outright instead of piling
-	// up hidden intermediate generations. Snapshot first (name/boundary/plane/chain/parent),
-	// purge tracked raw-pointer state (R10h/V26), then remove.
+	// up hidden intermediate generations. Snapshot first (geometry+metadata+parent), purge
+	// tracked raw-pointer state (R10h/V26), then remove.
 	if (source->isA(CC_TYPES::FACET) && source->hasMetaData(kMetaTrimSourceUniqueId))
 	{
-		PlanarSurface surface;
-		if (PlanarEntityAdapter::fromFacet(static_cast<ccFacet*>(source), surface) && surface.boundary.size() >= 3)
+		DeletedSourceSnapshot snapshot;
+		if (buildFacetSnapshot(source, snapshot))
 		{
-			DeletedSourceSnapshot snapshot;
-			snapshot.name = source->getName();
-			snapshot.boundary = surface.boundary;
-			snapshot.normal = surface.normal;
-			snapshot.d = surface.d;
-			if (source->hasMetaData(kMetaTrimSourceChain))
-			{
-				snapshot.trimSourceChain = source->getMetaData(kMetaTrimSourceChain).toStringList();
-			}
-			else
-			{
-				// Legacy/degenerate case: no chain metadata at all, but it must have a
-				// TrimSourceUniqueID (that's the branch condition) -- fall back to a one-entry
-				// chain so the recreated facet is still redirect-resolvable.
-				snapshot.trimSourceChain = { QString::number(source->getMetaData(kMetaTrimSourceUniqueId).toUInt()) };
-			}
-			ccHObject* parent = source->getParent();
-			snapshot.parentUid = parent ? parent->getUniqueID() : 0;
 			undoEntry.deletedSourceSnapshots.push_back(std::move(snapshot));
 		}
 		purgeEntityFromTrackedState(source);
@@ -799,6 +782,28 @@ void qPlaneRelations::supersedeSource(ccHObject* source, UndoEntry& undoEntry)
 	undoEntry.supersededSourceUids.push_back(source->getUniqueID());
 	ccLog::Print(QString("[qPlaneRelations] supersedeSource(): '%1' superseded (hidden, %2 visibility node(s)).")
 	                 .arg(source->getName()).arg(nodes.size()));
+}
+
+bool qPlaneRelations::buildFacetSnapshot(ccHObject* facet, DeletedSourceSnapshot& outSnapshot) const
+{
+	if (!facet || !facet->isA(CC_TYPES::FACET))
+	{
+		return false;
+	}
+	PlanarSurface surface;
+	if (!PlanarEntityAdapter::fromFacet(static_cast<ccFacet*>(facet), surface) || surface.boundary.size() < 3)
+	{
+		return false;
+	}
+	outSnapshot.name = facet->getName();
+	outSnapshot.boundary = surface.boundary;
+	outSnapshot.normal = surface.normal;
+	outSnapshot.d = surface.d;
+	outSnapshot.metadata = facet->metaData();
+	ccHObject* parent = facet->getParent();
+	outSnapshot.parentUid = parent ? parent->getUniqueID() : 0;
+	outSnapshot.originalUid = facet->getUniqueID();
+	return true;
 }
 
 ccHObject* qPlaneRelations::restoreDeletedFacet(const DeletedSourceSnapshot& snapshot)
@@ -836,16 +841,9 @@ ccHObject* qPlaneRelations::restoreDeletedFacet(const DeletedSourceSnapshot& sna
 	facet->setName(snapshot.name);
 	facet->setVisible(true);
 	facet->lockVisibility(false);
-
-	QVariantMap metadata;
-	metadata[kMetaSchemaVersion] = kPlaneRelationsMetadataSchemaVersion;
-	metadata[kMetaSource] = QString(kSourceInteractive);
-	metadata[kMetaTrimSourceChain] = snapshot.trimSourceChain;
-	if (!snapshot.trimSourceChain.isEmpty())
-	{
-		metadata[kMetaTrimSourceUniqueId] = snapshot.trimSourceChain.back().toUInt();
-	}
-	facet->setMetaData(metadata, true);
+	// R11h: verbatim metadata restore (TrimSourceChain, TrimConstraints, TrimSourceUniqueID,
+	// Source, SchemaVersion, everything) -- see DeletedSourceSnapshot::metadata's doc comment.
+	facet->setMetaData(snapshot.metadata, true);
 
 	// R11d: reattach under the original parent if it still exists (R11a "already gone"
 	// precedent otherwise -- fall back to the DB root rather than fail/crash).
@@ -1011,13 +1009,10 @@ void qPlaneRelations::createOrUpdatePairEdge(ccHObject* root, ccHObject* interac
 	if (existingEdge)
 	{
 		UpdatedEdgeSnapshot snapshot;
-		snapshot.name = existingEdge->getName();
-		snapshot.start = haveOldSegment ? oldStart : CCVector3d(0, 0, 0);
-		snapshot.end = haveOldSegment ? oldEnd : snapshot.start;
-		snapshot.metadata = existingEdge->metaData();
-		ccHObject* parent = existingEdge->getParent();
-		snapshot.parentUid = parent ? parent->getUniqueID() : 0;
-		undoEntry.updatedEdgeSnapshots.push_back(std::move(snapshot));
+		if (buildEdgeSnapshot(existingEdge, snapshot))
+		{
+			undoEntry.updatedEdgeSnapshots.push_back(std::move(snapshot));
+		}
 
 		purgeEntityFromTrackedState(existingEdge);
 		if (m_app)
@@ -1070,6 +1065,22 @@ void qPlaneRelations::createOrUpdatePairEdge(ccHObject* root, ccHObject* interac
 		interactiveGroup->addChild(edge);
 		undoEntry.createdEntityUids.push_back(edge->getUniqueID());
 	}
+}
+
+bool qPlaneRelations::buildEdgeSnapshot(ccPolyline* edge, UpdatedEdgeSnapshot& outSnapshot) const
+{
+	if (!edge || edge->size() < 2)
+	{
+		return false;
+	}
+	outSnapshot.name = edge->getName();
+	outSnapshot.start = toCCVector3d(*edge->getPoint(0));
+	outSnapshot.end = toCCVector3d(*edge->getPoint(1));
+	outSnapshot.metadata = edge->metaData();
+	ccHObject* parent = edge->getParent();
+	outSnapshot.parentUid = parent ? parent->getUniqueID() : 0;
+	outSnapshot.originalUid = edge->getUniqueID();
+	return true;
 }
 
 ccHObject* qPlaneRelations::restoreDeletedEdge(const UpdatedEdgeSnapshot& snapshot)
@@ -1234,7 +1245,22 @@ void qPlaneRelations::refreshResultsView() const
 void qPlaneRelations::pushUndoEntry(UndoEntry entry)
 {
 	m_undoStack.push_back(std::move(entry));
+	// R11h: standard undo/redo semantics -- any NEW interactive action invalidates whatever was
+	// undone before it (the redo entries no longer describe a state reachable from here).
+	clearRedoStack();
 	updateUndoButtonState();
+}
+
+void qPlaneRelations::pushRedoEntry(RedoEntry entry)
+{
+	m_redoStack.push_back(std::move(entry));
+	updateRedoButtonState();
+}
+
+void qPlaneRelations::clearRedoStack()
+{
+	m_redoStack.clear();
+	updateRedoButtonState();
 }
 
 void qPlaneRelations::updateUndoButtonState()
@@ -1246,6 +1272,52 @@ void qPlaneRelations::updateUndoButtonState()
 		// hasn't happened yet, so there's nothing new on the stack to worry about; disabling
 		// here is purely to avoid a confusing mid-gesture interaction.
 		m_dialog->setUndoEnabled(!m_undoStack.empty() && !m_hasAnchor && m_cornerAnchors.empty());
+	}
+	// R11h: every call site that re-checks the undo button's state (gesture start/end, push/
+	// pop) needs the same re-check for redo -- both share the "no gesture in progress" guard.
+	updateRedoButtonState();
+}
+
+void qPlaneRelations::updateRedoButtonState()
+{
+	if (m_dialog)
+	{
+		m_dialog->setRedoEnabled(!m_redoStack.empty() && !m_hasAnchor && m_cornerAnchors.empty());
+	}
+}
+
+void qPlaneRelations::rewriteUidEverywhere(unsigned oldUid, unsigned newUid)
+{
+	if (oldUid == newUid || oldUid == 0)
+	{
+		return;
+	}
+	for (UndoEntry& entry : m_undoStack)
+	{
+		for (unsigned& uid : entry.createdEntityUids)
+		{
+			if (uid == oldUid)
+			{
+				uid = newUid;
+			}
+		}
+	}
+	for (RedoEntry& entry : m_redoStack)
+	{
+		for (unsigned& uid : entry.facetsToRedelete)
+		{
+			if (uid == oldUid)
+			{
+				uid = newUid;
+			}
+		}
+		for (unsigned& uid : entry.edgesToRedelete)
+		{
+			if (uid == oldUid)
+			{
+				uid = newUid;
+			}
+		}
 	}
 }
 
@@ -1327,6 +1399,12 @@ void qPlaneRelations::onUndoRequested()
 
 	ccHObject* dbRoot = m_app->dbRootObject();
 
+	// R11h: built alongside the undo itself, so redo can re-apply this action later purely
+	// from snapshots (no recomputation) -- see RedoEntry's doc comment.
+	RedoEntry redoEntry;
+	redoEntry.description = entry.description;
+	redoEntry.cornerRootUid = entry.cornerRootUid;
+
 	int skipped = 0;
 	for (unsigned uid : entry.createdEntityUids)
 	{
@@ -1335,6 +1413,23 @@ void qPlaneRelations::onUndoRequested()
 		{
 			++skipped; // V28: already gone (user deleted it manually) -- nothing to undo here
 			continue;
+		}
+		// R11h: snapshot BEFORE removing, so redo can recreate it later.
+		if (created->isA(CC_TYPES::FACET))
+		{
+			DeletedSourceSnapshot snapshot;
+			if (buildFacetSnapshot(created, snapshot))
+			{
+				redoEntry.facetsToRecreate.push_back(std::move(snapshot));
+			}
+		}
+		else if (created->isKindOf(CC_TYPES::POLY_LINE))
+		{
+			UpdatedEdgeSnapshot snapshot;
+			if (buildEdgeSnapshot(static_cast<ccPolyline*>(created), snapshot))
+			{
+				redoEntry.edgesToRecreate.push_back(std::move(snapshot));
+			}
 		}
 		purgeEntityFromTrackedState(created);
 		m_app->removeFromDB(created, true);
@@ -1358,6 +1453,8 @@ void qPlaneRelations::onUndoRequested()
 		{
 			node->setVisible(true);
 		}
+		// R11h: redo re-hides/re-supersedes this same (stable-UID) original.
+		redoEntry.sourcesToResupersede.push_back(uid);
 	}
 
 	// R11d (B18): sources this action DELETED (plugin-owned intermediate trim facets) are
@@ -1366,7 +1463,17 @@ void qPlaneRelations::onUndoRequested()
 	// createdEntityUids/supersededSourceUids, there is nothing to look up first).
 	for (const DeletedSourceSnapshot& snapshot : entry.deletedSourceSnapshots)
 	{
-		if (!restoreDeletedFacet(snapshot))
+		if (ccHObject* restored = restoreDeletedFacet(snapshot))
+		{
+			// R11h/V35 (B23): any OTHER still-pending stack entry that references this
+			// facet's OLD UniqueID (e.g. an older action's own createdEntityUids, if THIS
+			// action had superseded+deleted that older action's output) must be updated to
+			// the new one -- otherwise that older entry's own future undo/redo silently
+			// fails to find it, leaving it behind as an orphan (V35 root cause of B23).
+			rewriteUidEverywhere(snapshot.originalUid, restored->getUniqueID());
+			redoEntry.facetsToRedelete.push_back(restored->getUniqueID());
+		}
+		else
 		{
 			++skipped;
 		}
@@ -1377,7 +1484,12 @@ void qPlaneRelations::onUndoRequested()
 	// new-UID reasoning as the facet restore above.
 	for (const UpdatedEdgeSnapshot& snapshot : entry.updatedEdgeSnapshots)
 	{
-		if (!restoreDeletedEdge(snapshot))
+		if (ccHObject* restored = restoreDeletedEdge(snapshot))
+		{
+			rewriteUidEverywhere(snapshot.originalUid, restored->getUniqueID());
+			redoEntry.edgesToRedelete.push_back(restored->getUniqueID());
+		}
+		else
 		{
 			++skipped;
 		}
@@ -1415,6 +1527,8 @@ void qPlaneRelations::onUndoRequested()
 		}
 	}
 
+	pushRedoEntry(std::move(redoEntry));
+
 	refreshResultsView();
 
 	QString message = tr("Undo: %1 reverted.").arg(entry.description);
@@ -1425,6 +1539,131 @@ void qPlaneRelations::onUndoRequested()
 	if (entry.cornerRootUid != 0)
 	{
 		message += tr(" Corners cleared -- run Update Corners to recompute.");
+	}
+	if (m_dialog)
+	{
+		m_dialog->setStatusMessage(message);
+	}
+}
+
+void qPlaneRelations::onRedoRequested()
+{
+	if (m_redoStack.empty() || m_hasAnchor || !m_app)
+	{
+		return;
+	}
+
+	RedoEntry entry = m_redoStack.back();
+	m_redoStack.pop_back();
+	updateRedoButtonState();
+
+	ccHObject* dbRoot = m_app->dbRootObject();
+
+	// R11h: mirrors onUndoRequested()'s own RedoEntry-building -- re-applying this action
+	// produces a fresh UndoEntry, ready to be undone again.
+	UndoEntry undoEntry;
+	undoEntry.description = entry.description;
+	undoEntry.cornerRootUid = entry.cornerRootUid;
+
+	int skipped = 0;
+
+	// Recreate facets/edges the original undo had removed (purely from snapshot, no
+	// recomputation, per spec).
+	for (const DeletedSourceSnapshot& snapshot : entry.facetsToRecreate)
+	{
+		if (ccHObject* recreated = restoreDeletedFacet(snapshot))
+		{
+			rewriteUidEverywhere(snapshot.originalUid, recreated->getUniqueID());
+			undoEntry.createdEntityUids.push_back(recreated->getUniqueID());
+		}
+		else
+		{
+			++skipped;
+		}
+	}
+	for (const UpdatedEdgeSnapshot& snapshot : entry.edgesToRecreate)
+	{
+		if (ccHObject* recreated = restoreDeletedEdge(snapshot))
+		{
+			rewriteUidEverywhere(snapshot.originalUid, recreated->getUniqueID());
+			undoEntry.createdEntityUids.push_back(recreated->getUniqueID());
+		}
+		else
+		{
+			++skipped;
+		}
+	}
+
+	// Re-hide/re-tag-Superseded the original sources the undo had unhidden (stable UIDs --
+	// "originals" are never deleted/recreated, see RedoEntry::sourcesToResupersede's doc
+	// comment).
+	for (unsigned uid : entry.sourcesToResupersede)
+	{
+		ccHObject* source = dbRoot ? dbRoot->find(uid) : nullptr;
+		if (!source)
+		{
+			++skipped;
+			continue;
+		}
+		std::vector<ccHObject*> nodes;
+		collectVisibilityRelevantNodes(source, nodes);
+		for (ccHObject* node : nodes)
+		{
+			node->setVisible(false);
+		}
+		QVariantMap metadata;
+		metadata[kMetaSuperseded] = true;
+		source->setMetaData(metadata, true);
+		undoEntry.supersededSourceUids.push_back(uid);
+	}
+
+	// Re-delete the facets/edges the original undo had recreated (snapshotted again here so a
+	// FURTHER undo of this redo can restore them yet again).
+	for (unsigned uid : entry.facetsToRedelete)
+	{
+		ccHObject* facet = dbRoot ? dbRoot->find(uid) : nullptr;
+		if (!facet)
+		{
+			++skipped;
+			continue;
+		}
+		DeletedSourceSnapshot snapshot;
+		if (buildFacetSnapshot(facet, snapshot))
+		{
+			undoEntry.deletedSourceSnapshots.push_back(std::move(snapshot));
+		}
+		purgeEntityFromTrackedState(facet);
+		m_app->removeFromDB(facet, true);
+	}
+	for (unsigned uid : entry.edgesToRedelete)
+	{
+		ccHObject* edge = dbRoot ? dbRoot->find(uid) : nullptr;
+		if (!edge || !edge->isKindOf(CC_TYPES::POLY_LINE))
+		{
+			++skipped;
+			continue;
+		}
+		UpdatedEdgeSnapshot snapshot;
+		if (buildEdgeSnapshot(static_cast<ccPolyline*>(edge), snapshot))
+		{
+			undoEntry.updatedEdgeSnapshots.push_back(std::move(snapshot));
+		}
+		purgeEntityFromTrackedState(edge);
+		m_app->removeFromDB(edge, true);
+	}
+
+	// R11h: pushed directly onto m_undoStack (NOT via pushUndoEntry(), which would clear the
+	// REST of the redo stack -- redoing one action must not destroy the ability to redo the
+	// others still sitting behind it).
+	m_undoStack.push_back(std::move(undoEntry));
+	updateUndoButtonState();
+
+	refreshResultsView();
+
+	QString message = tr("Redo: %1 re-applied.").arg(entry.description);
+	if (skipped > 0)
+	{
+		message += tr(" (%1 object(s) already gone, skipped.)").arg(skipped);
 	}
 	if (m_dialog)
 	{
@@ -2443,6 +2682,8 @@ void qPlaneRelations::onDialogClosingWhileActive()
 	// R11a Punkt 3: the undo stack is scoped to one dialog session, same lifecycle as the
 	// Hide-checkboxes' remembered state above -- cleared on every dialog close.
 	m_undoStack.clear();
+	// R11h: the redo stack shares the same session-scoped lifecycle.
+	m_redoStack.clear();
 	updateUndoButtonState();
 }
 
