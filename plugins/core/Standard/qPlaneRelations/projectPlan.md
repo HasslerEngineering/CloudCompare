@@ -4,9 +4,9 @@ Original-Plan: `projectPlan_part1.md`. Dieses Dokument ist die agentische Arbeit
 Handoff/aktueller Validierungsstand: `session-handoff.md`. Repo-weite Regeln und Build-Recipe:
 `AGENTS.md`.
 
-Stand 2026-07-06: R11f/R11i/R11h/R11g sowie R11j/R11k/R11m/R11l sind implementiert, Build gruen,
-`qPlaneRelationsTests.exe` 53/53 gruen, Installation zuletzt erfolgreich. Manuelle qCC-Abnahme
-P1-P5 (neue Liste) ist offen; siehe `session-handoff.md`.
+Stand 2026-07-06: R11 komplett (inkl. R11j/R11k/R11m/R11l), sowie R12a/R12b/R12c implementiert,
+Build gruen, `qPlaneRelationsTests.exe` 53/53 gruen, Installation zuletzt erfolgreich. Manuelle
+qCC-Abnahme P1-P5 (R12-Runde) ist offen; siehe `session-handoff.md`.
 
 ## Vision
 
@@ -26,12 +26,13 @@ Namens-Parsing als API.
 - Geclippte Schnittkanten als `ccPolyline` unter scope-getrennten Results-Roots.
 - Eckpunkt-Erkennung aus Auto- und interaktiven Kanten, inklusive Kantenverlaengerung und
   Abschattungs-Gate.
-- Pick Pair: Klick-Move-Klick-Geste fuer erzwungene Kanten.
 - Pick & Trim: zwei Flaechen picken, optional `Trim both`, Ergebnis als trimmbares Facet.
 - Close Corner: drei Flaechen picken, optional `Trim all`, Ecke mit Kanten und Constraints
-  schliessen.
-- Hide point clouds / Hide planes, Space-Toggle fuer Pick Pair, ESC-Leiter.
+  schliessen (verletzte fruehere Constraints werden ueberstimmt, nicht abgebrochen, R11k).
+- Hide point clouds / Hide planes (uebersteht Werkzeug-/Modenwechsel, R11l), ESC-Leiter.
 - Undo/Redo fuer interaktive Aktionen.
+- R12a: Pick Pair und der Space-Shortcut wurden ersatzlos entfernt -- Pick & Trim/Close Corner
+  sind die einzigen verbleibenden interaktiven Modi.
 
 ## Architektur
 
@@ -137,7 +138,8 @@ Trimmen:
 | M3 Interaktives Pick Pair, gescopte Roots, Hide/Shortcuts | erledigt, spaetere Fixes integriert |
 | R10 Pick & Trim / Facet-Erzeugung / Supersession | erledigt |
 | R11 Undo, Close Corner, Provenienz, Constraints, Redo | erledigt |
-| R11j-R11l Constraint-Verlaengerung, Ueberstimmen, Kantenpflege, Hide-Zustand | erledigt, manuelle P1-P5 offen |
+| R11j-R11l Constraint-Verlaengerung, Ueberstimmen, Kantenpflege, Hide-Zustand | erledigt und validiert (P1-P5 bestanden) |
+| R12a-R12c Pick-Pair-Entfernung, Dialog-Layout, Encoding/Konsolen-Log | erledigt, manuelle P1-P5 offen |
 
 Bekannte, akzeptierte Konsequenz aus R11k (Design revidiert): Wenn Close Corner einen verletzten
 frueheren Trim-Constraint ueberstimmt, kann die neue konvexe Huelle auch abseits des Eckpunkts

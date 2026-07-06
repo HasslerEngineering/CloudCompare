@@ -6,28 +6,50 @@ fuer neue Agenten. Repo-Regeln stehen in `AGENTS.md`; fachliche Wahrheit/Backlog
 
 ## Aktueller Stand
 
-R11f, R11i, R11h, R11g, R11j, R11k, R11m, R11l sind umgesetzt. Build und Engine-Tests zuletzt
-gruen: `qPlaneRelations` Release-Target gebaut, `qPlaneRelationsTests.exe` 53/53 gruen,
-`cmake --install` erfolgreich.
+R11 komplett (R11f/R11g/R11h/R11i/R11j/R11k/R11l/R11m) und jetzt auch **R12a/R12b/R12c**
+umgesetzt. Build und Engine-Tests zuletzt gruen: `qPlaneRelations` Release-Target gebaut,
+`qPlaneRelationsTests.exe` 53/53 gruen, `cmake --install` erfolgreich. Manuelle qCC-Abnahme
+P1-P5 (R12-Runde, siehe unten) ist offen -- kein neuer Code-Task beginnen, bis Johannes
+zurueckmeldet.
 
 **Abnahmeergebnis P1-P5 (R11j/R11k/R11m/R11l-Runde): VOLLSTAENDIG BESTANDEN.** Alle Pruefpunkte
-positiv, insbesondere das Rundlauf-Szenario (P1) konvergiert wie erwartet. Damit ist R11 komplett
-abgeschlossen, keine offenen Befunde aus dieser Runde.
+positiv, insbesondere das Rundlauf-Szenario (P1) konvergiert wie erwartet. R11 ist damit
+vollstaendig abgeschlossen.
 
-### Design-Entscheidungen fuer die naechste Runde (R12, von Johannes getroffen)
+### R12: Pick Pair entfernt, Dialog neu gruppiert, Encoding abgesichert
 
+Design-Entscheidungen (Johannes, nach der R11-Abnahme):
 1. **Pick Pair entfaellt ersatzlos** (Button + Gestenmodus) -- Pick & Trim und Close Corner
-   decken den Nutzen ab. -> **R12a**.
+   decken den Nutzen ab.
 2. **Space-Shortcut entfaellt ERSATZLOS**, kein Rebind -- bei zwei gleichwertigen Modi (Pick &
-   Trim, Close Corner) ist ein einzelner Toggle mehrdeutig. -> **R12a**.
+   Trim, Close Corner) ist ein einzelner Toggle mehrdeutig.
 3. **Ergebnistabelle einklappbar, Default eingeklappt**; Compute Relations/Update Corners/
-   Parameter bleiben sichtbar. -> **R12b**.
-4. **Trim-Checkboxen fest bei den Buttons** (kein separater Bereich). -> **R12b**.
+   Parameter bleiben sichtbar.
+4. **Trim-Checkboxen fest bei den Buttons** (kein separater Bereich).
 5. **Stippling-Optik bleibt** (kein Opaque-facets-Umbau jetzt); "Opaque facets" bleibt Backlog,
    Wiedervorlage-Trigger: DXF-Export oder Kunden-Screenshots verlangen es.
 
-Neue Tasks R12a/R12b/R12c geplant, Reihenfolge verbindlich R12a -> R12b -> R12c; R12c bei
-Kontextbudget-Knappheit abtrennbar.
+Umgesetzt, je ein Commit:
+- **R12a** (`6c4f2901`): Pick Pair (Button, Gestenmodus, `InteractiveGesture::PickPair`) und das
+  Space-`QShortcut` vollstaendig entfernt. Code-Nachweis (V42) vorab: `createOrUpdatePairEdge()`,
+  die Source=interactive-Metadatenlogik und der "Interactive"-Unterordner werden auch von
+  Pick & Trim/Close Corner genutzt und blieben unangetastet; excludePairs (Compute Relations)
+  funktioniert unveraendert weiter. AGENTS.md ergaenzt (R9i-Fakt: Muster bleibt gueltig, kein
+  Space-Binding mehr in qPlaneRelations).
+- **R12b** (`68332483`): Dialog in vier `QGroupBox`-Bereiche gegliedert (Interactive/Display/
+  History/Automatic); Ergebnistabelle hinter einem "Results"-Toggle-Button (SeededPlaneDialog::
+  setDetailsExpanded()-Muster 1:1 uebernommen), Default eingeklappt. Parameter-Spinboxen auf
+  90px Maximalbreite begrenzt. Reine Layout-Umsortierung, keine Verhaltensaenderung.
+- **R12c** (`c28fb095`): Ursachenrecherche (V44) ergab, dass aktuell KEIN Statuszeilen-Literal
+  Umlaute enthaelt (einzige deutsche Zeile war bereits per ASCII-Notbehelf "Entitaeten"
+  geschrieben) -- auf Rueckfrage bestaetigt Johannes, dass es sich um eine praeventive Sorge
+  handelt (deutschsprachige Arbeitsumgebung), nicht einen konkret beobachteten Bug. Fix:
+  `/utf-8` fuer MSVC, beschraenkt auf das qPlaneRelations-Target (`src/CMakeLists.txt`, kein
+  repo-weiter Eingriff); die "Entitaeten"-Stelle testweise auf "Entitäten" zurueckgesetzt.
+  Neue `logToConsole()`-Hilfsmethode: jede handlungsrelevante Statusmeldung geht jetzt
+  zusaetzlich mit "[qPlaneRelations] "-Praefix ins CC-Konsolen-Log; rein informative
+  Zustandsanzeigen (Modus gestartet/beendet, Klick-Fuehrung waehrend laufender Geste) bleiben
+  aussen vor.
 
 **Abnahmeergebnis P1-P6 (R11f-R11i-Runde, vorherige Runde):** P1, P4, P5, P6 **bestanden**. P2
 und P3 mit Befund (siehe unten) -- daraus R11j/R11k/R11m/R11l geschnitten, alle vier jetzt
@@ -85,6 +107,25 @@ Trims" (bewusste Nutzerentscheidung) -> Fix-Task **R11k**.
 6. **P6 Regression -- BESTANDEN:** Close-Corner-Standardfall mit `Trim all` an, Dachsparren-Fall
    mit `Trim all` aus, Pick Pair, beide Hide-Checkboxen, Space-Toggle, ESC-Leiter.
 
+## Wichtigste offene Abnahme (R12a/R12b/R12c -- NEU, diese Runde)
+
+Vorher alle laufenden `CloudCompare.exe`-Instanzen schliessen und sicherstellen, dass die
+installierte Version R12a+R12b+R12c enthaelt.
+
+1. **P1 (R12b, wichtigster Punkt):** Dialog oeffnen -> schmales Panel, Tabelle eingeklappt; Tabelle
+   aus-/einklappen -> Dialog waechst/schrumpft korrekt; alle vier Gruppen (Interactive/Display/
+   History/Automatic) klar erkennbar; Spinboxen schmal.
+2. **P2 (R12a):** Kein Pick-Pair-Button; Space hat KEINE Wirkung mehr (weder im Dialog noch in der
+   3D-Ansicht); Pick & Trim und Close Corner starten/arbeiten wie bisher; ESC-Leiter unveraendert
+   (Stage 1 Geste, Stage 2 Modus).
+3. **P3 (R12a):** Compute Relations nach mehreren interaktiven Trims -> keine Duplikat-Kanten fuer
+   interaktiv abgedeckte Paare (excludePairs intakt).
+4. **P4 (R12c):** Statusmeldungen mit Umlauten (falls vorhanden, z. B. Entitaeten-Zeile oder
+   Namen mit Umlauten) korrekt in Statuszeile UND Konsolen-Log ("[qPlaneRelations]"-Praefix); ein
+   absichtlich provozierter No-Op (z. B. vollstaendig blockierter Trim) erscheint im Log.
+5. **P5 (Regression):** Standard-Raumecke, Dachsparren-Fall, Rundlauf-Szenario (Konvergenz!),
+   Undo/Redo-Kette, beide Hide-Checkboxen inkl. Werkzeugwechsel (B24-Fix darf nicht regressieren).
+
 ## Vorherige Abnahme (bestanden, R11j/R11k/R11m/R11l-Runde -- Referenz)
 
 1. **P1 (KRITISCHSTER PUNKT, R11j) -- BESTANDEN:** Rundlauf-Szenario -- Close Corner OHNE
@@ -104,18 +145,24 @@ Trims" (bewusste Nutzerentscheidung) -> Fix-Task **R11k**.
 
 ## Implementierter Funktionsumfang
 
-- **RelationEngine:** Auto-Kanten, erzwungene Pick-Pair-Kanten, Eckpunkte, Kantenverlaengerung,
-  Abschattungs-Gate, `trimConvexPolygon()`, `expandConvexPolygonToPoint()`.
-- **Pick Pair:** Klick-Move-Klick-Geste, 2D-Gummiband/Ankermarker, Rotation/Pan/Zoom zwischen
-  Klicks erlaubt, Space toggelt den Modus, ESC erst Geste dann Modus.
+- **RelationEngine:** Auto-Kanten, Eckpunkte, Kantenverlaengerung, Abschattungs-Gate,
+  `trimConvexPolygon()`, `expandConvexPolygonToPoint()`, `applyTrimConstraints()`.
 - **Pick & Trim:** Klick 1 = Zielflaeche, Klick 2 = Schneidflaeche, `Trim both` optional,
-  atomarer Abbruch bei Nicht-Success, Kontaktkante wird erzeugt/aktualisiert.
+  atomarer Abbruch bei Nicht-Success, Kontaktkante wird erzeugt/aktualisiert. Einziges
+  Zwei-Klick-Gestenmodus seit R12a (Pick Pair entfernt); ESC erst Geste dann Modus, kein
+  Space-Shortcut mehr.
 - **Close Corner:** Drei Flaechen picken, optional `Trim all`; verkettete Trims werden bis zum
-  gemeinsamen Eckpunkt expandiert, Constraints aus frueheren Trims begrenzen die Expansion.
+  gemeinsamen Eckpunkt expandiert, Constraints aus frueheren Trims begrenzen die Expansion
+  (verletzte Constraints werden seit R11k ueberstimmt statt abgebrochen).
 - **Undo/Redo:** Ctrl+Z und Ctrl+Y/Button, snapshot-basiert, kein Recompute. UID-Rewrites halten
   aeltere Undo-/Redo-Eintraege nach wiederhergestellten Objekten konsistent.
-- **Sichtbarkeit:** `Hide point clouds` traversiert den DB-Baum und ueberspringt RelationResults.
+- **Sichtbarkeit:** `Hide point clouds` traversiert den DB-Baum und ueberspringt RelationResults,
+  uebersteht seit R11l Werkzeug-/Modenwechsel (nur Checkbox/Dialog-Schliessen setzen zurueck).
   `Hide planes` wirkt auch auf `ccFacet`-Kompositkinder. Restore respektiert Superseded-Status.
+- **Dialog (R12b):** vier `QGroupBox`-Bereiche (Interactive/Display/History/Automatic),
+  Ergebnistabelle einklappbar (Default eingeklappt, SeededPlaneDialog-Muster).
+- **Konsolen-Log (R12c):** jede handlungsrelevante Statusmeldung zusaetzlich ueber
+  `logToConsole()` mit "[qPlaneRelations] "-Praefix im CC-Konsolenfenster.
 
 ## Zentrale Invarianten
 
@@ -140,6 +187,12 @@ Trims" (bewusste Nutzerentscheidung) -> Fix-Task **R11k**.
 
 ## Kurzhistorie der letzten Befunde/Fixes
 
+- **R12c:** Umlaut-Vorsorge -- kein aktuelles Literal betroffen, aber `/utf-8` (MSVC, nur
+  qPlaneRelations-Target) + `logToConsole()`-Vervollstaendigung als praeventiver Fix.
+- **R12b:** Dialog neu gruppiert (vier QGroupBox), Ergebnistabelle einklappbar (Default
+  eingeklappt), reine Layout-Umsortierung.
+- **R12a:** Pick Pair + Space-Shortcut ersatzlos entfernt (Design-Entscheidung: Pick & Trim/
+  Close Corner decken den Nutzen ab).
 - **B24/R11l:** Hide-point-clouds wurde bei jedem Werkzeug-/Modenwechsel zurueckgesetzt statt nur
   beim Dialog-Schliessen. Fix: `restoreObstructingClouds()`/Checkbox-Reset aus
   `stopInteractiveMode()` entfernt (das ist der gemeinsame Pfad fuer Moduswechsel UND
@@ -167,8 +220,8 @@ Trims" (bewusste Nutzerentscheidung) -> Fix-Task **R11k**.
   geflattet; Kanten werden anhand von Lineage aktualisiert statt dupliziert.
 - **R10d-g/h:** Facet-Mesh-Fallback, Display-Propagation, Facet-Ancestor-Picking,
   Komposit-Sichtbarkeit/Highlight und Supersession-Hide-Fix.
-- **R9/R10 Basis:** Scope-getrennter Results-Root, Pick Pair, Update Corners, Hide-Checkboxen,
-  Space-Shortcut, Pick & Trim.
+- **R9/R10 Basis:** Scope-getrennter Results-Root, Update Corners, Hide-Checkboxen, Pick & Trim
+  (Pick Pair und der Space-Shortcut aus dieser Basis wurden in R12a wieder entfernt).
 
 ## Bekannte Stolperstellen
 
@@ -185,7 +238,7 @@ Trims" (bewusste Nutzerentscheidung) -> Fix-Task **R11k**.
 
 ## Naechste Arbeit nach Johannes' Rueckmeldung
 
-Wenn P1-P5 (neue Liste oben) gruen sind: Handoff fortschreiben und naechsten fachlichen Task aus
+Wenn P1-P5 (R12-Liste oben) gruen sind: Handoff fortschreiben und naechsten fachlichen Task aus
 `projectPlan.md`/Backlog planen. Wenn ein Punkt fehlschlaegt: Befund isolieren, reproduzierbaren
 Minimalpfad notieren, dann genau einen kleinen Fix-Task daraus schneiden (naechste Kennung wohl
-R11n).
+R12d).
