@@ -7,13 +7,13 @@ fuer neue Agenten. Repo-Regeln stehen in `AGENTS.md`; fachliche Wahrheit/Backlog
 ## Aktueller Stand
 
 R11 komplett (R11f/R11g/R11h/R11i/R11j/R11k/R11l/R11m) und **R12a/R12b/R12c** weiterhin
-umgesetzt; neu dazugekommen sind **R14-diag** und **R14-diag2** (nur Diagnose-
-Instrumentierung/Audits fuer B27, KEIN Fix). Stand dieser Session (2026-07-07):
+umgesetzt; neu dazugekommen sind **R14-diag**, **R14-diag2** und jetzt **R15**. Stand dieser
+Session (2026-07-07):
 `qPlaneRelations` Release-Target gebaut, Engine-Tests `qPlaneRelationsTests.exe`
 **53/53 gruen**, `cmake --install` erfolgreich. In derselben Session musste vor
 Build/Test/Install zusaetzlich `Env:PATH` im aufrufenden Prozess entfernt werden
 (`Path`+`PATH`-Kollision, sonst MSBuild `MSB6001`). Manuelle qCC-Abnahme fuer
-**R14-diag/R14-diag2/B27** ist jetzt vorrangig; die offene R12-P1-P5-Liste bleibt darunter
+**R15/B27** ist jetzt vorrangig; die offene R12-P1-P5-Liste bleibt darunter
 weiterhin relevant.
 
 ### R14-diag / R14-diag2: absturzfeste Trace-Instrumentierung + Delete-Audits fuer B27
@@ -47,6 +47,18 @@ Umgesetzt:
   Zweigen sind ok.
 - Der Crash liegt exakt am **ERSTEN Delete-Zweig-Supersede** (Input = plugin-eigenes
   Trim-Facet). Die Geometrie ist dabei unauffaellig; im Wuerfel-Repro `det=-1`, `cond=1`.
+- Trace beweist den dangling-pointer-Zustand direkt: `purgeEntityFromTrackedState()` deckte die
+  Close-Corner-Gesten-Slots **nicht** ab (`cornerAnchorsStillRefer=yes` im alten R14-diag2-
+  Trace), und Selektion-/Highlight-Bereinigung existierten im Delete-Zweig nicht
+  (`NO-CLEANUP-PATH`).
+- Entfernungs-API selbst ist korrekt (`removeFromDB(autoDelete=true)`, Tree-Modell informiert;
+  V80 entlastet). Der Crash lag damit **nicht** im Entfernen selbst, sondern im UAF-Fenster
+  danach.
+- Der letzte deterministische Trace-Befund vor R15: Crashfenster zwischen `Supersede/Delete:
+  exit` des **zweiten** Delete-Zweigs und dem `entry` des **dritten** Supersede-Zweigs.
+- Fehlerklasse ist damit dieselbe Familie wie B20, aber hier die Dereferenzierung **im selben
+  Klick-3-Durchlauf**. Das erklaert auch die damals bestandene R11-P4-Abnahme: Use-after-free
+  auf noch warmem Speicher manifestiert nicht zuverlaessig.
 - Ereignisanzeige aus frueheren Laeufen: `0xC0000005` in `QCC_DB_LIB.dll` bzw.
   `CloudCompare.exe`, zusaetzlich expliziter Hinweis auf moegliche Heap-Beschaedigung.
   Fehlerklasse daher aktuell: **Use-after-free / Double-Delete / stale GUI-model pointer**,
@@ -132,8 +144,8 @@ implementiert, je ein Commit:
   noch sichtbar; daraus folgt: Crash **vor** `refreshResultsView()`, also im Klick-3-
   Rechenpfad (`handleCloseCornerPick()` -> `performCloseCorner()`). Repro jetzt
   deterministisch (siehe R14-diag2 oben); Crash exakt am ersten Delete-Zweig-Supersede eines
-  wiederverwendeten Trim-Facets. **R14-diag/R14-diag2 fuegen nur Trace/Audits hinzu, keinen
-  Fix.**
+  wiederverwendeten Trim-Facets. R15 fixiert jetzt genau diese Halter-Bereinigung; die
+  Trace-Instrumentierung bleibt fuer die Abnahme aktivierbar.
 - **B29:** "Originalflaechen erneut pickbar" ist **kein Bug**. Ursache war ein zwischenzeitlich
   ausgefuehrtes Undo; damit waren die Originale korrekt wieder im Spiel. Befund geschlossen.
 - **B28:** doppelter SeededPlane-Results-Root nach Projekt-Laden bleibt offen, ist von B27
@@ -262,6 +274,11 @@ installierte Version R12a+R12b+R12c enthaelt.
   `%TEMP%\\qPlaneRelations_trace.log` zurueck. Neu in diag2: Delete-/Restore-Subtraces,
   Klick-3-Trim-Facet-Kennzeichnung und Dialog-Open-Results-Root-Inventar. Keine
   Geometrie-/Fix-Aenderung ausser Guard-Abbruch im Ausnahmefall.
+- **R15 / B27 (2026-07-07):** Delete-Fix auf drei Schichten: `purgeEntityFromTrackedState()`
+  bereinigt jetzt Selection/Highlight/Gestenhalter vor jeder Plugin-Loeschung; aktive
+  Close-Corner-Slots speichern nur noch UIDs; Pick-&-Trim/Close-Corner beenden die Geste
+  **vor** dem Rechen-/Supersede-Block, sodass im Delete-/Undo-/Kantenpflege-Pfad konstruktiv
+  keine Gesten-Rohzeiger mehr existieren. Die R14-Trace-Zeilen bleiben marker-gesteuert drin.
 - **R12c:** Umlaut-Vorsorge -- kein aktuelles Literal betroffen, aber `/utf-8` (MSVC, nur
   qPlaneRelations-Target) + `logToConsole()`-Vervollstaendigung als praeventiver Fix.
 - **R12b:** Dialog neu gruppiert (vier QGroupBox), Ergebnistabelle einklappbar (Default
@@ -317,17 +334,22 @@ installierte Version R12a+R12b+R12c enthaelt.
 
 ## Naechste Arbeit nach Johannes' Rueckmeldung
 
-1. **B27 zuerst diagnostisch abfahren:**
-    1. Marker-Datei `qPlaneRelations_trace.ON` neben `CloudCompare.exe` anlegen.
-    2. qCC starten und das Close-Corner-Absturzszenario reproduzieren (mehrere Versuche sind ok;
-       die Trace-Datei laeuft per Append weiter, Sitzungen sind an den Zeitstempeln erkennbar).
-    3. Nach dem Absturz `qPlaneRelations_trace.log` sichern und die letzten ~40 Zeilen melden
-       (die letzte Zeile ist die letzte vollstaendig abgeschlossene Stufe vor dem Crash).
-   4. Parallel den Windows-Ereignisanzeige-Eintrag mit **fehlerhaftem Modul** und
-      **Ausnahmecode** mitliefern.
-2. Dann die offene R12-P1-P5-Liste weiter abarbeiten.
-3. Wenn B27-Trace und R12-P1-P5 gruen/vorliegen: Handoff fortschreiben und den naechsten
-   fachlichen Task oder einen gezielten B27-Fix-Task schneiden.
+1. **R15 zuerst manuell abnehmen:**
+   1. **P1 (kritischster Punkt):** Wuerfel-Rezept exakt wie dokumentiert, mehrfach
+      (mind. 5 Durchlaeufe, alle acht Ecken ueber zwei Sessions): Ecke A schliessen -> Ecke B
+      mit Wiederverwendung von Trim-Facets schliessen -> kein Crash, kein Freeze. Mit
+      aktivem Trace muessen die Delete-Zeilen `selectionCleanup/highlightCleanup/slotsCleared`
+      passend zeigen; fuer den echten B27-Fall ist `slotsCleared=yes`/`highlightCleanup=yes`
+      der Zielbeleg.
+   2. **P2:** Das urspruengliche Scandaten-Szenario (zwei getrimmte + eine ungetrimmte
+      Flaeche, beide Trim-all-Varianten) -> kein Crash; danach Ansicht ausgiebig rotieren
+      (verzoegerter Crash-Pfad) -> stabil.
+   3. **P3 Regression:** volle Undo/Redo-Kette ueber einen Close-Corner-Lauf mit
+      Delete-Zweig -> korrekte Wiederherstellung, keine Wiederganger.
+   4. **P4 Regression:** Pick & Trim mit Trim-Facet als Ziel, B20-Szenario (Checkbox-Toggle
+      waehrend Geste), ESC-Leiter, Werkzeugwechsel mit Hide-Checkboxen.
+2. Wenn R15 gruen ist: Handoff fortschreiben und erst dann die offene R12-P1-P5-Liste
+   weiter abarbeiten oder den naechsten Backlog-Punkt schneiden.
 
 ## R14-diag2 Audits (Code-Beweise, KEIN Fix)
 
@@ -374,14 +396,19 @@ installierte Version R12a+R12b+R12c enthaelt.
    die jeweilige old->new-Aufloesung oder werden als historische Provenienz lesbar, aber nicht
    direkt dereferenzierbar. Das ist fuer Upstream-/Persistenzarbeit und auch B28 relevant, aber
    vom akuten B27-Crashpfad entkoppelt.
+5. **V84 - exakter UAF-Fundort im Code:** Zwischen `supersedeSource(second, ...)` und
+   `supersedeSource(third, ...)` dereferenzierte `performCloseCorner()` den gerade eventuell
+   geloeschten Rohzeiger **sofort wieder** -- zuerst in den nachgelagerten Trace-Zeilen
+   (`second.entity->getUniqueID()`, `hasMetaData(...)` im alten R14-diag2-Stand), danach
+   potentiell erneut in `findCommonAncestor({ first.entity, second.entity, third.entity })`.
+   Der Fundort liegt damit im Aufruferblock selbst, nicht in Redirect-/Provenienz-Maps
+   (diese sind UID-basiert) und nicht primaer im Tree-Modell.
 
 ## Aktuelles Hypothesen-Ranking fuer B27 (nur dokumentiert, NICHT gefixt)
 
-1. **Top-Kandidat:** Use-after-free ueber den aktiven Close-Corner-Gestenzustand
-   (`m_cornerAnchors` + lokale `CornerAnchor`-Kopien), weil das geloeschte Trim-Facet selbst zu
-   den drei gerade gepickten Entities gehoert und `cancelCurrentGesture()` erst nach
-   `performCloseCorner()` laeuft.
-2. **Zweiter Kandidat:** stale Selection-/Tree-/Highlight-Zustand fuer genau das geloeschte,
-   zuvor gepickte Facet; kein explizites Unselect/Cleanup vor `removeFromDB()`.
-3. **Dritter Kandidat:** Folgeeffekt in der R11m-Kantenpflege, falls der Trace zeigt, dass der
-   Delete-Zweig ueberlebt und erst waehrend/kurz nach Edge-Loeschung/Rebuild kippt.
+1. **Durch R15 adressiert:** Use-after-free ueber aktiven Gestenzustand / unmittelbare
+   Nach-Deref im `performCloseCorner()`-Aufruferblock.
+2. **Durch R15 mitadressiert:** stale Selection-/Highlight-Zustand fuer das geloeschte,
+   zuvor gepickte Facet.
+3. **Restrisiko nur falls P1/P2 weiter scheitern:** Folgeeffekt in R11m-Kantenpflege oder einem
+   spaeteren Tree-/Refresh-Pfad trotz bereinigter Halter.

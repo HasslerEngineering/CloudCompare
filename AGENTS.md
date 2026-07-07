@@ -284,6 +284,15 @@ da `ccOctree : public QObject, public CCCoreLib::DgmOctree`), ohne dass RegionGr
 - Für mehrere Schlüssel in einem Rutsch ist `setMetaData(QVariantMap, true)` der richtige
   Weg: existierende Schlüssel werden überschrieben, andere bleiben unangetastet.
 
+### Delete-/Lifetime-Fakt für qPlaneRelations (aus R15, 2026-07-07)
+
+- `qPlaneRelations::purgeEntityFromTrackedState(...)` ist die **verbindliche zentrale
+  Vorstufe vor jeder plugin-initiierten Entity-Entfernung** (`removeFromDB`, indirekte
+  Löschung über `removeChild`, Kanten-/Facet-Ersatz, Undo-Aufräumung). Neue Halter von
+  Entity-Lebensdauer/Identität (Rohzeiger, UIDs in aktivem Gestenzustand, Highlight- oder
+  Selektionsbuchführung) müssen dort registriert werden, sonst droht dieselbe Fehlerklasse
+  wie B20/B27 (Use-after-free nach Plugin-Löschung).
+
 ## Arbeitsregeln
 
 1. **Tasks einzeln ODER als Batch-Session gemäß Auftrag.** In Batch-Sessions gilt: ein

@@ -1209,16 +1209,13 @@ void qPlaneRelations::supersedeSource(ccHObject* source, UndoEntry& undoEntry)
 		traceB27(QStringLiteral("Supersede/Delete: after buildFacetSnapshot uid=%1 success=%2")
 		             .arg(sourceUid)
 		             .arg(snapshotBuilt ? QStringLiteral("yes") : QStringLiteral("no")));
-		purgeEntityFromTrackedState(source);
-		traceB27(QStringLiteral("Supersede/Delete: after purgeEntityFromTrackedState uid=%1 anchorCleared=%2 cornerAnchorsStillRefer=%3")
+		const TrackedStatePurgeResult purgeResult = purgeEntityFromTrackedState(sourceUid, source);
+		traceB27(QStringLiteral("Supersede/Delete: after purgeEntityFromTrackedState uid=%1 selectionCleanup=%2 highlightCleanup=%3 slotsCleared=%4 gestureAborted=%5")
 		             .arg(sourceUid)
-		             .arg((m_anchorEntity == nullptr && !m_hasAnchor) ? QStringLiteral("yes") : QStringLiteral("no"))
-		             .arg(std::any_of(m_cornerAnchors.begin(), m_cornerAnchors.end(),
-		                              [source](const CornerAnchor& anchor) { return anchor.entity == source; })
-		                      ? QStringLiteral("yes")
-		                      : QStringLiteral("no")));
-		traceB27(QStringLiteral("Supersede/Delete: NO-CLEANUP-PATH uid=%1 selectionCleanup=no highlightCleanup=no")
-		             .arg(sourceUid));
+		             .arg(purgeResult.selectionCleared ? QStringLiteral("yes") : QStringLiteral("no"))
+		             .arg(purgeResult.highlightCleared ? QStringLiteral("yes") : QStringLiteral("no"))
+		             .arg(purgeResult.slotsCleared ? QStringLiteral("yes") : QStringLiteral("no"))
+		             .arg(purgeResult.gestureAborted ? QStringLiteral("yes") : QStringLiteral("no")));
 		ccLog::Print(QString("[qPlaneRelations] supersedeSource(): '%1' is a plugin-owned trim facet -- deleted (not hidden).")
 		                 .arg(sourceName));
 		if (m_app)
@@ -1493,7 +1490,7 @@ ccPolyline* qPlaneRelations::createOrUpdatePairEdge(ccHObject* root, ccHObject* 
 			undoEntry.updatedEdgeSnapshots.push_back(std::move(snapshot));
 		}
 
-		purgeEntityFromTrackedState(existingEdge);
+		purgeEntityFromTrackedState(existingEdge->getUniqueID(), existingEdge);
 		if (m_app)
 		{
 			m_app->removeFromDB(existingEdge, true);
@@ -1833,17 +1830,17 @@ namespace
 	}
 }
 
-void qPlaneRelations::purgeEntityFromTrackedState(ccHObject* entity)
+qPlaneRelations::TrackedStatePurgeResult qPlaneRelations::purgeEntityFromTrackedState(unsigned entityUid, ccHObject* entity)
 {
+	TrackedStatePurgeResult result;
 	if (!entity)
 	{
-		return;
+		return result;
 	}
 
-	// V26 inventory (session-handoff.md R10h entry), applied: every raw ccHObject* this class
-	// holds that could reference `entity` or one of its composite children, EXCEPT the active
-	// Close-Corner corner-anchor list (`m_cornerAnchors`) and any external CC selection/model
-	// state. Those lifetimes are currently managed elsewhere, if at all.
+	// R15 invariant: this is the ONE place every plugin-initiated delete must pass through
+	// before removeFromDB()/removeChild(), so every future holder of entity identity/lifetime
+	// must register here as well.
 	m_hiddenPlanesPreviousVisibility.erase(
 	    std::remove_if(m_hiddenPlanesPreviousVisibility.begin(), m_hiddenPlanesPreviousVisibility.end(),
 	                   [entity](const HiddenPlaneEntry& e) {
@@ -1858,15 +1855,73 @@ void qPlaneRelations::purgeEntityFromTrackedState(ccHObject* entity)
 	                   }),
 	    m_hiddenCloudsPreviousVisibility.end());
 
-	// Defensive only: per the R11a spec, `entity` can never legitimately be the current
-	// anchor here (click 2 always resolves/ends the gesture via cancelCurrentGesture()
-	// before performTrim()/a future performCloseCorner() runs, and undo itself is disabled
-	// while a gesture is in progress) -- but guard against a dangling m_anchorEntity anyway.
+	if (entity->isSelected() && m_app)
+	{
+		m_app->setSelectedInDB(entity, false);
+		result.selectionCleared = true;
+	}
+
+	bool gestureTouched = false;
+	bool closeCornerSlotsTouched = false;
+
 	if (m_anchorEntity && isSelfOrDescendantOf(m_anchorEntity, entity))
 	{
+		clearPlanarHighlight(m_anchorEntity);
+		result.highlightCleared = true;
 		m_anchorEntity = nullptr;
 		m_hasAnchor = false;
+		gestureTouched = true;
 	}
+
+	const bool closeCornerGestureActive = !m_cornerAnchors.empty();
+	if (closeCornerGestureActive)
+	{
+		for (const CornerAnchor& anchor : m_cornerAnchors)
+		{
+			if (anchor.entityUid == 0)
+			{
+				continue;
+			}
+			ccHObject* anchorEntity = m_app && m_app->dbRootObject() ? m_app->dbRootObject()->find(anchor.entityUid) : nullptr;
+			if (anchor.entityUid == entityUid || (anchorEntity && isSelfOrDescendantOf(anchorEntity, entity)))
+			{
+				closeCornerSlotsTouched = true;
+			}
+			if (anchorEntity)
+			{
+				clearPlanarHighlight(anchorEntity);
+				result.highlightCleared = true;
+			}
+		}
+		if (closeCornerSlotsTouched)
+		{
+			m_cornerAnchors.clear();
+			m_hasAnchor = false;
+			result.slotsCleared = true;
+			gestureTouched = true;
+		}
+	}
+
+	if (gestureTouched)
+	{
+		updateUndoButtonState();
+		showOverlay(false);
+		if (m_interactiveWindow)
+		{
+			m_interactiveWindow->redraw(true, false);
+		}
+		if (m_interactiveModeActive && m_dialog)
+		{
+			const QString msg = closeCornerSlotsTouched
+			                        ? tr("Close Corner: gesture cancelled because one of the picked surfaces was removed.")
+			                        : tr("Pick & Trim: gesture cancelled because the anchor surface was removed.");
+			m_dialog->setStatusMessage(msg);
+			logToConsole(msg);
+			result.gestureAborted = true;
+		}
+	}
+
+	return result;
 }
 
 bool qPlaneRelations::isEntityAlive(ccHObject* entity) const
@@ -1927,7 +1982,7 @@ void qPlaneRelations::onUndoRequested()
 				redoEntry.edgesToRecreate.push_back(std::move(snapshot));
 			}
 		}
-		purgeEntityFromTrackedState(created);
+		purgeEntityFromTrackedState(created->getUniqueID(), created);
 		m_app->removeFromDB(created, true);
 	}
 
@@ -2017,7 +2072,7 @@ void qPlaneRelations::onUndoRequested()
 			}
 			for (ccHObject* corner : autoCorners)
 			{
-				purgeEntityFromTrackedState(corner);
+				purgeEntityFromTrackedState(corner->getUniqueID(), corner);
 				m_app->removeFromDB(corner, true);
 			}
 		}
@@ -2129,7 +2184,7 @@ void qPlaneRelations::onRedoRequested()
 		{
 			undoEntry.deletedSourceSnapshots.push_back(std::move(snapshot));
 		}
-		purgeEntityFromTrackedState(facet);
+		purgeEntityFromTrackedState(facet->getUniqueID(), facet);
 		m_app->removeFromDB(facet, true);
 	}
 	for (unsigned uid : entry.edgesToRedelete)
@@ -2145,7 +2200,7 @@ void qPlaneRelations::onRedoRequested()
 		{
 			undoEntry.updatedEdgeSnapshots.push_back(std::move(snapshot));
 		}
-		purgeEntityFromTrackedState(edge);
+		purgeEntityFromTrackedState(edge->getUniqueID(), edge);
 		m_app->removeFromDB(edge, true);
 	}
 
@@ -2398,10 +2453,13 @@ qPlaneRelations::MaintainEdgesResult qPlaneRelations::maintainAffectedEdges(ccHO
 		traceB27(QStringLiteral("CloseCorner/MaintainEdges/Delete: entry uid=%1 vertices=%2")
 		             .arg(edgeUid)
 		             .arg(edge->size()));
-		purgeEntityFromTrackedState(edge);
-		traceB27(QStringLiteral("CloseCorner/MaintainEdges/Delete: after purge uid=%1").arg(edgeUid));
-		traceB27(QStringLiteral("CloseCorner/MaintainEdges/Delete: NO-CLEANUP-PATH uid=%1 selectionCleanup=no highlightCleanup=no")
-		             .arg(edgeUid));
+		const TrackedStatePurgeResult purgeResult = purgeEntityFromTrackedState(edgeUid, edge);
+		traceB27(QStringLiteral("CloseCorner/MaintainEdges/Delete: after purge uid=%1 selectionCleanup=%2 highlightCleanup=%3 slotsCleared=%4 gestureAborted=%5")
+		             .arg(edgeUid)
+		             .arg(purgeResult.selectionCleared ? QStringLiteral("yes") : QStringLiteral("no"))
+		             .arg(purgeResult.highlightCleared ? QStringLiteral("yes") : QStringLiteral("no"))
+		             .arg(purgeResult.slotsCleared ? QStringLiteral("yes") : QStringLiteral("no"))
+		             .arg(purgeResult.gestureAborted ? QStringLiteral("yes") : QStringLiteral("no")));
 		traceB27(QStringLiteral("CloseCorner/MaintainEdges/Delete: before remove uid=%1 api=ccMainAppInterface::removeFromDB(autoDelete=true)")
 		             .arg(edgeUid));
 		m_app->removeFromDB(edge, true);
@@ -3065,9 +3123,12 @@ void qPlaneRelations::cancelCurrentGesture()
 	// (Pick Pair/Pick & Trim never populate m_cornerAnchors, so this is a no-op for them).
 	for (const CornerAnchor& anchor : m_cornerAnchors)
 	{
-		if (anchor.entity)
+		if (m_app && anchor.entityUid != 0)
 		{
-			clearPlanarHighlight(anchor.entity);
+			if (ccHObject* entity = m_app->dbRootObject() ? m_app->dbRootObject()->find(anchor.entityUid) : nullptr)
+			{
+				clearPlanarHighlight(entity);
+			}
 		}
 	}
 	m_cornerAnchors.clear();
@@ -3439,9 +3500,11 @@ void qPlaneRelations::onItemPicked(const ccPickingListener::PickedItem& pickedIt
 	setPlanarHighlight(entity, ccColor::Rgb(0, 200, 255)); // Farbe B
 
 	const bool trimBoth = m_dialog && m_dialog->trimBothSides();
-	performTrim(m_anchorEntity, m_anchorPoint3D, entity, p3D, trimBoth);
+	const unsigned anchorUid = m_anchorEntity ? m_anchorEntity->getUniqueID() : 0;
+	const unsigned cutterUid = entity ? entity->getUniqueID() : 0;
 	clearPlanarHighlight(entity);
 	cancelCurrentGesture();
+	performTrim(anchorUid, m_anchorPoint3D, cutterUid, p3D, trimBoth);
 }
 
 void qPlaneRelations::handleCloseCornerPick(const ccPickingListener::PickedItem& pickedItem)
@@ -3473,7 +3536,7 @@ void qPlaneRelations::handleCloseCornerPick(const ccPickingListener::PickedItem&
 	// R11b Umsetzungspunkt 2: double-pick of the same entity doesn't count as a click.
 	for (const CornerAnchor& anchor : m_cornerAnchors)
 	{
-		if (anchor.entity == entity)
+		if (anchor.entityUid == entity->getUniqueID())
 		{
 			if (m_dialog)
 			{
@@ -3489,7 +3552,7 @@ void qPlaneRelations::handleCloseCornerPick(const ccPickingListener::PickedItem&
 	// stay visibly marked (R11b spec requirement).
 	setPlanarHighlight(entity, ccColor::Rgb(120, 255, 120));
 	CornerAnchor anchor;
-	anchor.entity = entity;
+	anchor.entityUid = entity->getUniqueID();
 	anchor.point3D = p3D;
 	m_cornerAnchors.push_back(anchor);
 
@@ -3516,13 +3579,15 @@ void qPlaneRelations::handleCloseCornerPick(const ccPickingListener::PickedItem&
 	const CornerAnchor second = m_cornerAnchors[1];
 	const CornerAnchor third = m_cornerAnchors[2];
 	traceB27(QStringLiteral("CloseCorner/Click3: entry firstUid=%1 secondUid=%2 thirdUid=%3")
-	             .arg(first.entity ? first.entity->getUniqueID() : 0)
-	             .arg(second.entity ? second.entity->getUniqueID() : 0)
-	             .arg(third.entity ? third.entity->getUniqueID() : 0));
+	             .arg(first.entityUid)
+	             .arg(second.entityUid)
+	             .arg(third.entityUid));
 	// R11f/V32/B20: same defensive guard as the two-click modes -- `first`/`second` were
 	// picked at earlier clicks (`third` is the just-picked entity, always valid, see
 	// isEntityAlive()'s doc comment).
-	if (!isEntityAlive(first.entity) || !isEntityAlive(second.entity))
+	ccHObject* firstEntity = m_app && first.entityUid != 0 ? m_app->dbRootObject()->find(first.entityUid) : nullptr;
+	ccHObject* secondEntity = m_app && second.entityUid != 0 ? m_app->dbRootObject()->find(second.entityUid) : nullptr;
+	if (!isEntityAlive(firstEntity) || !isEntityAlive(secondEntity))
 	{
 		{
 			const QString msg = tr("Close Corner: an earlier-picked surface is no longer valid -- gesture cancelled.");
@@ -3536,32 +3601,50 @@ void qPlaneRelations::handleCloseCornerPick(const ccPickingListener::PickedItem&
 		return;
 	}
 	traceB27(QStringLiteral("CloseCorner/Click3: afterAliveGuards firstUid=%1 secondUid=%2 thirdUid=%3")
-	             .arg(first.entity ? first.entity->getUniqueID() : 0)
-	             .arg(second.entity ? second.entity->getUniqueID() : 0)
-	             .arg(third.entity ? third.entity->getUniqueID() : 0));
+	             .arg(first.entityUid)
+	             .arg(second.entityUid)
+	             .arg(third.entityUid));
 	traceB27(QStringLiteral("CloseCorner/Click3: entityKinds firstTrimFacet=%1 secondTrimFacet=%2 thirdTrimFacet=%3")
-	             .arg(isTrimFacetEntity(first.entity) ? QStringLiteral("yes") : QStringLiteral("no"))
-	             .arg(isTrimFacetEntity(second.entity) ? QStringLiteral("yes") : QStringLiteral("no"))
-	             .arg(isTrimFacetEntity(third.entity) ? QStringLiteral("yes") : QStringLiteral("no")));
+	             .arg(isTrimFacetEntity(firstEntity) ? QStringLiteral("yes") : QStringLiteral("no"))
+	             .arg(isTrimFacetEntity(secondEntity) ? QStringLiteral("yes") : QStringLiteral("no"))
+	             .arg(isTrimFacetEntity(entity) ? QStringLiteral("yes") : QStringLiteral("no")));
 	const bool trimAll = m_dialog && m_dialog->trimAllSurfaces();
-	performCloseCorner(first, second, third, trimAll);
 	cancelCurrentGesture();
+	performCloseCorner(first.entityUid, first.point3D,
+	                   second.entityUid, second.point3D,
+	                   third.entityUid, third.point3D, trimAll);
 }
 
-void qPlaneRelations::performCloseCorner(const CornerAnchor& first, const CornerAnchor& second,
-                                         const CornerAnchor& third, bool trimAll)
+void qPlaneRelations::performCloseCorner(unsigned firstUid, const CCVector3& firstPoint3D,
+                                         unsigned secondUid, const CCVector3& secondPoint3D,
+                                         unsigned thirdUid, const CCVector3& thirdPoint3D, bool trimAll)
 {
-	if (!m_app || !first.entity || !second.entity || !third.entity)
+	if (!m_app || firstUid == 0 || secondUid == 0 || thirdUid == 0)
 	{
+		return;
+	}
+
+	ccHObject* dbRoot = m_app->dbRootObject();
+	ccHObject* firstEntity = dbRoot ? dbRoot->find(firstUid) : nullptr;
+	ccHObject* secondEntity = dbRoot ? dbRoot->find(secondUid) : nullptr;
+	ccHObject* thirdEntity = dbRoot ? dbRoot->find(thirdUid) : nullptr;
+	if (!firstEntity || !secondEntity || !thirdEntity)
+	{
+		const QString msg = tr("Close Corner: one of the picked surfaces is no longer valid.");
+		if (m_dialog)
+		{
+			m_dialog->setStatusMessage(msg);
+		}
+		logToConsole(msg);
 		return;
 	}
 
 	PlanarSurface surface1;
 	PlanarSurface surface2;
 	PlanarSurface surface3;
-	if (!PlanarEntityAdapter::fromEntity(first.entity, surface1)
-	    || !PlanarEntityAdapter::fromEntity(second.entity, surface2)
-	    || !PlanarEntityAdapter::fromEntity(third.entity, surface3))
+	if (!PlanarEntityAdapter::fromEntity(firstEntity, surface1)
+	    || !PlanarEntityAdapter::fromEntity(secondEntity, surface2)
+	    || !PlanarEntityAdapter::fromEntity(thirdEntity, surface3))
 	{
 		{
 			const QString msg = tr("Close Corner: failed to read the geometry of one of the three surfaces.");
@@ -3577,9 +3660,9 @@ void qPlaneRelations::performCloseCorner(const CornerAnchor& first, const Corner
 	const RelationParams params = m_dialog ? m_dialog->relationParams() : RelationParams();
 	traceB27(QStringLiteral("CloseCorner: begin trimAll=%1 first=%2(%3) second=%4(%5) third=%6(%7)")
 	             .arg(trimAll ? QStringLiteral("true") : QStringLiteral("false"))
-	             .arg(first.entity->getName()).arg(first.entity->getUniqueID())
-	             .arg(second.entity->getName()).arg(second.entity->getUniqueID())
-	             .arg(third.entity->getName()).arg(third.entity->getUniqueID()));
+	             .arg(firstEntity->getName()).arg(firstUid)
+	             .arg(secondEntity->getName()).arg(secondUid)
+	             .arg(thirdEntity->getName()).arg(thirdUid));
 
 	RelationDiagnostics diagnostics;
 	diagnostics.log = [this](const std::string& line) {
@@ -3601,7 +3684,7 @@ void qPlaneRelations::performCloseCorner(const CornerAnchor& first, const Corner
 	{
 		{
 			const QString msg = tr("Close Corner: '%1'/'%2'/'%3' don't form a valid corner (two or more are parallel/coplanar). No change made.")
-			                        .arg(first.entity->getName(), second.entity->getName(), third.entity->getName());
+			                        .arg(firstEntity->getName(), secondEntity->getName(), thirdEntity->getName());
 			if (m_dialog)
 			{
 				m_dialog->setStatusMessage(msg);
@@ -3630,7 +3713,7 @@ void qPlaneRelations::performCloseCorner(const CornerAnchor& first, const Corner
 		return RelationEngine::trimConvexPolygon(intermediate, cutterB, keep, params);
 	};
 
-	const TrimResult trim1 = chainedTrim(surface1, first.point3D, surface2, surface3);
+	const TrimResult trim1 = chainedTrim(surface1, firstPoint3D, surface2, surface3);
 	traceB27(QStringLiteral("CloseCorner: chainedTrim surface=1 status=%1 inputVertices=%2 outputVertices=%3")
 	             .arg(formatTrimStatus(trim1.status))
 	             .arg(surface1.boundary.size())
@@ -3638,7 +3721,7 @@ void qPlaneRelations::performCloseCorner(const CornerAnchor& first, const Corner
 	if (trim1.status != TrimStatus::Success)
 	{
 		{
-			const QString msg = tr("Close Corner: '%1' %2. No change made.").arg(first.entity->getName(), trimStatusMessage(trim1.status));
+			const QString msg = tr("Close Corner: '%1' %2. No change made.").arg(firstEntity->getName(), trimStatusMessage(trim1.status));
 			if (m_dialog)
 			{
 				m_dialog->setStatusMessage(msg);
@@ -3647,7 +3730,7 @@ void qPlaneRelations::performCloseCorner(const CornerAnchor& first, const Corner
 		}
 		return;
 	}
-	const TrimResult trim2 = chainedTrim(surface2, second.point3D, surface1, surface3);
+	const TrimResult trim2 = chainedTrim(surface2, secondPoint3D, surface1, surface3);
 	traceB27(QStringLiteral("CloseCorner: chainedTrim surface=2 status=%1 inputVertices=%2 outputVertices=%3")
 	             .arg(formatTrimStatus(trim2.status))
 	             .arg(surface2.boundary.size())
@@ -3655,7 +3738,7 @@ void qPlaneRelations::performCloseCorner(const CornerAnchor& first, const Corner
 	if (trim2.status != TrimStatus::Success)
 	{
 		{
-			const QString msg = tr("Close Corner: '%1' %2. No change made.").arg(second.entity->getName(), trimStatusMessage(trim2.status));
+			const QString msg = tr("Close Corner: '%1' %2. No change made.").arg(secondEntity->getName(), trimStatusMessage(trim2.status));
 			if (m_dialog)
 			{
 				m_dialog->setStatusMessage(msg);
@@ -3667,7 +3750,7 @@ void qPlaneRelations::performCloseCorner(const CornerAnchor& first, const Corner
 	TrimResult trim3;
 	if (trimAll)
 	{
-		trim3 = chainedTrim(surface3, third.point3D, surface1, surface2);
+		trim3 = chainedTrim(surface3, thirdPoint3D, surface1, surface2);
 		traceB27(QStringLiteral("CloseCorner: chainedTrim surface=3 status=%1 inputVertices=%2 outputVertices=%3")
 		             .arg(formatTrimStatus(trim3.status))
 		             .arg(surface3.boundary.size())
@@ -3675,7 +3758,7 @@ void qPlaneRelations::performCloseCorner(const CornerAnchor& first, const Corner
 		if (trim3.status != TrimStatus::Success)
 		{
 			{
-				const QString msg = tr("Close Corner: '%1' %2. No change made.").arg(third.entity->getName(), trimStatusMessage(trim3.status));
+				const QString msg = tr("Close Corner: '%1' %2. No change made.").arg(thirdEntity->getName(), trimStatusMessage(trim3.status));
 				if (m_dialog)
 				{
 					m_dialog->setStatusMessage(msg);
@@ -3690,9 +3773,9 @@ void qPlaneRelations::performCloseCorner(const CornerAnchor& first, const Corner
 	// surface (against its two cutters, keep side of its own click point) -- combined with
 	// whatever constraints that surface's SOURCE already carries (earlier real trims) before
 	// gating/clipping the corner expansion below.
-	const std::vector<TrimConstraint> newConstraints1 = { makeConstraint(surface2, toCCVector3d(first.point3D)), makeConstraint(surface3, toCCVector3d(first.point3D)) };
-	const std::vector<TrimConstraint> newConstraints2 = { makeConstraint(surface1, toCCVector3d(second.point3D)), makeConstraint(surface3, toCCVector3d(second.point3D)) };
-	const std::vector<TrimConstraint> newConstraints3 = { makeConstraint(surface1, toCCVector3d(third.point3D)), makeConstraint(surface2, toCCVector3d(third.point3D)) };
+	const std::vector<TrimConstraint> newConstraints1 = { makeConstraint(surface2, toCCVector3d(firstPoint3D)), makeConstraint(surface3, toCCVector3d(firstPoint3D)) };
+	const std::vector<TrimConstraint> newConstraints2 = { makeConstraint(surface1, toCCVector3d(secondPoint3D)), makeConstraint(surface3, toCCVector3d(secondPoint3D)) };
+	const std::vector<TrimConstraint> newConstraints3 = { makeConstraint(surface1, toCCVector3d(thirdPoint3D)), makeConstraint(surface2, toCCVector3d(thirdPoint3D)) };
 
 	auto allConstraintsFor = [](ccHObject* entity, const std::vector<TrimConstraint>& added) {
 		std::vector<TrimConstraint> all = PlanarEntityAdapter::readTrimConstraints(entity);
@@ -3710,9 +3793,9 @@ void qPlaneRelations::performCloseCorner(const CornerAnchor& first, const Corner
 	// surface has ever survived (its own prior history plus this run's own two chained trims) --
 	// a constraint `corner` violates is no longer a refusal reason, it is OVERRIDDEN (see
 	// expandConvexPolygonToPoint()'s own doc comment) and reported below.
-	const std::vector<TrimConstraint> constraints1 = allConstraintsFor(first.entity, newConstraints1);
-	const std::vector<TrimConstraint> constraints2 = allConstraintsFor(second.entity, newConstraints2);
-	const std::vector<TrimConstraint> constraints3 = trimAll ? allConstraintsFor(third.entity, newConstraints3) : std::vector<TrimConstraint>();
+	const std::vector<TrimConstraint> constraints1 = allConstraintsFor(firstEntity, newConstraints1);
+	const std::vector<TrimConstraint> constraints2 = allConstraintsFor(secondEntity, newConstraints2);
+	const std::vector<TrimConstraint> constraints3 = trimAll ? allConstraintsFor(thirdEntity, newConstraints3) : std::vector<TrimConstraint>();
 	traceB27(QStringLiteral("CloseCorner: expand surface=1 constraintsRead=%1 inputVertices=%2")
 	             .arg(constraints1.size())
 	             .arg(trim1.polygon.size()));
@@ -3772,7 +3855,7 @@ void qPlaneRelations::performCloseCorner(const CornerAnchor& first, const Corner
 	{
 		logToConsole(tr("Close Corner: %1 earlier trim(s) overridden while closing '%2'/'%3'/'%4'.")
 		                 .arg(overriddenCount)
-		                 .arg(first.entity->getName(), second.entity->getName(), third.entity->getName()));
+		                 .arg(firstEntity->getName(), secondEntity->getName(), thirdEntity->getName()));
 	}
 
 	// Umsetzungspunkt 3c: result facets -- exactly Pick & Trim's own helper (ccFacet::Create()
@@ -3781,13 +3864,13 @@ void qPlaneRelations::performCloseCorner(const CornerAnchor& first, const Corner
 	// own chain (createTrimmedFacetEntity()'s `overriddenConstraints` param) so they don't haunt
 	// a later operation on it as a ghost gate.
 	traceB27(QStringLiteral("CloseCorner: createTrimmedFacetEntity surface=1 before inputVertices=%1").arg(polygon1.size()));
-	ccHObject* newFirst = createTrimmedFacetEntity(first.entity, surface1, polygon1, second.entity, toCCVector3d(first.point3D),
+	ccHObject* newFirst = createTrimmedFacetEntity(firstEntity, surface1, polygon1, secondEntity, toCCVector3d(firstPoint3D),
 	                                               newConstraints1, expanded1.overriddenConstraints);
 	traceB27(QStringLiteral("CloseCorner: createTrimmedFacetEntity surface=1 after success=%1 newUid=%2")
 	             .arg(newFirst ? QStringLiteral("true") : QStringLiteral("false"))
 	             .arg(newFirst ? newFirst->getUniqueID() : 0));
 	traceB27(QStringLiteral("CloseCorner: createTrimmedFacetEntity surface=2 before inputVertices=%1").arg(polygon2.size()));
-	ccHObject* newSecond = createTrimmedFacetEntity(second.entity, surface2, polygon2, first.entity, toCCVector3d(second.point3D),
+	ccHObject* newSecond = createTrimmedFacetEntity(secondEntity, surface2, polygon2, firstEntity, toCCVector3d(secondPoint3D),
 	                                                newConstraints2, expanded2.overriddenConstraints);
 	traceB27(QStringLiteral("CloseCorner: createTrimmedFacetEntity surface=2 after success=%1 newUid=%2")
 	             .arg(newSecond ? QStringLiteral("true") : QStringLiteral("false"))
@@ -3797,7 +3880,7 @@ void qPlaneRelations::performCloseCorner(const CornerAnchor& first, const Corner
 		traceB27(QStringLiteral("CloseCorner: createTrimmedFacetEntity surface=3 before inputVertices=%1").arg(polygon3.size()));
 	}
 	ccHObject* newThird = trimAll
-	    ? createTrimmedFacetEntity(third.entity, surface3, polygon3, first.entity, toCCVector3d(third.point3D),
+	    ? createTrimmedFacetEntity(thirdEntity, surface3, polygon3, firstEntity, toCCVector3d(thirdPoint3D),
 	                              newConstraints3, expanded3.overriddenConstraints)
 	    : nullptr;
 	if (trimAll)
@@ -3835,38 +3918,36 @@ void qPlaneRelations::performCloseCorner(const CornerAnchor& first, const Corner
 	// supersedeSource()) so its delete-vs-hide branch can record into it directly.
 	UndoEntry undoEntry;
 	undoEntry.description = trimAll
-	    ? tr("Close Corner ('%1'/'%2'/'%3')").arg(first.entity->getName(), second.entity->getName(), third.entity->getName())
-	    : tr("Close Corner ('%1'/'%2', '%3' untouched)").arg(first.entity->getName(), second.entity->getName(), third.entity->getName());
+	    ? tr("Close Corner ('%1'/'%2'/'%3')").arg(firstEntity->getName(), secondEntity->getName(), thirdEntity->getName())
+	    : tr("Close Corner ('%1'/'%2', '%3' untouched)").arg(firstEntity->getName(), secondEntity->getName(), thirdEntity->getName());
+
+	const bool firstDeletes = isTrimFacetEntity(firstEntity);
+	const bool secondDeletes = isTrimFacetEntity(secondEntity);
+	const bool thirdDeletes = isTrimFacetEntity(thirdEntity);
+	ccHObject* commonParent = findCommonAncestor({ firstEntity, secondEntity, thirdEntity });
 
 	// R10b Punkt 5 / R10h / R11d (B18): a source is either an "original" (hidden + Superseded,
 	// never deleted) or a plugin-owned trim facet from an earlier run (deleted outright) --
 	// decided per source by supersedeSource() (consolidated shared helper, R11d -- previously
 	// duplicated from performTrim()'s own local `supersede` lambda).
-	supersedeSource(first.entity, undoEntry);
+	supersedeSource(firstEntity, undoEntry);
 	traceB27(QStringLiteral("CloseCorner: supersede entityUid=%1 action=%2")
-	             .arg(first.entity->getUniqueID())
-	             .arg(first.entity->isA(CC_TYPES::FACET) && first.entity->hasMetaData(kMetaTrimSourceUniqueId)
-	                      ? QStringLiteral("deleted")
-	                      : QStringLiteral("hidden")));
-	supersedeSource(second.entity, undoEntry);
+	             .arg(firstUid)
+	             .arg(firstDeletes ? QStringLiteral("deleted") : QStringLiteral("hidden")));
+	supersedeSource(secondEntity, undoEntry);
 	traceB27(QStringLiteral("CloseCorner: supersede entityUid=%1 action=%2")
-	             .arg(second.entity->getUniqueID())
-	             .arg(second.entity->isA(CC_TYPES::FACET) && second.entity->hasMetaData(kMetaTrimSourceUniqueId)
-	                      ? QStringLiteral("deleted")
-	                      : QStringLiteral("hidden")));
+	             .arg(secondUid)
+	             .arg(secondDeletes ? QStringLiteral("deleted") : QStringLiteral("hidden")));
 	if (trimAll)
 	{
-		supersedeSource(third.entity, undoEntry);
+		supersedeSource(thirdEntity, undoEntry);
 		traceB27(QStringLiteral("CloseCorner: supersede entityUid=%1 action=%2")
-		             .arg(third.entity->getUniqueID())
-		             .arg(third.entity->isA(CC_TYPES::FACET) && third.entity->hasMetaData(kMetaTrimSourceUniqueId)
-		                      ? QStringLiteral("deleted")
-		                      : QStringLiteral("hidden")));
+		             .arg(thirdUid)
+		             .arg(thirdDeletes ? QStringLiteral("deleted") : QStringLiteral("hidden")));
 	}
 
-	ccHObject* effectiveThird = trimAll ? newThird : third.entity;
+	ccHObject* effectiveThird = trimAll ? newThird : thirdEntity;
 
-	ccHObject* commonParent = findCommonAncestor({ first.entity, second.entity, third.entity });
 	ccHObject* root = findExistingResultsRoot(commonParent);
 	if (!root)
 	{
@@ -4008,16 +4089,30 @@ void qPlaneRelations::performCloseCorner(const CornerAnchor& first, const Corner
 	}
 }
 
-void qPlaneRelations::performTrim(ccHObject* targetEntity, const CCVector3& targetKeepPoint,
-                                  ccHObject* cutterEntity, const CCVector3& cutterKeepPoint, bool trimBoth)
+void qPlaneRelations::performTrim(unsigned targetUid, const CCVector3& targetKeepPoint,
+                                  unsigned cutterUid, const CCVector3& cutterKeepPoint, bool trimBoth)
 {
-	if (!m_app || !targetEntity || !cutterEntity)
+	if (!m_app || targetUid == 0 || cutterUid == 0)
 	{
 		return;
 	}
+
+	ccHObject* dbRoot = m_app->dbRootObject();
+	ccHObject* targetEntity = dbRoot ? dbRoot->find(targetUid) : nullptr;
+	ccHObject* cutterEntity = dbRoot ? dbRoot->find(cutterUid) : nullptr;
+	if (!targetEntity || !cutterEntity)
+	{
+		const QString msg = tr("Pick & Trim: one of the picked surfaces is no longer valid.");
+		if (m_dialog)
+		{
+			m_dialog->setStatusMessage(msg);
+		}
+		logToConsole(msg);
+		return;
+	}
 	traceB27(QStringLiteral("performTrim: enter target=%1(%2) cutter=%3(%4) trimBoth=%5")
-	             .arg(targetEntity->getName()).arg(targetEntity->getUniqueID())
-	             .arg(cutterEntity->getName()).arg(cutterEntity->getUniqueID())
+	             .arg(targetEntity->getName()).arg(targetUid)
+	             .arg(cutterEntity->getName()).arg(cutterUid)
 	             .arg(trimBoth ? QStringLiteral("true") : QStringLiteral("false")));
 
 	PlanarSurface targetSurface;
@@ -4233,14 +4328,23 @@ void qPlaneRelations::performTrim(ccHObject* targetEntity, const CCVector3& targ
 	undoEntry.description = trimBoth
 	    ? tr("trim of '%1'/'%2'").arg(targetEntity->getName(), cutterEntity->getName())
 	    : tr("trim of '%1'").arg(targetEntity->getName());
+	const bool targetDeletes = isTrimFacetEntity(targetEntity);
+	const bool cutterDeletes = isTrimFacetEntity(cutterEntity);
+	ccHObject* commonParent = findCommonAncestor({ targetEntity, cutterEntity });
 
 	// R10b Punkt 5 / R10h (B12 root cause) / R11d (B18): a source is either an "original"
 	// (hidden + Superseded, never deleted) or a plugin-owned trim facet from an earlier run
 	// (deleted outright, see supersedeSource()'s doc comment) -- decided per source.
 	supersedeSource(targetEntity, undoEntry);
+	traceB27(QStringLiteral("performTrim: supersede targetUid=%1 action=%2")
+	             .arg(targetUid)
+	             .arg(targetDeletes ? QStringLiteral("deleted") : QStringLiteral("hidden")));
 	if (trimBoth)
 	{
 		supersedeSource(cutterEntity, undoEntry);
+		traceB27(QStringLiteral("performTrim: supersede cutterUid=%1 action=%2")
+		             .arg(cutterUid)
+		             .arg(cutterDeletes ? QStringLiteral("deleted") : QStringLiteral("hidden")));
 	}
 
 	// R11j/B21-Rest: contact segment derived from the POST-constraint-clip geometry (item 4) --
@@ -4276,7 +4380,6 @@ void qPlaneRelations::performTrim(ccHObject* targetEntity, const CCVector3& targ
 	const unsigned uidTarget = newTarget->getUniqueID();
 	const unsigned uidCutter = cutterForEdge->getUniqueID();
 
-	ccHObject* commonParent = findCommonAncestor({ targetEntity, cutterEntity });
 	ccHObject* root = findExistingResultsRoot(commonParent);
 	if (!root)
 	{

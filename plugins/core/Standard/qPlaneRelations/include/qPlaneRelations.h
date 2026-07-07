@@ -191,9 +191,10 @@ private:
 	//! Close Corner only ever create the contact edge once per pair -- repeated re-trims of the
 	//! same underlying pair extend it instead (createOrUpdatePairEdge()).
 	ccPolyline* findExistingEdgeForPair(ccHObject* root, ccHObject* entityA, ccHObject* entityB) const;
-	//! R10b: reads `targetEntity`/`cutterEntity`'s current geometry, trims `targetEntity`
-	//! against `cutterEntity`'s plane (keeping the side of `targetKeepPoint`), and -- if
-	//! `trimBoth` -- symmetrically trims `cutterEntity` against `targetEntity`'s ORIGINAL
+	//! R10b: resolves `targetUid`/`cutterUid` against the live DB tree, reads that current
+	//! geometry, trims the target against the cutter's plane (keeping the side of
+	//! `targetKeepPoint`), and -- if `trimBoth` -- symmetrically trims the cutter against the
+	//! target's ORIGINAL
 	//! plane (keeping the side of `cutterKeepPoint`), both computed from the untouched source
 	//! geometry (order-independent, see projectPlan.md R10b). On success: creates the
 	//! resulting ccFacet(s) as siblings of their source, marks the source(s)
@@ -202,8 +203,8 @@ private:
 	//! non-Success TrimStatus (Parallel/WouldVanish/AmbiguousSide): status-line message only,
 	//! no scene change at all (atomic -- if "Trim both" is on and either side fails, neither is
 	//! applied).
-	void performTrim(ccHObject* targetEntity, const CCVector3& targetKeepPoint,
-	                 ccHObject* cutterEntity, const CCVector3& cutterKeepPoint, bool trimBoth);
+	void performTrim(unsigned targetUid, const CCVector3& targetKeepPoint,
+	                 unsigned cutterUid, const CCVector3& cutterKeepPoint, bool trimBoth);
 
 	// --- R11b (B16): "Close Corner" (three-click gesture) ---------------------------------
 
@@ -217,7 +218,7 @@ private:
 	//! Maus").
 	struct CornerAnchor
 	{
-		ccHObject* entity = nullptr;
+		unsigned entityUid = 0;
 		CCVector3 point3D;
 	};
 	//! R11b: dispatched from onItemPicked() when m_gesture == CloseCorner, instead of the
@@ -229,11 +230,13 @@ private:
 	//! three) trimmed facets, the (up to three) contact edges for pairs that don't already
 	//! have one, and the corner point via the existing rebuildCornersFromExistingEdges()
 	//! corner stage -- then pushes ONE combined undo entry for the whole operation.
-	void performCloseCorner(const CornerAnchor& first, const CornerAnchor& second,
-	                        const CornerAnchor& third, bool trimAll);
+	void performCloseCorner(unsigned firstUid, const CCVector3& firstPoint3D,
+	                        unsigned secondUid, const CCVector3& secondPoint3D,
+	                        unsigned thirdUid, const CCVector3& thirdPoint3D, bool trimAll);
 
-	//! R11b: anchors collected so far in an in-progress Close Corner gesture (0-3 entries;
-	//! resolved and cleared again once the third click completes the gesture).
+	//! R11b/R15: anchors collected so far in an in-progress Close Corner gesture (0-3 entries;
+	//! stored as UniqueIDs, not raw pointers, so the gesture state itself never owns a
+	//! potentially dangling entity pointer across a delete).
 	std::vector<CornerAnchor> m_cornerAnchors;
 
 	// --- R11a (B15): undo for interactive actions -----------------------------------------
@@ -465,24 +468,28 @@ private:
 	void updateUndoButtonState();
 	//! R11h: same idea as updateUndoButtonState(), for the Redo button/m_redoStack.
 	void updateRedoButtonState();
-	//! R10h/V26-derived: before an entity is actually removed (by undo, or any future caller),
-	//! purges every raw ccHObject* this class holds that refers to `entity` or one of its
-	//! descendants -- m_hiddenPlanesPreviousVisibility (node AND guard fields),
-	//! m_hiddenCloudsPreviousVisibility, and (defensively; see R11a spec Punkt 2a) the current
-	//! single-anchor state (`m_anchorEntity`/`m_hasAnchor`). It does NOT currently clear
-	//! `m_cornerAnchors` or CC selection/highlight state; those remain the caller's
-	//! responsibility. Without this, a later restore/highlight call would dereference a
-	//! dangling pointer.
-	void purgeEntityFromTrackedState(ccHObject* entity);
+	//! R10h/V26/R15-derived: before an entity is actually removed (by undo, supersede, edge
+	//! refresh, or any future caller), purges every plugin-visible holder that refers to that
+	//! entity or one of its descendants -- hide bookkeeping, current gesture state, and any
+	//! selection/highlight state the plugin can actively clear. MUST be called before EVERY
+	//! plugin-initiated entity removal; new holders introduced later must register here first.
+	struct TrackedStatePurgeResult
+	{
+		bool selectionCleared = false;
+		bool highlightCleared = false;
+		bool slotsCleared = false;
+		bool gestureAborted = false;
+	};
+	TrackedStatePurgeResult purgeEntityFromTrackedState(unsigned entityUid, ccHObject* entity);
 	//! R11f/V32/B20: whether `entity` is still a live member of the DB tree (found under
-	//! `m_app->dbRootObject()` by pointer AND UniqueID) -- `m_anchorEntity`/`CornerAnchor::
-	//! entity` are raw pointers with no lifetime tracking beyond `purgeEntityFromTrackedState()`
-	//! (which only runs on removals THIS plugin itself performs); anything else that removes an
-	//! anchored entity out from under an in-progress gesture (manual DB-tree deletion, a future
-	//! code path this class doesn't yet know about) would otherwise leave a dangling pointer
-	//! that crashes on the next click-2/click-3 dereference. Called defensively at every gesture-
-	//! resolve point that dereferences a previously-picked anchor, never at pick time itself
-	//! (the just-picked entity came straight from the picking hub, always valid).
+	//! `m_app->dbRootObject()` by pointer AND UniqueID) -- `m_anchorEntity` remains a raw
+	//! pointer with no lifetime tracking beyond `purgeEntityFromTrackedState()` (which only
+	//! runs on removals THIS plugin itself performs); anything else that removes an anchored
+	//! entity out from under an in-progress gesture (manual DB-tree deletion, a future code
+	//! path this class doesn't yet know about) would otherwise leave a dangling pointer that
+	//! crashes on the next click-2 dereference. Called defensively at every gesture-resolve
+	//! point that dereferences a previously-picked anchor, never at pick time itself (the
+	//! just-picked entity came straight from the picking hub, always valid).
 	bool isEntityAlive(ccHObject* entity) const;
 
 	//! R11a: LIFO stack of reversible interactive actions. Unbounded depth (entries are a
