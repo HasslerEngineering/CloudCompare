@@ -469,8 +469,10 @@ private:
 	//! purges every raw ccHObject* this class holds that refers to `entity` or one of its
 	//! descendants -- m_hiddenPlanesPreviousVisibility (node AND guard fields),
 	//! m_hiddenCloudsPreviousVisibility, and (defensively; see R11a spec Punkt 2a) the current
-	//! anchor/corner-anchor state. Without this, a later restore/highlight call would
-	//! dereference a dangling pointer.
+	//! single-anchor state (`m_anchorEntity`/`m_hasAnchor`). It does NOT currently clear
+	//! `m_cornerAnchors` or CC selection/highlight state; those remain the caller's
+	//! responsibility. Without this, a later restore/highlight call would dereference a
+	//! dangling pointer.
 	void purgeEntityFromTrackedState(ccHObject* entity);
 	//! R11f/V32/B20: whether `entity` is still a live member of the DB tree (found under
 	//! `m_app->dbRootObject()` by pointer AND UniqueID) -- `m_anchorEntity`/`CornerAnchor::

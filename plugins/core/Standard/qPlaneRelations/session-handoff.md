@@ -7,17 +7,18 @@ fuer neue Agenten. Repo-Regeln stehen in `AGENTS.md`; fachliche Wahrheit/Backlog
 ## Aktueller Stand
 
 R11 komplett (R11f/R11g/R11h/R11i/R11j/R11k/R11l/R11m) und **R12a/R12b/R12c** weiterhin
-umgesetzt; neu dazugekommen ist **R14-diag** (nur Diagnose-Instrumentierung fuer B27, KEIN Fix).
-Stand dieser Session (2026-07-07): `qPlaneRelations` Release-Target gebaut, Engine-Tests
-`qPlaneRelationsTests.exe` **53/53 gruen**, `cmake --install` erfolgreich. Der erste
-Install-Versuch scheiterte sandbox-bedingt mit `Permission denied` auf
-`CloudCompare-install/CloudCompare/CC_FBO_LIB.dll`; derselbe `cmake --install` lief ausserhalb
-der Sandbox danach sauber durch. Manuelle qCC-Abnahme fuer **R14-diag/B27** ist jetzt vorrangig;
-die offene R12-P1-P5-Liste bleibt darunter weiterhin relevant.
+umgesetzt; neu dazugekommen sind **R14-diag** und **R14-diag2** (nur Diagnose-
+Instrumentierung/Audits fuer B27, KEIN Fix). Stand dieser Session (2026-07-07):
+`qPlaneRelations` Release-Target gebaut, Engine-Tests `qPlaneRelationsTests.exe`
+**53/53 gruen**, `cmake --install` erfolgreich. In derselben Session musste vor
+Build/Test/Install zusaetzlich `Env:PATH` im aufrufenden Prozess entfernt werden
+(`Path`+`PATH`-Kollision, sonst MSBuild `MSB6001`). Manuelle qCC-Abnahme fuer
+**R14-diag/R14-diag2/B27** ist jetzt vorrangig; die offene R12-P1-P5-Liste bleibt darunter
+weiterhin relevant.
 
-### R14-diag: absturzfeste Trace-Instrumentierung fuer B27 (Close Corner Klick 3)
+### R14-diag / R14-diag2: absturzfeste Trace-Instrumentierung + Delete-Audits fuer B27
 
-Umgesetzt in einem noch uncommitteten Arbeitsstand:
+Umgesetzt:
 - marker-gesteuerter Crash-Trace `qPlaneRelations_trace.log` (Append, Zeitstempel mit
   Millisekunden, `flush` + `_commit` nach jeder Zeile) ueber `qPlaneRelations_trace.ON` im
   selben Verzeichnis wie `CloudCompare.exe`; Fallback fuer die **Logdatei** nach `%TEMP%`, falls
@@ -33,6 +34,29 @@ Umgesetzt in einem noch uncommitteten Arbeitsstand:
   `expandConvexPolygonToPoint()` / `applyTrimConstraints()` sowie dem internen
   `clipPolygon2D()`; ein Guard-Treffer schreibt `GUARD TRIPPED: ...` in den Trace und bricht die
   laufende Operation kontrolliert mit Statusmeldung ab statt weiterzuhangen.
+- R14-diag2 zusaetzlich: Delete-Zweig-Subtraces in `supersedeSource()` und der
+  R11m-Kantenloeschung, Restore-Subtraces in `restoreDeletedFacet()` /
+  `restoreDeletedEdge()`, Klick-3-Klassifikation `isTrimFacet yes/no` je Input sowie
+  Dialog-Open-Inventar aller vorhandenen Results-Roots (Anzahl + UIDs).
+
+**B27-Repro jetzt deterministisch (synthetische Minimalszene):**
+`Frisches Projekt -> Wuerfel aus Primitive Factory -> nachsamplen -> Seed-Ebenen auf den Flaechen erzeugen -> Close Corner an Ecke A (drei Original-Ebenen, "Trim all" an) -> Close Corner an Ecke B, die EINES der eben erzeugten Trim-Facets wiederverwendet -> Crash.`
+
+**Trace-/Crash-Befundstand:**
+- Hidden-Zweig-Supersedes laufen vollstaendig durch; auch gemischte Laeufe mit zwei Hidden-
+  Zweigen sind ok.
+- Der Crash liegt exakt am **ERSTEN Delete-Zweig-Supersede** (Input = plugin-eigenes
+  Trim-Facet). Die Geometrie ist dabei unauffaellig; im Wuerfel-Repro `det=-1`, `cond=1`.
+- Ereignisanzeige aus frueheren Laeufen: `0xC0000005` in `QCC_DB_LIB.dll` bzw.
+  `CloudCompare.exe`, zusaetzlich expliziter Hinweis auf moegliche Heap-Beschaedigung.
+  Fehlerklasse daher aktuell: **Use-after-free / Double-Delete / stale GUI-model pointer**,
+  Manifestation teils sofort, teils verzoegert (z. B. erst beim Rotieren).
+- Zusatzbeobachtung (V81): In allen Crash-Faellen war das zu loeschende Facet eines der drei
+  **soeben gepickten** Entities. CC-Selektion/Pick-Zustand und der aktive Dialog-
+  Gestenzustand/Highlight sind daher Top-Verdaechtige.
+- Historischer Hinweis: Das Szenario entspricht P4 der frueheren R11f-R11i-Abnahme, die damals
+  bestand. Entweder spaetere Regression (am ehesten R11m/R12-Zeitfenster) oder damals schon
+  stille Korruption mit gluecklicher Nicht-Manifestation.
 
 **Abnahmeergebnis P1-P5 (R11j/R11k/R11m/R11l-Runde): VOLLSTAENDIG BESTANDEN.** Alle Pruefpunkte
 positiv, insbesondere das Rundlauf-Szenario (P1) konvergiert wie erwartet. R11 ist damit
@@ -106,9 +130,14 @@ implementiert, je ein Commit:
 - **B27:** Close Corner stuerzt ungefaehr um den dritten Klick ab. Beobachteter Ablauf:
   kurzes Einfrieren (~1 s), dann Prozessabsturz. Nach dem Absturz waren Gesten-Marker und Linie
   noch sichtbar; daraus folgt: Crash **vor** `refreshResultsView()`, also im Klick-3-
-  Rechenpfad (`handleCloseCornerPick()` -> `performCloseCorner()`). Zeitpunkt/Trigger im
-  Nutzerablauf noch nicht exakt lokalisiert; Repro-Bedingungen offen. **R14-diag fuegt nur
-  Trace-Instrumentierung hinzu, keinen Fix.**
+  Rechenpfad (`handleCloseCornerPick()` -> `performCloseCorner()`). Repro jetzt
+  deterministisch (siehe R14-diag2 oben); Crash exakt am ersten Delete-Zweig-Supersede eines
+  wiederverwendeten Trim-Facets. **R14-diag/R14-diag2 fuegen nur Trace/Audits hinzu, keinen
+  Fix.**
+- **B29:** "Originalflaechen erneut pickbar" ist **kein Bug**. Ursache war ein zwischenzeitlich
+  ausgefuehrtes Undo; damit waren die Originale korrekt wieder im Spiel. Befund geschlossen.
+- **B28:** doppelter SeededPlane-Results-Root nach Projekt-Laden bleibt offen, ist von B27
+  unabhaengig und in der SeededPlane-Doku separat weiterzufuehren (kein Fix hier).
 
 **Einordnung P2 (kein Implementierungsfehler, Spec-Luecke):** R11i hat nur die Corner-Expansion
 gegen fruehere Trim-Constraints abgesichert. Der Verlaengern-Zweig eines *normalen* Trims
@@ -225,12 +254,14 @@ installierte Version R12a+R12b+R12c enthaelt.
 
 ## Kurzhistorie der letzten Befunde/Fixes
 
-- **R14-diag / B27 (2026-07-07):** absturzfeste Dateitraces fuer den Close-Corner-Klick-3-Pfad
-  und `performTrim()` eingebaut, plus Diagnose-Guards in Kantenpflege-/Constraint-Schleifen.
-  Aktivierung: Marker-Datei `qPlaneRelations_trace.ON` neben
-  `CloudCompare-install/CloudCompare/CloudCompare.exe` anlegen; Log landet bevorzugt daneben als
-  `qPlaneRelations_trace.log`, faellt bei Schreibproblemen auf `%TEMP%\\qPlaneRelations_trace.log`
-  zurueck. Keine Geometrie-/Fix-Aenderung ausser Guard-Abbruch im Ausnahmefall.
+- **R14-diag / R14-diag2 / B27 (2026-07-07):** absturzfeste Dateitraces fuer den
+  Close-Corner-Klick-3-Pfad und `performTrim()` eingebaut, plus Diagnose-Guards in
+  Kantenpflege-/Constraint-Schleifen. Aktivierung: Marker-Datei `qPlaneRelations_trace.ON`
+  neben `CloudCompare-install/CloudCompare/CloudCompare.exe` anlegen; Log landet bevorzugt
+  daneben als `qPlaneRelations_trace.log`, faellt bei Schreibproblemen auf
+  `%TEMP%\\qPlaneRelations_trace.log` zurueck. Neu in diag2: Delete-/Restore-Subtraces,
+  Klick-3-Trim-Facet-Kennzeichnung und Dialog-Open-Results-Root-Inventar. Keine
+  Geometrie-/Fix-Aenderung ausser Guard-Abbruch im Ausnahmefall.
 - **R12c:** Umlaut-Vorsorge -- kein aktuelles Literal betroffen, aber `/utf-8` (MSVC, nur
   qPlaneRelations-Target) + `logToConsole()`-Vervollstaendigung als praeventiver Fix.
 - **R12b:** Dialog neu gruppiert (vier QGroupBox), Ergebnistabelle einklappbar (Default
@@ -287,22 +318,70 @@ installierte Version R12a+R12b+R12c enthaelt.
 ## Naechste Arbeit nach Johannes' Rueckmeldung
 
 1. **B27 zuerst diagnostisch abfahren:**
-   1. Marker-Datei `qPlaneRelations_trace.ON` neben `CloudCompare.exe` anlegen.
-   2. qCC starten und das Close-Corner-Absturzszenario reproduzieren (mehrere Versuche sind ok;
-      die Trace-Datei laeuft per Append weiter, Sitzungen sind an den Zeitstempeln erkennbar).
-   3. Nach dem Absturz `qPlaneRelations_trace.log` sichern und die letzten ~40 Zeilen melden
-      (die letzte Zeile ist die letzte vollstaendig abgeschlossene Stufe vor dem Crash).
+    1. Marker-Datei `qPlaneRelations_trace.ON` neben `CloudCompare.exe` anlegen.
+    2. qCC starten und das Close-Corner-Absturzszenario reproduzieren (mehrere Versuche sind ok;
+       die Trace-Datei laeuft per Append weiter, Sitzungen sind an den Zeitstempeln erkennbar).
+    3. Nach dem Absturz `qPlaneRelations_trace.log` sichern und die letzten ~40 Zeilen melden
+       (die letzte Zeile ist die letzte vollstaendig abgeschlossene Stufe vor dem Crash).
    4. Parallel den Windows-Ereignisanzeige-Eintrag mit **fehlerhaftem Modul** und
       **Ausnahmecode** mitliefern.
 2. Dann die offene R12-P1-P5-Liste weiter abarbeiten.
 3. Wenn B27-Trace und R12-P1-P5 gruen/vorliegen: Handoff fortschreiben und den naechsten
    fachlichen Task oder einen gezielten B27-Fix-Task schneiden.
 
-Aktuelle Hypothesen-Kandidaten (nur dokumentiert, NICHT gefixt):
-- `maintainAffectedEdges()` in `src/qPlaneRelations.cpp` bleibt Hauptverdaechtiger fuer den
-  beobachteten Freeze-dann-Crash, weil dort im Klick-3-Pfad mehrere bestehende Kanten geloescht
-  und sofort neu aufgebaut werden (`qPlaneRelations.cpp`, Funktion ab Zeile ~2261 im aktuellen
-  Stand; besonders der Schleifenrumpf um `buildEdgeSnapshot()` / `removeFromDB()` / `rebuild`).
-- Falls der Trace **vor** der Kantenpflege endet, sind die drei `createOrUpdatePairEdge()`-
-  Aufrufe im Close-Corner-Pfad der naechste Kandidat (`qPlaneRelations.cpp`, Block um
-  "edge 1-2/1-3/2-3 before createOrUpdatePairEdge").
+## R14-diag2 Audits (Code-Beweise, KEIN Fix)
+
+1. **V80 - Entfernungs-API / Modellbenachrichtigung:** Der Delete-Zweig in
+   `supersedeSource()` entfernt plugin-eigene Trim-Facets ueber
+   `m_app->removeFromDB(source, true)` (`src/qPlaneRelations.cpp`, `supersedeSource()`).
+   `MainWindow::removeFromDB()` delegiert das an `m_ccRoot->removeElement(obj)` und
+   `ccDBRoot::removeElement()` kapselt die Entfernung modellsauber in
+   `beginRemoveRows()` / `parent->removeChild()` / `endRemoveRows()` (`qCC/mainwindow.cpp`,
+   `qCC/db_tree/ccDBRoot.cpp`). Dasselbe Muster nutzt auch die R11m-Kantenloeschung.
+   Fazit: kein plugin-seitiges "delete am Modell vorbei". Referenzabweichung: andere Plugins
+   nutzen teils ebenfalls `removeFromDB()` (modellsauber) oder bei bewusstem Umhaengen
+   `removeFromDB(obj, false)`/temporaires Aushaengen (`qCompass`, `MainWindow::
+   removeObjectTemporarilyFromDBTree()`).
+2. **V81 - Rohe-Zeiger-Lebensdauer zur Loeschzeit:** `purgeEntityFromTrackedState()` raeumt
+   nur `m_hiddenPlanesPreviousVisibility`, `m_hiddenCloudsPreviousVisibility` und defensiv
+   `m_anchorEntity`/`m_hasAnchor` auf (`src/qPlaneRelations.cpp`, `purgeEntityFromTrackedState()`;
+   Header-Kommentar in `include/qPlaneRelations.h` jetzt korrigiert). Es raeumt **nicht**
+   `m_cornerAnchors`, **nicht** CC-Selektion und **nicht** Highlight-/Dialogzustand. Im
+   Close-Corner-Klick-3-Pfad werden die drei `CornerAnchor`s nach den Alive-Guards in lokale
+   Kopien uebernommen, `performCloseCorner()` ausgefuehrt und **erst danach**
+   `cancelCurrentGesture()` aufgerufen (`handleCloseCornerPick()`). Damit bleiben beim
+   Delete-Zweig mindestens die lokale `third`/`first`/`second`-Kopie und die Mitgliedsliste
+   `m_cornerAnchors` auf das soeben geloeschte Facet zeigend. `cancelCurrentGesture()` wuerde
+   spaeter ueber genau diese Zeiger `clearPlanarHighlight(anchor.entity)` laufen. Das ist
+   aktuell der staerkste UAF-Kandidat. Zusatz: `source->isSelected()` ist im Delete-Zweig
+   moeglich, aber ein explizites `setSelectedInDB(..., false)` vor dem Loeschen existiert nicht.
+3. **V81 - Highlight-/Relations-/Undo-/Provenienzhalter:** `setPlanarHighlight()` speichert
+   keine eigene Persistenzstruktur; es faerbt nur die aktuell von
+   `collectVisibilityRelevantNodes()` gefundenen Knoten (`src/qPlaneRelations.cpp`).
+   Relations-Tabelle enthaelt nur Wertdaten, keine Objektzeiger. Redirect-/Provenienzdaten
+   liegen als UIDs/Metadaten vor (`TrimSourceChain`, `SourceA/BUniqueID`, etc.), nicht als rohe
+   Zeiger. Undo/Redo-Snapshots speichern ebenfalls UIDs, Geometrie und Metadaten, keine
+   Live-Zeiger. Verdachtsschwerpunkt bleibt daher der aktive Gesten-/Selektionskontext, nicht
+   Provenienz oder Undo.
+4. **V82 - UID-Persistenz ueber .bin:** `ccObject::toFile()` serialisiert die aktuelle
+   UniqueID explizit. `ccObject::fromFile()` liest die gespeicherte UID und mappt sie in
+   `oldToNewIDMap` auf die bereits beim Objektkonstruktor neu vergebene Runtime-UID
+   (`libs/qCC_db/src/ccObject.cpp`). `setUniqueID()` hebt den globalen Generator bei Bedarf auf
+   das Maximum an (`libs/qCC_db/include/ccObject.h`). Konsequenz: qPlaneRelations-Metadaten, die
+   rohe UIDs serialisieren (`TrimSourceChain`, `TrimConstraints` indirekt nicht, aber
+   `TrimSourceUniqueID`, `SourceA/BUniqueID`, `supersededSourceUids` in Snapshots) ueberleben
+   einen .bin-Roundtrip **nicht** als direkte Runtime-Zeiger; sie brauchen nach dem Laden immer
+   die jeweilige old->new-Aufloesung oder werden als historische Provenienz lesbar, aber nicht
+   direkt dereferenzierbar. Das ist fuer Upstream-/Persistenzarbeit und auch B28 relevant, aber
+   vom akuten B27-Crashpfad entkoppelt.
+
+## Aktuelles Hypothesen-Ranking fuer B27 (nur dokumentiert, NICHT gefixt)
+
+1. **Top-Kandidat:** Use-after-free ueber den aktiven Close-Corner-Gestenzustand
+   (`m_cornerAnchors` + lokale `CornerAnchor`-Kopien), weil das geloeschte Trim-Facet selbst zu
+   den drei gerade gepickten Entities gehoert und `cancelCurrentGesture()` erst nach
+   `performCloseCorner()` laeuft.
+2. **Zweiter Kandidat:** stale Selection-/Tree-/Highlight-Zustand fuer genau das geloeschte,
+   zuvor gepickte Facet; kein explizites Unselect/Cleanup vor `removeFromDB()`.
+3. **Dritter Kandidat:** Folgeeffekt in der R11m-Kantenpflege, falls der Trace zeigt, dass der
+   Delete-Zweig ueberlebt und erst waehrend/kurz nach Edge-Loeschung/Rebuild kippt.

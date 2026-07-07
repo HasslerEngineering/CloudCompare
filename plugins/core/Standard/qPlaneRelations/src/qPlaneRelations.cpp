@@ -19,6 +19,7 @@
 #include <QFileInfo>
 #include <QKeyEvent>
 #include <QMainWindow>
+#include <QStringList>
 #include <QStandardPaths>
 #include <QVariant>
 #include <QVariantMap>
@@ -128,6 +129,40 @@ namespace
 	QString formatVec3Full(const CCVector3d& v)
 	{
 		return QStringLiteral("(%1, %2, %3)").arg(formatReal(v.x), formatReal(v.y), formatReal(v.z));
+	}
+
+	bool isTrimFacetEntity(const ccHObject* entity)
+	{
+		return entity && entity->isA(CC_TYPES::FACET) && entity->hasMetaData(kMetaTrimSourceUniqueId);
+	}
+
+	QString formatUidList(const std::vector<unsigned>& uids)
+	{
+		QStringList parts;
+		parts.reserve(static_cast<int>(uids.size()));
+		for (unsigned uid : uids)
+		{
+			parts << QString::number(uid);
+		}
+		return QStringLiteral("[%1]").arg(parts.join(QStringLiteral(", ")));
+	}
+
+	void collectResultsRootUidsRecursive(ccHObject* node, std::vector<unsigned>& out)
+	{
+		if (!node)
+		{
+			return;
+		}
+
+		if (node->getMetaData(kMetaCollectionType).toString() == QStringLiteral("RelationResults"))
+		{
+			out.push_back(node->getUniqueID());
+		}
+
+		for (unsigned i = 0; i < node->getChildrenNumber(); ++i)
+		{
+			collectResultsRootUidsRecursive(node->getChild(i), out);
+		}
 	}
 
 	QString formatTrimStatus(TrimStatus status)
@@ -839,6 +874,14 @@ void qPlaneRelations::doAction()
 	}
 
 	configureB27Trace();
+	if (m_b27TraceEnabled)
+	{
+		std::vector<unsigned> resultRootUids;
+		collectResultsRootUidsRecursive(m_app ? m_app->dbRootObject() : nullptr, resultRootUids);
+		traceB27(QStringLiteral("DialogOpen: resultsRoots count=%1 uids=%2")
+		             .arg(resultRootUids.size())
+		             .arg(formatUidList(resultRootUids)));
+	}
 
 	// R9c: opening the dialog is passive -- no computation, no deletion of existing
 	// results, no new entities. Only the "Compute Relations" button (onComputeRequested)
@@ -1151,18 +1194,41 @@ void qPlaneRelations::supersedeSource(ccHObject* source, UndoEntry& undoEntry)
 	// tracked raw-pointer state (R10h/V26), then remove.
 	if (source->isA(CC_TYPES::FACET) && source->hasMetaData(kMetaTrimSourceUniqueId))
 	{
+		const unsigned sourceUid = source->getUniqueID();
+		const QString sourceName = source->getName();
+		traceB27(QStringLiteral("Supersede/Delete: entry uid=%1 name=\"%2\" isTrimFacet=yes selected=%3")
+		             .arg(sourceUid)
+		             .arg(sourceName)
+		             .arg(source->isSelected() ? QStringLiteral("yes") : QStringLiteral("no")));
 		DeletedSourceSnapshot snapshot;
-		if (buildFacetSnapshot(source, snapshot))
+		const bool snapshotBuilt = buildFacetSnapshot(source, snapshot);
+		if (snapshotBuilt)
 		{
 			undoEntry.deletedSourceSnapshots.push_back(std::move(snapshot));
 		}
+		traceB27(QStringLiteral("Supersede/Delete: after buildFacetSnapshot uid=%1 success=%2")
+		             .arg(sourceUid)
+		             .arg(snapshotBuilt ? QStringLiteral("yes") : QStringLiteral("no")));
 		purgeEntityFromTrackedState(source);
+		traceB27(QStringLiteral("Supersede/Delete: after purgeEntityFromTrackedState uid=%1 anchorCleared=%2 cornerAnchorsStillRefer=%3")
+		             .arg(sourceUid)
+		             .arg((m_anchorEntity == nullptr && !m_hasAnchor) ? QStringLiteral("yes") : QStringLiteral("no"))
+		             .arg(std::any_of(m_cornerAnchors.begin(), m_cornerAnchors.end(),
+		                              [source](const CornerAnchor& anchor) { return anchor.entity == source; })
+		                      ? QStringLiteral("yes")
+		                      : QStringLiteral("no")));
+		traceB27(QStringLiteral("Supersede/Delete: NO-CLEANUP-PATH uid=%1 selectionCleanup=no highlightCleanup=no")
+		             .arg(sourceUid));
 		ccLog::Print(QString("[qPlaneRelations] supersedeSource(): '%1' is a plugin-owned trim facet -- deleted (not hidden).")
-		                 .arg(source->getName()));
+		                 .arg(sourceName));
 		if (m_app)
 		{
+			traceB27(QStringLiteral("Supersede/Delete: before remove uid=%1 api=ccMainAppInterface::removeFromDB(autoDelete=true)")
+			             .arg(sourceUid));
 			m_app->removeFromDB(source, true);
+			traceB27(QStringLiteral("Supersede/Delete: after remove uid=%1").arg(sourceUid));
 		}
+		traceB27(QStringLiteral("Supersede/Delete: exit uid=%1").arg(sourceUid));
 		return;
 	}
 
@@ -1206,8 +1272,13 @@ bool qPlaneRelations::buildFacetSnapshot(ccHObject* facet, DeletedSourceSnapshot
 
 ccHObject* qPlaneRelations::restoreDeletedFacet(const DeletedSourceSnapshot& snapshot)
 {
+	traceB27(QStringLiteral("RestoreDeletedFacet: entry originalUid=%1 parentUid=%2 vertices=%3")
+	             .arg(snapshot.originalUid)
+	             .arg(snapshot.parentUid)
+	             .arg(snapshot.boundary.size()));
 	if (!m_app || snapshot.boundary.size() < 3)
 	{
+		traceB27(QStringLiteral("RestoreDeletedFacet: exit success=no reason=precondition"));
 		return nullptr;
 	}
 
@@ -1215,6 +1286,7 @@ ccHObject* qPlaneRelations::restoreDeletedFacet(const DeletedSourceSnapshot& sna
 	if (!cloud->reserve(static_cast<unsigned>(snapshot.boundary.size())))
 	{
 		delete cloud;
+		traceB27(QStringLiteral("RestoreDeletedFacet: exit success=no reason=reserve-cloud"));
 		return nullptr;
 	}
 	for (const CCVector3d& p : snapshot.boundary)
@@ -1232,6 +1304,7 @@ ccHObject* qPlaneRelations::restoreDeletedFacet(const DeletedSourceSnapshot& sna
 	if (!facet)
 	{
 		delete cloud;
+		traceB27(QStringLiteral("RestoreDeletedFacet: exit success=no reason=create-facet"));
 		return nullptr;
 	}
 	ensureFacetPolygonMesh(facet);
@@ -1247,6 +1320,9 @@ ccHObject* qPlaneRelations::restoreDeletedFacet(const DeletedSourceSnapshot& sna
 	// precedent otherwise -- fall back to the DB root rather than fail/crash).
 	ccHObject* dbRoot = m_app->dbRootObject();
 	ccHObject* parent = (dbRoot && snapshot.parentUid != 0) ? dbRoot->find(snapshot.parentUid) : nullptr;
+	traceB27(QStringLiteral("RestoreDeletedFacet: before attach newUid=%1 parentResolvedUid=%2")
+	             .arg(facet->getUniqueID())
+	             .arg(parent ? parent->getUniqueID() : 0));
 	attachResultsRoot(facet, parent ? parent : dbRoot);
 
 	if (ccGenericGLDisplay* display = parent ? parent->getDisplay() : nullptr)
@@ -1254,6 +1330,7 @@ ccHObject* qPlaneRelations::restoreDeletedFacet(const DeletedSourceSnapshot& sna
 		facet->setDisplay_recursive(display);
 	}
 
+	traceB27(QStringLiteral("RestoreDeletedFacet: exit success=yes newUid=%1").arg(facet->getUniqueID()));
 	return facet;
 }
 
@@ -1492,8 +1569,12 @@ bool qPlaneRelations::buildEdgeSnapshot(ccPolyline* edge, UpdatedEdgeSnapshot& o
 
 ccHObject* qPlaneRelations::restoreDeletedEdge(const UpdatedEdgeSnapshot& snapshot)
 {
+	traceB27(QStringLiteral("RestoreDeletedEdge: entry originalUid=%1 parentUid=%2")
+	             .arg(snapshot.originalUid)
+	             .arg(snapshot.parentUid));
 	if (!m_app || (snapshot.end - snapshot.start).norm() < 1e-12)
 	{
+		traceB27(QStringLiteral("RestoreDeletedEdge: exit success=no reason=precondition"));
 		return nullptr;
 	}
 
@@ -1501,6 +1582,7 @@ ccHObject* qPlaneRelations::restoreDeletedEdge(const UpdatedEdgeSnapshot& snapsh
 	if (!vertices->reserve(2))
 	{
 		delete vertices;
+		traceB27(QStringLiteral("RestoreDeletedEdge: exit success=no reason=reserve-vertices"));
 		return nullptr;
 	}
 	vertices->addPoint(toCCVector3(snapshot.start));
@@ -1511,6 +1593,7 @@ ccHObject* qPlaneRelations::restoreDeletedEdge(const UpdatedEdgeSnapshot& snapsh
 	if (!edge->reserve(2))
 	{
 		delete edge;
+		traceB27(QStringLiteral("RestoreDeletedEdge: exit success=no reason=reserve-edge"));
 		return nullptr;
 	}
 	edge->addPointIndex(0, 2);
@@ -1520,8 +1603,12 @@ ccHObject* qPlaneRelations::restoreDeletedEdge(const UpdatedEdgeSnapshot& snapsh
 
 	ccHObject* dbRoot = m_app->dbRootObject();
 	ccHObject* parent = (dbRoot && snapshot.parentUid != 0) ? dbRoot->find(snapshot.parentUid) : nullptr;
+	traceB27(QStringLiteral("RestoreDeletedEdge: before attach newUid=%1 parentResolvedUid=%2")
+	             .arg(edge->getUniqueID())
+	             .arg(parent ? parent->getUniqueID() : 0));
 	attachResultsRoot(edge, parent ? parent : dbRoot);
 
+	traceB27(QStringLiteral("RestoreDeletedEdge: exit success=yes newUid=%1").arg(edge->getUniqueID()));
 	return edge;
 }
 
@@ -1754,7 +1841,9 @@ void qPlaneRelations::purgeEntityFromTrackedState(ccHObject* entity)
 	}
 
 	// V26 inventory (session-handoff.md R10h entry), applied: every raw ccHObject* this class
-	// holds that could reference `entity` or one of its composite children.
+	// holds that could reference `entity` or one of its composite children, EXCEPT the active
+	// Close-Corner corner-anchor list (`m_cornerAnchors`) and any external CC selection/model
+	// state. Those lifetimes are currently managed elsewhere, if at all.
 	m_hiddenPlanesPreviousVisibility.erase(
 	    std::remove_if(m_hiddenPlanesPreviousVisibility.begin(), m_hiddenPlanesPreviousVisibility.end(),
 	                   [entity](const HiddenPlaneEntry& e) {
@@ -2305,12 +2394,22 @@ qPlaneRelations::MaintainEdgesResult qPlaneRelations::maintainAffectedEdges(ccHO
 		{
 			undoEntry.updatedEdgeSnapshots.push_back(std::move(snapshot));
 		}
+		const unsigned edgeUid = edge->getUniqueID();
+		traceB27(QStringLiteral("CloseCorner/MaintainEdges/Delete: entry uid=%1 vertices=%2")
+		             .arg(edgeUid)
+		             .arg(edge->size()));
 		purgeEntityFromTrackedState(edge);
+		traceB27(QStringLiteral("CloseCorner/MaintainEdges/Delete: after purge uid=%1").arg(edgeUid));
+		traceB27(QStringLiteral("CloseCorner/MaintainEdges/Delete: NO-CLEANUP-PATH uid=%1 selectionCleanup=no highlightCleanup=no")
+		             .arg(edgeUid));
+		traceB27(QStringLiteral("CloseCorner/MaintainEdges/Delete: before remove uid=%1 api=ccMainAppInterface::removeFromDB(autoDelete=true)")
+		             .arg(edgeUid));
 		m_app->removeFromDB(edge, true);
+		traceB27(QStringLiteral("CloseCorner/MaintainEdges/Delete: after remove uid=%1").arg(edgeUid));
 
 		if (!relation.hasEdge)
 		{
-			traceB27(QStringLiteral("CloseCorner/MaintainEdges: edgeUid=%1 result=deleted").arg(edge->getUniqueID()));
+			traceB27(QStringLiteral("CloseCorner/MaintainEdges: edgeUid=%1 result=deleted").arg(edgeUid));
 			continue; // no real contact left -- deleted, not recreated (never merely hidden)
 		}
 
@@ -2322,14 +2421,14 @@ qPlaneRelations::MaintainEdgesResult qPlaneRelations::maintainAffectedEdges(ccHO
 			undoEntry.createdEntityUids.push_back(rebuilt->getUniqueID());
 			++result.maintainedCount;
 			traceB27(QStringLiteral("CloseCorner/MaintainEdges: edgeUid=%1 result=updated newUid=%2 vertices=%3")
-			             .arg(edge->getUniqueID())
+			             .arg(edgeUid)
 			             .arg(rebuilt->getUniqueID())
 			             .arg(rebuilt->size()));
 		}
 		else
 		{
 			traceB27(QStringLiteral("CloseCorner/MaintainEdges: edgeUid=%1 result=unchanged reason=rebuild-failed")
-			             .arg(edge->getUniqueID()));
+			             .arg(edgeUid));
 		}
 	}
 
@@ -3440,6 +3539,10 @@ void qPlaneRelations::handleCloseCornerPick(const ccPickingListener::PickedItem&
 	             .arg(first.entity ? first.entity->getUniqueID() : 0)
 	             .arg(second.entity ? second.entity->getUniqueID() : 0)
 	             .arg(third.entity ? third.entity->getUniqueID() : 0));
+	traceB27(QStringLiteral("CloseCorner/Click3: entityKinds firstTrimFacet=%1 secondTrimFacet=%2 thirdTrimFacet=%3")
+	             .arg(isTrimFacetEntity(first.entity) ? QStringLiteral("yes") : QStringLiteral("no"))
+	             .arg(isTrimFacetEntity(second.entity) ? QStringLiteral("yes") : QStringLiteral("no"))
+	             .arg(isTrimFacetEntity(third.entity) ? QStringLiteral("yes") : QStringLiteral("no")));
 	const bool trimAll = m_dialog && m_dialog->trimAllSurfaces();
 	performCloseCorner(first, second, third, trimAll);
 	cancelCurrentGesture();
