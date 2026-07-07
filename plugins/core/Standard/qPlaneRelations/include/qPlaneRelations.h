@@ -114,6 +114,8 @@ private:
 	//! guidance during an in-progress gesture) are deliberately NOT routed through this (would
 	//! be noise, not signal). No-op if `m_app` is null.
 	void logToConsole(const QString& message) const;
+	void configureB27Trace();
+	void traceB27(const QString& message);
 
 	void doAction();
 	//! Collects the current selection, runs the RelationEngine and (re-)builds the
@@ -424,8 +426,15 @@ private:
 	//! coverage as createOrUpdatePairEdge().
 	//! Returns how many other edges were refreshed (rebuilt or deleted) -- purely informational,
 	//! callers may fold it into their own final status message.
-	int maintainAffectedEdges(ccHObject* root, ccHObject* commonParent, const std::vector<unsigned>& skipEdgeUids,
-	                         const RelationParams& params, UndoEntry& undoEntry);
+	struct MaintainEdgesResult
+	{
+		int maintainedCount = 0;
+		bool guardTripped = false;
+		QString guardMessage;
+	};
+	MaintainEdgesResult maintainAffectedEdges(ccHObject* root, ccHObject* commonParent,
+	                                         const std::vector<unsigned>& skipEdgeUids,
+	                                         const RelationParams& params, UndoEntry& undoEntry);
 	//! R11e: recreates a replaced contact edge from `snapshot` (new ccPolyline, new UniqueID --
 	//! same reasoning/consequences as restoreDeletedFacet()), reattached under the DB-tree
 	//! object with UniqueID `snapshot.parentUid` if it still exists, else under the DB root.
@@ -481,6 +490,8 @@ private:
 	//! interactive action is pushed onto m_undoStack (standard undo/redo semantics -- see
 	//! pushUndoEntry()) and on dialog close, same lifecycle as m_undoStack.
 	std::vector<RedoEntry> m_redoStack;
+	bool m_b27TraceEnabled = false;
+	QString m_b27TracePath;
 
 	//! R8: lowest common ancestor of `entities` in the DB tree (walks each entity's
 	//! getParent() chain up to the DB root and intersects them from the root side).

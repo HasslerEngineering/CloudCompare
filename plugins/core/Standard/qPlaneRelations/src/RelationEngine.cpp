@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <sstream>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -35,6 +36,23 @@ namespace
 	inline double dot2(const Vec2& a, const Vec2& b)
 	{
 		return a.x * b.x + a.y * b.y;
+	}
+
+	size_t guardLimit(size_t expectedIterations)
+	{
+		return std::max<size_t>(1000000, std::max<size_t>(1, expectedIterations) * 10);
+	}
+
+	std::string makeGuardMessage(const char* site, size_t counter, size_t limit, const std::string& details)
+	{
+		std::ostringstream oss;
+		oss.precision(17);
+		oss << "GUARD TRIPPED: " << site << ", counter=" << counter << ", limit=" << limit;
+		if (!details.empty())
+		{
+			oss << ", " << details;
+		}
+		return oss.str();
 	}
 
 	CCVector3d centroidOf(const std::vector<CCVector3d>& points)
@@ -255,16 +273,37 @@ namespace
 	//! keepSign*cross2(dir2, p-l0) >= 0. Factored out of trimConvexPolygon()'s own crossing-case
 	//! inline logic (left untouched there, R9a precedent) so expandConvexPolygonToPoint() can
 	//! reuse the exact same clip math against an arbitrary number of stored prior constraints.
-	std::vector<Vec2> clipPolygon2D(const std::vector<Vec2>& polygon2D, const Vec2& l0, const Vec2& dir2, double keepSign)
+	bool clipPolygon2D(const std::vector<Vec2>& polygon2D, const Vec2& l0, const Vec2& dir2, double keepSign,
+	                   std::vector<Vec2>& out, std::string* guardMessage,
+	                   const RelationDiagnostics* diagnostics, const char* site)
 	{
 		auto signedSide = [&](const Vec2& p) -> double {
 			return cross2(dir2, { p.x - l0.x, p.y - l0.y });
 		};
 
-		std::vector<Vec2> result;
 		const size_t n = polygon2D.size();
+		const size_t limit = guardLimit(n);
+		size_t iterations = 0;
+		out.clear();
+		out.reserve(n + 2);
 		for (size_t i = 0; i < n; ++i)
 		{
+			++iterations;
+			if (iterations > limit)
+			{
+				const std::string message = makeGuardMessage(site, iterations, limit,
+				                                            "polygonVertices=" + std::to_string(n));
+				if (guardMessage)
+				{
+					*guardMessage = message;
+				}
+				if (diagnostics && diagnostics->log)
+				{
+					diagnostics->log(message);
+				}
+				out.clear();
+				return false;
+			}
 			const Vec2& curr = polygon2D[i];
 			const Vec2& next = polygon2D[(i + 1) % n];
 			const double sCurr = signedSide(curr) * keepSign;
@@ -274,7 +313,7 @@ namespace
 
 			if (currInside)
 			{
-				result.push_back(curr);
+				out.push_back(curr);
 			}
 			if (currInside != nextInside)
 			{
@@ -282,11 +321,11 @@ namespace
 				if (std::fabs(denom) > kDegenerateEpsilon)
 				{
 					const double frac = sCurr / denom;
-					result.push_back({ curr.x + frac * (next.x - curr.x), curr.y + frac * (next.y - curr.y) });
+					out.push_back({ curr.x + frac * (next.x - curr.x), curr.y + frac * (next.y - curr.y) });
 				}
 			}
 		}
-		return result;
+		return true;
 	}
 }
 
@@ -1058,7 +1097,8 @@ namespace RelationEngine
 	ExpandToPointResult expandConvexPolygonToPoint(const std::vector<CCVector3d>& polygon,
 	                                               const CCVector3d& normal, double d,
 	                                               const CCVector3d& point,
-	                                               const std::vector<TrimConstraint>& constraints)
+	                                               const std::vector<TrimConstraint>& constraints,
+	                                               const RelationDiagnostics* diagnostics)
 	{
 		ExpandToPointResult result;
 		if (polygon.size() < 3)
@@ -1125,8 +1165,25 @@ namespace RelationEngine
 		// (overridden ones already excluded above), restricted to THIS plane -- hull(polygon +
 		// point) alone can reach across a constraint's line on the side AWAY from `point`
 		// (nothing in the hull construction itself prevents that).
+		const size_t constraintLimit = guardLimit(respectedConstraints.size());
+		size_t constraintIterations = 0;
 		for (const TrimConstraint& c : respectedConstraints)
 		{
+			++constraintIterations;
+			if (constraintIterations > constraintLimit)
+			{
+				result.status = ExpandStatus::GuardTripped;
+				result.polygon.clear();
+				result.guardMessage = makeGuardMessage("expandConvexPolygonToPoint.constraintLoop",
+				                                       constraintIterations, constraintLimit,
+				                                       "constraints=" + std::to_string(respectedConstraints.size())
+				                                       + ", hullVertices=" + std::to_string(hull.size()));
+				if (diagnostics && diagnostics->log)
+				{
+					diagnostics->log(result.guardMessage);
+				}
+				return result;
+			}
 			if (hull.size() < 3)
 			{
 				break;
@@ -1177,7 +1234,15 @@ namespace RelationEngine
 			const CCVector3d testGlobal = to3D(testLocal);
 			const double keepSign = (cn.dot(testGlobal) - cd >= 0.0) ? 1.0 : -1.0;
 
-			hull = clipPolygon2D(hull, l0, dir2, keepSign);
+			std::vector<Vec2> clippedHull;
+			if (!clipPolygon2D(hull, l0, dir2, keepSign, clippedHull, &result.guardMessage, diagnostics,
+			                   "clipPolygon2D(expandConvexPolygonToPoint)"))
+			{
+				result.status = ExpandStatus::GuardTripped;
+				result.polygon.clear();
+				return result;
+			}
+			hull = std::move(clippedHull);
 		}
 
 		result.polygon.reserve(hull.size());
@@ -1190,7 +1255,8 @@ namespace RelationEngine
 
 	ApplyConstraintsResult applyTrimConstraints(const std::vector<CCVector3d>& polygon,
 	                                            const CCVector3d& normal, double d,
-	                                            const std::vector<TrimConstraint>& constraints)
+	                                            const std::vector<TrimConstraint>& constraints,
+	                                            const RelationDiagnostics* diagnostics)
 	{
 		ApplyConstraintsResult result;
 		if (polygon.size() < 3)
@@ -1225,8 +1291,25 @@ namespace RelationEngine
 		// Same per-constraint clip loop as expandConvexPolygonToPoint()'s own constraint pass
 		// (duplicated rather than shared, R9a precedent) -- restricted to THIS plane, one
 		// Sutherland-Hodgman pass per constraint.
+		const size_t constraintLimit = guardLimit(constraints.size());
+		size_t constraintIterations = 0;
 		for (const TrimConstraint& c : constraints)
 		{
+			++constraintIterations;
+			if (constraintIterations > constraintLimit)
+			{
+				result.status = ApplyConstraintsStatus::GuardTripped;
+				result.polygon.clear();
+				result.guardMessage = makeGuardMessage("applyTrimConstraints.constraintLoop",
+				                                       constraintIterations, constraintLimit,
+				                                       "constraints=" + std::to_string(constraints.size())
+				                                       + ", polygonVertices=" + std::to_string(clipped.size()));
+				if (diagnostics && diagnostics->log)
+				{
+					diagnostics->log(result.guardMessage);
+				}
+				return result;
+			}
 			if (clipped.size() < 3)
 			{
 				break;
@@ -1277,7 +1360,15 @@ namespace RelationEngine
 			const CCVector3d testGlobal = to3D(testLocal);
 			const double keepSign = (cn.dot(testGlobal) - cd >= 0.0) ? 1.0 : -1.0;
 
-			clipped = clipPolygon2D(clipped, l0, dir2, keepSign);
+			std::vector<Vec2> clippedNext;
+			if (!clipPolygon2D(clipped, l0, dir2, keepSign, clippedNext, &result.guardMessage, diagnostics,
+			                   "clipPolygon2D(applyTrimConstraints)"))
+			{
+				result.status = ApplyConstraintsStatus::GuardTripped;
+				result.polygon.clear();
+				return result;
+			}
+			clipped = std::move(clippedNext);
 		}
 
 		// Drop near-duplicate consecutive/wrap-around vertices, same cleanup as

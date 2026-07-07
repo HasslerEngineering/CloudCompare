@@ -6,6 +6,7 @@
 
 #include <CCGeom.h>
 
+#include <functional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -163,7 +164,10 @@ struct TrimConstraint
 enum class ExpandStatus
 {
 	//! `polygon` is valid.
-	Success
+	Success,
+	//! A diagnostic guard tripped; caller should abort the operation and surface the guard
+	//! message rather than continuing with partial geometry assumptions.
+	GuardTripped
 };
 
 //! R11i (B21): result of expandConvexPolygonToPoint(). `polygon` is only meaningful when
@@ -188,6 +192,7 @@ struct ExpandToPointResult
 	//! therefore excluded from the clip (and must be excluded from the resulting facet's own
 	//! constraint chain too). Empty when nothing was overridden.
 	std::vector<TrimConstraint> overriddenConstraints;
+	std::string guardMessage;
 };
 
 //! R11j (B21-Rest): outcome of applyTrimConstraints().
@@ -198,7 +203,10 @@ enum class ApplyConstraintsStatus
 	//! Clipping against the given constraints leaves fewer than 3 distinct vertices -- the same
 	//! "nothing geometrically meaningful survives" case trimConvexPolygon() treats as
 	//! WouldVanish. Refused, no result.
-	Empty
+	Empty,
+	//! A diagnostic guard tripped; caller should abort the operation and surface the guard
+	//! message rather than continuing with partial geometry assumptions.
+	GuardTripped
 };
 
 //! R11j (B21-Rest): result of applyTrimConstraints(). `polygon` only meaningful when
@@ -207,6 +215,15 @@ struct ApplyConstraintsResult
 {
 	ApplyConstraintsStatus status = ApplyConstraintsStatus::Success;
 	std::vector<CCVector3d> polygon;
+	std::string guardMessage;
+};
+
+//! Optional diagnostics hooks for crash/freeze investigation. Default behavior remains unchanged
+//! when this is omitted/null.
+struct RelationDiagnostics
+{
+	//! Called only for exceptional diagnostic events (currently guard trips).
+	std::function<void(const std::string&)> log;
 };
 
 namespace RelationEngine
@@ -315,7 +332,8 @@ namespace RelationEngine
 	ExpandToPointResult expandConvexPolygonToPoint(const std::vector<CCVector3d>& polygon,
 	                                               const CCVector3d& normal, double d,
 	                                               const CCVector3d& point,
-	                                               const std::vector<TrimConstraint>& constraints = {});
+	                                               const std::vector<TrimConstraint>& constraints = {},
+	                                               const RelationDiagnostics* diagnostics = nullptr);
 
 	//! R11j (B21-Rest): clips an already-computed convex polygon (`polygon`, lying in the plane
 	//! normal.x=d) against every given prior TrimConstraint -- Sutherland-Hodgman, same
@@ -333,5 +351,6 @@ namespace RelationEngine
 	//! applied exactly that cut).
 	ApplyConstraintsResult applyTrimConstraints(const std::vector<CCVector3d>& polygon,
 	                                            const CCVector3d& normal, double d,
-	                                            const std::vector<TrimConstraint>& constraints);
+	                                            const std::vector<TrimConstraint>& constraints,
+	                                            const RelationDiagnostics* diagnostics = nullptr);
 }

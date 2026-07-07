@@ -6,11 +6,33 @@ fuer neue Agenten. Repo-Regeln stehen in `AGENTS.md`; fachliche Wahrheit/Backlog
 
 ## Aktueller Stand
 
-R11 komplett (R11f/R11g/R11h/R11i/R11j/R11k/R11l/R11m) und jetzt auch **R12a/R12b/R12c**
-umgesetzt. Build und Engine-Tests zuletzt gruen: `qPlaneRelations` Release-Target gebaut,
-`qPlaneRelationsTests.exe` 53/53 gruen, `cmake --install` erfolgreich. Manuelle qCC-Abnahme
-P1-P5 (R12-Runde, siehe unten) ist offen -- kein neuer Code-Task beginnen, bis Johannes
-zurueckmeldet.
+R11 komplett (R11f/R11g/R11h/R11i/R11j/R11k/R11l/R11m) und **R12a/R12b/R12c** weiterhin
+umgesetzt; neu dazugekommen ist **R14-diag** (nur Diagnose-Instrumentierung fuer B27, KEIN Fix).
+Stand dieser Session (2026-07-07): `qPlaneRelations` Release-Target gebaut, Engine-Tests
+`qPlaneRelationsTests.exe` **53/53 gruen**, `cmake --install` erfolgreich. Der erste
+Install-Versuch scheiterte sandbox-bedingt mit `Permission denied` auf
+`CloudCompare-install/CloudCompare/CC_FBO_LIB.dll`; derselbe `cmake --install` lief ausserhalb
+der Sandbox danach sauber durch. Manuelle qCC-Abnahme fuer **R14-diag/B27** ist jetzt vorrangig;
+die offene R12-P1-P5-Liste bleibt darunter weiterhin relevant.
+
+### R14-diag: absturzfeste Trace-Instrumentierung fuer B27 (Close Corner Klick 3)
+
+Umgesetzt in einem noch uncommitteten Arbeitsstand:
+- marker-gesteuerter Crash-Trace `qPlaneRelations_trace.log` (Append, Zeitstempel mit
+  Millisekunden, `flush` + `_commit` nach jeder Zeile) ueber `qPlaneRelations_trace.ON` im
+  selben Verzeichnis wie `CloudCompare.exe`; Fallback fuer die **Logdatei** nach `%TEMP%`, falls
+  neben der EXE nicht geschrieben werden kann.
+- feingranulare Trace-Punkte im Klick-3-/`performCloseCorner()`-Pfad: Eintritt, Alive-Guards,
+  `computeThreePlaneCorner()` inkl. Determinante und abgeschaetzter Konditionszahl,
+  Constraint-/Expand-Status je Flaeche, Trim-Status je verkettetem Trim, Facet-Erzeugung,
+  Kanten-Erzeugung, Kantenpflege-Schleife, Supersede/Delete, Undo-Push, `refreshResultsView()`,
+  Austritt.
+- grobere Parallel-Instrumentierung in `performTrim()` (Eintritt, Trim-/Constraint-Status,
+  Kantenpflege Eintritt/Austritt, Austritt), falls derselbe Defektpfad dort ebenfalls steckt.
+- Diagnose-Guards in den iterativen Schleifen von `maintainAffectedEdges()`,
+  `expandConvexPolygonToPoint()` / `applyTrimConstraints()` sowie dem internen
+  `clipPolygon2D()`; ein Guard-Treffer schreibt `GUARD TRIPPED: ...` in den Trace und bricht die
+  laufende Operation kontrolliert mit Statusmeldung ab statt weiterzuhangen.
 
 **Abnahmeergebnis P1-P5 (R11j/R11k/R11m/R11l-Runde): VOLLSTAENDIG BESTANDEN.** Alle Pruefpunkte
 positiv, insbesondere das Rundlauf-Szenario (P1) konvergiert wie erwartet. R11 ist damit
@@ -81,6 +103,12 @@ implementiert, je ein Commit:
 - **B25:** Kanten schrumpfen nie mit. Altkanten reichen ueber die Grenzen laengst getrimmter
   Facets hinaus, weil die R11e-Kanten-Vereinigungslogik nur wachstums-only ist (Hard-Clamp
   existiert bisher nur im Corner-Pfad, R11i). -> Fix-Task **R11m**.
+- **B27:** Close Corner stuerzt ungefaehr um den dritten Klick ab. Beobachteter Ablauf:
+  kurzes Einfrieren (~1 s), dann Prozessabsturz. Nach dem Absturz waren Gesten-Marker und Linie
+  noch sichtbar; daraus folgt: Crash **vor** `refreshResultsView()`, also im Klick-3-
+  Rechenpfad (`handleCloseCornerPick()` -> `performCloseCorner()`). Zeitpunkt/Trigger im
+  Nutzerablauf noch nicht exakt lokalisiert; Repro-Bedingungen offen. **R14-diag fuegt nur
+  Trace-Instrumentierung hinzu, keinen Fix.**
 
 **Einordnung P2 (kein Implementierungsfehler, Spec-Luecke):** R11i hat nur die Corner-Expansion
 gegen fruehere Trim-Constraints abgesichert. Der Verlaengern-Zweig eines *normalen* Trims
@@ -197,6 +225,12 @@ installierte Version R12a+R12b+R12c enthaelt.
 
 ## Kurzhistorie der letzten Befunde/Fixes
 
+- **R14-diag / B27 (2026-07-07):** absturzfeste Dateitraces fuer den Close-Corner-Klick-3-Pfad
+  und `performTrim()` eingebaut, plus Diagnose-Guards in Kantenpflege-/Constraint-Schleifen.
+  Aktivierung: Marker-Datei `qPlaneRelations_trace.ON` neben
+  `CloudCompare-install/CloudCompare/CloudCompare.exe` anlegen; Log landet bevorzugt daneben als
+  `qPlaneRelations_trace.log`, faellt bei Schreibproblemen auf `%TEMP%\\qPlaneRelations_trace.log`
+  zurueck. Keine Geometrie-/Fix-Aenderung ausser Guard-Abbruch im Ausnahmefall.
 - **R12c:** Umlaut-Vorsorge -- kein aktuelles Literal betroffen, aber `/utf-8` (MSVC, nur
   qPlaneRelations-Target) + `logToConsole()`-Vervollstaendigung als praeventiver Fix.
 - **R12b:** Dialog neu gruppiert (vier QGroupBox), Ergebnistabelle einklappbar (Default
@@ -239,6 +273,10 @@ installierte Version R12a+R12b+R12c enthaelt.
   Engine-Tests decken qCC_db-/Picking-/Undo-Baumlogik nicht vollstaendig ab.
 - Bei install fehlgeschlagen zuerst laufende `CloudCompare.exe` suchen; die DLL war mehrfach
   durch offene Instanzen gesperrt.
+- In dieser Session war ein zusaetzlicher Build-/Install-Stolperstein die lokale Windows-
+  Umgebung: gleichzeitige `Path`- und `PATH`-Variablen liessen MSBuild mit `MSB6001` scheitern.
+  Workaround fuer agentische Builds: vor `cmake --build` / Tests / Install `Env:PATH` im
+  aufrufenden Prozess entfernen.
 - Keine blinde Reparatur an `trimConvexPolygon()`/Adapter-Winding: fruehere Hypothesen dazu
   wurden durch Tests/Experimente widerlegt; B12 war Supersession-Sichtbarkeit.
 - `ccPickingHub` ist der Plugin-Weg fuer Picking; direkter `startPicking()`-Zugriff ist
@@ -248,7 +286,23 @@ installierte Version R12a+R12b+R12c enthaelt.
 
 ## Naechste Arbeit nach Johannes' Rueckmeldung
 
-Wenn P1-P5 (R12-Liste oben) gruen sind: Handoff fortschreiben und naechsten fachlichen Task aus
-`projectPlan.md`/Backlog planen. Wenn ein Punkt fehlschlaegt: Befund isolieren, reproduzierbaren
-Minimalpfad notieren, dann genau einen kleinen Fix-Task daraus schneiden (naechste Kennung wohl
-R12d).
+1. **B27 zuerst diagnostisch abfahren:**
+   1. Marker-Datei `qPlaneRelations_trace.ON` neben `CloudCompare.exe` anlegen.
+   2. qCC starten und das Close-Corner-Absturzszenario reproduzieren (mehrere Versuche sind ok;
+      die Trace-Datei laeuft per Append weiter, Sitzungen sind an den Zeitstempeln erkennbar).
+   3. Nach dem Absturz `qPlaneRelations_trace.log` sichern und die letzten ~40 Zeilen melden
+      (die letzte Zeile ist die letzte vollstaendig abgeschlossene Stufe vor dem Crash).
+   4. Parallel den Windows-Ereignisanzeige-Eintrag mit **fehlerhaftem Modul** und
+      **Ausnahmecode** mitliefern.
+2. Dann die offene R12-P1-P5-Liste weiter abarbeiten.
+3. Wenn B27-Trace und R12-P1-P5 gruen/vorliegen: Handoff fortschreiben und den naechsten
+   fachlichen Task oder einen gezielten B27-Fix-Task schneiden.
+
+Aktuelle Hypothesen-Kandidaten (nur dokumentiert, NICHT gefixt):
+- `maintainAffectedEdges()` in `src/qPlaneRelations.cpp` bleibt Hauptverdaechtiger fuer den
+  beobachteten Freeze-dann-Crash, weil dort im Klick-3-Pfad mehrere bestehende Kanten geloescht
+  und sofort neu aufgebaut werden (`qPlaneRelations.cpp`, Funktion ab Zeile ~2261 im aktuellen
+  Stand; besonders der Schleifenrumpf um `buildEdgeSnapshot()` / `removeFromDB()` / `rebuild`).
+- Falls der Trace **vor** der Kantenpflege endet, sind die drei `createOrUpdatePairEdge()`-
+  Aufrufe im Close-Corner-Pfad der naechste Kandidat (`qPlaneRelations.cpp`, Block um
+  "edge 1-2/1-3/2-3 before createOrUpdatePairEdge").
