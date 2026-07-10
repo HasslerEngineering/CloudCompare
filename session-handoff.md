@@ -1,3 +1,7 @@
+> **FROZEN (2026-07-10)** — weiterentwickelt als `qSemiAutoRecon`, siehe
+> `plugins/core/Standard/qSemiAutoRecon/docs/session-handoff.md`. Diese Datei bleibt unveraendert
+> als Referenz stehen (letzter Stand: T26-Nachtrag).
+
 # Session-Handoff: SeededPlanePlugin (kompakt)
 
 Original-Log: `seededplane_session-handoff_part1.md`. Diese Datei ist die kompakte

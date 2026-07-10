@@ -1,3 +1,10 @@
+> **FROZEN (2026-07-10)** — weiterentwickelt als `qSemiAutoRecon`, siehe
+> `plugins/core/Standard/qSemiAutoRecon/docs/projectPlan.md`. Der SeededPlane-Code wurde im M1-
+> Batch (Branch `feature/merged-plugin`) nach `plugins/core/Standard/qSemiAutoRecon/SeededPlanes/`
+> verschoben; das alte `SeededPlanePlugin` ist aus dem Build entfernt. Sicherheitsnetz: Git-Tag
+> `pre-merge-r12-stable` markiert den letzten Stand mit funktionierendem separatem
+> SeededPlanePlugin. Diese Datei bleibt unveraendert als Referenz stehen.
+
 # Projektplan: SeededPlanePlugin (kompakt)
 
 Original-Plan: `seededplane_projectPlan_part1.md`. Aktueller Validierungsstand:

@@ -1,3 +1,9 @@
+> **FROZEN (2026-07-10)** — weiterentwickelt als `qSemiAutoRecon`, siehe
+> `plugins/core/Standard/qSemiAutoRecon/docs/session-handoff.md`. Stand M1: der `qPlaneRelations`-
+> CODE ist noch unveraendert aktiv (Migration erst M2); die offene R12/R13-P1-P4-Abnahme unten
+> bleibt gueltig und wird weiterhin gegen DIESES Plugin gefahren, nicht gegen `qSemiAutoRecon`.
+> Diese Datei bleibt unveraendert als Referenz stehen.
+
 # Session-Handoff: qPlaneRelations (kompakt)
 
 Original-Log: `session-handoff_part1.md`. Dieses Dokument ist die verdichtete Arbeitsfassung

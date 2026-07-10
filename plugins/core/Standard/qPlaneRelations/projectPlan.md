@@ -1,3 +1,10 @@
+> **FROZEN (2026-07-10)** — weiterentwickelt als `qSemiAutoRecon`, siehe
+> `plugins/core/Standard/qSemiAutoRecon/docs/projectPlan.md`. Stand M1: nur SeededPlane wurde
+> migriert; der `qPlaneRelations`-CODE selbst ist noch UNVERAENDERT und bleibt bis Batch M2 der
+> aktive, produktiv gebaute Stand (weiterhin `PLUGIN_STANDARD_QPLANE_RELATIONS=ON` im Build).
+> Nur die Doku-Fuehrung wechselt schon jetzt auf `qSemiAutoRecon/docs/`, damit beide Plugins
+> denselben Migrationsplan referenzieren. Diese Datei bleibt unveraendert als Referenz stehen.
+
 # Projektplan: qPlaneRelations (kompakt)
 
 Original-Plan: `projectPlan_part1.md`. Dieses Dokument ist die agentische Arbeitsfassung.
