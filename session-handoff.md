@@ -257,6 +257,26 @@ Bei Befund: Minimalrepro + betroffene Stelle (`SeedVisualizationManager::setSeed
 bzw. `rmsFeedbackColor()`/die beiden Aufrufstellen in `SeededPlanePlugin.cpp`) im Handoff
 festhalten, kleinen T27-Fix schneiden.
 
+## T26 Nachtrag (2026-07-10, direkt im Anschluss): Kugel bestaetigt, Schwellen revidiert
+
+Johannes' Rueckmeldung auf die T26-Umsetzung:
+- **Kugel entfernen?** Geprüft und geklaert: `cc2DLabel`s Punkt-Marker-Glyph laeuft ueber
+  einen einzigen GETEILTEN statischen `ccSphere` (`c_unitPointMarker`,
+  `libs/qCC_db/src/cc2DLabel.cpp:1003/1118-1136`), der pro Redraw-Durchlauf einmalig aus
+  `context.labelDefaultMarkerCol` eingefaerbt und fuer JEDES Label im Baum wiederverwendet
+  wird -- keine Pro-Instanz-Farbe moeglich, und ohnehin `libs/qCC_db`-Kerncode (Regel 7, nicht
+  aenderbar). Johannes bestaetigt: **Kugel bleibt** wie in der vorigen Session implementiert.
+- **Schwellen:** urspruenglich genannte Werte (gruen <=0,05, rot >=0,02) ueberlappten sich
+  erkennbar falsch. Auf Rueckfrage bestaetigt: **gruen <= 0,005x NDT, rot >= 0,02x NDT**
+  (weiterhin Faktoren relativ zur effektiven Max. Normal Distance, nicht absolute RMS-Werte --
+  Presets-Tauglichkeit bleibt erhalten). Reine Default-Wert-/Praezisionsaenderung an den beiden
+  bestehenden Spinboxen (`SeededPlaneDialog.cpp`): `setDecimals(4)`, Range `0.0001-10.0`,
+  Default `0.005`/`0.02`, Schrittweite `0.001` (vorher 2 Dezimalstellen/0,5/1,0 -- zu grob fuer
+  die neuen, viel kleineren Werte). Keine Logikaenderung an `rmsFeedbackColor()` noetig, die
+  Funktion war immer schon generisch ueber Faktor-Parameter.
+
+Build gruen, `SeededPlanePluginTests.exe` 12/12 unveraendert, Installation erfolgreich.
+
 ## Naechster Schritt
 
 Johannes fuehrt P1-P5 durch. Bei gruener Abnahme Handoff aktualisieren und danach erst den

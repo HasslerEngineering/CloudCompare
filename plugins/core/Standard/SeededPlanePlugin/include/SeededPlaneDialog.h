@@ -51,10 +51,11 @@ public:
 	//! T25: 0 disables the seed-offset rollback check (only consulted when
 	//! regionGrowingAdaptiveRefit() is true).
 	double regionGrowingMaxSeedOffset() const;
-	//! T26: RMS/NDT ratio at or below which a seed's color marker is green (default 0.5).
+	//! T26: RMS/NDT ratio at or below which a seed's color marker is green (default 0.005,
+	//! revised 2026-07-10 -- was 0.5).
 	double rmsColorGreenFactor() const;
-	//! T26: RMS/NDT ratio at or above which a seed's color marker is red (default 1.0). Ratios
-	//! strictly between the green and red factor are yellow.
+	//! T26: RMS/NDT ratio at or above which a seed's color marker is red (default 0.02, revised
+	//! 2026-07-10 -- was 1.0). Ratios strictly between the green and red factor are yellow.
 	double rmsColorRedFactor() const;
 	//! Displays the last auto-computed normal distance as an informational label only (T9:
 	//! no longer written back into the input field, so a later seed can't silently inherit an
