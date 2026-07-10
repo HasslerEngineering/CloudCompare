@@ -51,6 +51,11 @@ public:
 	//! T25: 0 disables the seed-offset rollback check (only consulted when
 	//! regionGrowingAdaptiveRefit() is true).
 	double regionGrowingMaxSeedOffset() const;
+	//! T26: RMS/NDT ratio at or below which a seed's color marker is green (default 0.5).
+	double rmsColorGreenFactor() const;
+	//! T26: RMS/NDT ratio at or above which a seed's color marker is red (default 1.0). Ratios
+	//! strictly between the green and red factor are yellow.
+	double rmsColorRedFactor() const;
 	//! Displays the last auto-computed normal distance as an informational label only (T9:
 	//! no longer written back into the input field, so a later seed can't silently inherit an
 	//! earlier seed's auto threshold).
@@ -122,6 +127,8 @@ private:
 	QDoubleSpinBox* m_maxAreaSpinBox;
 	QCheckBox* m_adaptiveRefitCheckBox;
 	QDoubleSpinBox* m_maxSeedOffsetSpinBox;
+	QDoubleSpinBox* m_rmsColorGreenFactorSpinBox;
+	QDoubleSpinBox* m_rmsColorRedFactorSpinBox;
 	QTableWidget* m_seedTable;
 	QShortcut* m_captureToggleShortcut;
 	QString m_idleStatusMessage;

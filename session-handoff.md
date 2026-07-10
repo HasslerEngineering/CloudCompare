@@ -196,6 +196,67 @@ Was bei einer Fortsetzung wiederverwendbar ist (kein weiterer Code-Nachweis noet
   Parameterwert (`SeedFitParameters::effectiveNormalDistance`), also direkt als Schwellenbasis
   nutzbar, sobald eine Farbzuweisung ueberhaupt stattfindet.
 
+## T26 Umsetzung (2026-07-10, nach Johannes' Rueckmeldung zu V45)
+
+Johannes' Entscheid auf den V45-Befund: Kugel ist optional -- Hauptsache der Marker kann den
+RMS-Wert farblich darstellen; Schwellen muessen einstellbar sein. Gewaehlter Weg (risikoaermer,
+siehe V45-Optionsliste): ZUSAETZLICHE kleine `ccSphere` je Seed, bestehendes `cc2DLabel`-System
+unangetastet.
+
+**Implementiert, Build+Tests gruen (12/12, unveraendert -- Farbfeedback lebt in
+Qt-/qCC_db-Code, nicht in `PlaneFitter`/`RegionGrower`), installiert. Manuelle qCC-Abnahme
+P1-P3 offen (siehe unten).**
+
+- `SeedVisualizationManager`: neue Methode `setSeedColorMarker(cloud, seedId, worldPosition,
+  radius, color)` -- erzeugt beim ersten Aufruf eine kleine `ccSphere` (Radius nur bei Erst-
+  Erzeugung angewendet, danach nur Position/Farbe aktualisiert), parallel zur bestehenden
+  `cc2DLabel`-Map getrackt (`m_colorMarkersBySeed`, gleiche seedId-Schluesselung). Faerbung ueber
+  `ccSphere::setTempColor()`, Positionierung ueber `ccGLMatrix::setTranslation()` +
+  `setGLTransformation()` (identisches Muster wie die bestehende Hover-Radius-Vorschau-Kugel).
+  `removeSeedMarker()`/`clear()` raeumen die Farbkugel automatisch mit auf (kein separates
+  Tracking noetig an den Aufrufstellen).
+- `SeededPlanePlugin.cpp`: neue freie Funktion `rmsFeedbackColor(rms, ndt, greenFactor,
+  redFactor)` (gruen `<= greenFactor`, rot `>= redFactor`, sonst gelb) -- in `fitSeedUnit()`
+  UND in `restoreVisualsFromSeedState()`s separatem Undo-Rebuild-Pfad aufgerufen (zwei
+  unabhaengige Stellen, die je einen fertigen `FittedPlane`/`effectiveNormalDistance` haben; die
+  zweite existiert eigenstaendig, ruft `fitSeedUnit()` NICHT auf). Farbe nur gesetzt, wenn
+  `effectiveNormalDistance > 0` (kein Region-Growing bzw. keine erfolgreich angewendete Schwelle
+  => keine NDT-Basis => keine Farbaussage moeglich, bestehender Marker bleibt unangetastet statt
+  geraten). Bei T24-Gruppen: EIN gemeinsamer `plane`/RMS fuer die ganze Einheit, jedes Mitglied
+  bekommt dieselbe Farbe an seinem EIGENEN Anker (Spec-Punkt 2). Rollback-Fall (T25): `plane`
+  ist an dieser Stelle bereits das FINALE (ggf. zurueckgerollte) Ergebnis -- kein Sonderfall
+  noetig (Spec-Punkt 4), siehe V45-Wiederverwendungshinweis.
+- Marker-Radius: `kSeedColorMarkerRadiusFactor = 0.2` (20% des aktuellen Seed-Erfassungsradius)
+  -- bewusst NICHT bildschirmkonstant (das haette eine neue Screen-Space-Groessenlogik gebraucht,
+  siehe T4b-Drosselerfahrung als Aufwandsmassstab; ausserhalb des als "erwarteter Kleinaufwand"
+  spezifizierten Rahmens).
+- Dialog: zwei neue `QDoubleSpinBox` ("RMS Color: Green <=", Default 0.5; "RMS Color: Red >=",
+  Default 1.0), Faktoren relativ zur effektiven Max. Normal Distance, NICHT hartkodiert (Spec-
+  Punkt 1). Getter `rmsColorGreenFactor()`/`rmsColorRedFactor()`, gleiches On-Demand-Lesemuster
+  wie die uebrigen Region-Growing-Parameter.
+- Statuszeile/RMS-Anzeige (Spec-Punkt 3): bereits vorhanden -- die Seed-Tabelle hat seit
+  laengerem eine "RMS Error"-Spalte (`SeededPlaneDialog.cpp`, befuellt in `updateSeeds()`),
+  nichts zu ergaenzen.
+
+**Bewusste Deckungslücke:** ohne Region Growing (bzw. `effectiveNormalDistance == 0`) bleibt ein
+Seed farblos (keine Kugel, oder eine aus einem frueheren Lauf stehen gelassene Farbe) -- es gibt
+in diesem Fall keine NDT, gegen die RMS sinnvoll bewertet werden koennte. Das ist eine bewusste
+Entscheidung (keine geratene Ersatzschwelle), keine vergessene Fallunterscheidung.
+
+### Offene manuelle qCC-Abnahme T26 (P1-P3)
+
+1. **P1:** Seed auf sauberer Ebene (TLS-Daten) -> Kugel gruen; Seed absichtlich ueber eine Kante
+   wachsen lassen -> Farbe kippt ueber Gelb nach Rot, synchron zur Refit-Kadenz (T25-Stand:
+   `refitEveryNPoints` bzw. Adaptive-Refit-Ringe).
+2. **P2:** STRG+Klick-Gruppe aus zwei Seeds -> beide Kugeln identisch gefaerbt, Farbe folgt dem
+   Gruppen-Fit (ein gemeinsamer RMS-Wert).
+3. **P3:** "RMS Color: Green <="/"RMS Color: Red >=" im Dialog aendern -> Farbschwellen
+   verschieben sich entsprechend (gleicher Scan, andere Bewertung) beim naechsten Refit.
+
+Bei Befund: Minimalrepro + betroffene Stelle (`SeedVisualizationManager::setSeedColorMarker()`
+bzw. `rmsFeedbackColor()`/die beiden Aufrufstellen in `SeededPlanePlugin.cpp`) im Handoff
+festhalten, kleinen T27-Fix schneiden.
+
 ## Naechster Schritt
 
 Johannes fuehrt P1-P5 durch. Bei gruener Abnahme Handoff aktualisieren und danach erst den

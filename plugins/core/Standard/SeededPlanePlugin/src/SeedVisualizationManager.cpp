@@ -1,9 +1,11 @@
 #include "../include/SeedVisualizationManager.h"
 
 #include <cc2DLabel.h>
+#include <ccGLMatrix.h>
 #include <ccHObject.h>
 #include <ccMainAppInterface.h>
 #include <ccPointCloud.h>
+#include <ccSphere.h>
 
 namespace
 {
@@ -33,6 +35,7 @@ void SeedVisualizationManager::clear()
 
 	m_root = nullptr;
 	m_markersBySeed.clear();
+	m_colorMarkersBySeed.clear();
 }
 
 namespace
@@ -77,6 +80,38 @@ bool SeedVisualizationManager::addSeedMarker(ccPointCloud* cloud, int seedId, un
 	return true;
 }
 
+bool SeedVisualizationManager::setSeedColorMarker(ccPointCloud* cloud, int seedId, const CCVector3& worldPosition, double radius, const ccColor::Rgb& color)
+{
+	if (!cloud || !ensureRoot())
+	{
+		return false;
+	}
+
+	auto it = m_colorMarkersBySeed.find(seedId);
+	ccSphere* sphere = (it != m_colorMarkersBySeed.end()) ? it->second : nullptr;
+
+	if (!sphere)
+	{
+		sphere = new ccSphere(static_cast<PointCoordinateType>(radius), nullptr, "Seed RMS Color", 12);
+		sphere->setVisible(true);
+		sphere->setDisplay(cloud->getDisplay());
+		m_root->addChild(sphere);
+		m_colorMarkersBySeed[seedId] = sphere;
+	}
+
+	ccGLMatrix transform;
+	transform.setTranslation(worldPosition);
+	sphere->setGLTransformation(transform);
+	sphere->setTempColor(color, true);
+
+	if (cloud->getDisplay())
+	{
+		cloud->getDisplay()->redraw(false);
+	}
+
+	return true;
+}
+
 void SeedVisualizationManager::setSeedMarkerGroup(int seedId, int groupId)
 {
 	auto it = m_markersBySeed.find(seedId);
@@ -91,17 +126,28 @@ void SeedVisualizationManager::setSeedMarkerGroup(int seedId, int groupId)
 void SeedVisualizationManager::removeSeedMarker(int seedId)
 {
 	auto it = m_markersBySeed.find(seedId);
-	if (it == m_markersBySeed.end())
+	if (it != m_markersBySeed.end())
 	{
-		return;
+		cc2DLabel* label = it->second;
+		m_markersBySeed.erase(it);
+
+		if (m_app)
+		{
+			m_app->removeFromDB(label, true);
+		}
 	}
 
-	cc2DLabel* label = it->second;
-	m_markersBySeed.erase(it);
-
-	if (m_app)
+	// T26: same seedId keying as the label above -- remove the color marker too, if any.
+	auto colorIt = m_colorMarkersBySeed.find(seedId);
+	if (colorIt != m_colorMarkersBySeed.end())
 	{
-		m_app->removeFromDB(label, true);
+		ccSphere* sphere = colorIt->second;
+		m_colorMarkersBySeed.erase(colorIt);
+
+		if (m_app)
+		{
+			m_app->removeFromDB(sphere, true);
+		}
 	}
 }
 

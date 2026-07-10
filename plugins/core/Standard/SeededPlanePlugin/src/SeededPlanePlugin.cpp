@@ -43,6 +43,30 @@ namespace
 	// getPointsInSphericalNeighbourhood() + PCA that the hover path itself must avoid.
 	constexpr int kDwellTimerIntervalMs = 200;
 
+	// T26: seed color marker radius, expressed as a fraction of the seed capture radius so it
+	// stays visually small/dot-like relative to the seed's own patch, no matter how the capture
+	// radius is configured -- not pixel-constant (that would need a new screen-space-size
+	// mechanism, see the T4b hover-preview throttle history for the cost of getting that wrong;
+	// out of scope for this "erwarteter Kleinaufwand" task per its own spec).
+	constexpr double kSeedColorMarkerRadiusFactor = 0.2;
+
+	//! T26: green/yellow/red from RMS relative to the effective Max. Normal Distance (NDT) used
+	//! for this fit -- thresholds are the dialog's configurable factors, never hard-coded, so
+	//! they stay meaningful across presets/scans with different noise levels (spec point 1).
+	ccColor::Rgb rmsFeedbackColor(double rms, double ndt, double greenFactor, double redFactor)
+	{
+		const double ratio = rms / ndt;
+		if (ratio <= greenFactor)
+		{
+			return ccColor::Rgb(0, 200, 0);
+		}
+		if (ratio < redFactor)
+		{
+			return ccColor::Rgb(220, 200, 0);
+		}
+		return ccColor::Rgb(220, 0, 0);
+	}
+
 	constexpr int kSeededPlaneMetadataSchemaVersion = 1;
 	const char* kMetaSchemaVersion = "SeededPlane.SchemaVersion";
 	const char* kMetaEntityType = "SeededPlane.EntityType";
@@ -1026,6 +1050,26 @@ void SeededPlanePlugin::fitSeedUnit(const std::vector<SeedRegion*>& members,
 		member->fitParameters = usedParameters;
 	}
 
+	// T26: live RMS color feedback. Only meaningful with a positive effective Normal Distance
+	// Threshold (region growing off, or growing that never got to compute/apply one, leaves it
+	// at 0 -- no NDT to be "a ratio of", so no color is applied and any pre-existing marker is
+	// left as-is rather than guessed at). `plane` here is already the FINAL fit result for this
+	// unit -- for adaptive refit (T25), RegionGrower's seed-offset rollback already replaced it
+	// with the rolled-back state before returning, so this naturally uses the RMS of the
+	// restored state, not the discarded one (spec point 4), with no special-casing needed.
+	// Groups (T24) share one `plane`/RMS for the whole unit, so every member gets the exact same
+	// color (spec point 2) -- only the position (each member's own anchor) differs per marker.
+	if (plane.valid && usedParameters.effectiveNormalDistance > 0.0 && m_selectedCloud && m_dialog)
+	{
+		const ccColor::Rgb color = rmsFeedbackColor(plane.rmsError, usedParameters.effectiveNormalDistance,
+			m_dialog->rmsColorGreenFactor(), m_dialog->rmsColorRedFactor());
+		const double markerRadius = std::max(m_dialog->seedRadius() * kSeedColorMarkerRadiusFactor, 1.0e-6);
+		for (SeedRegion* member : members)
+		{
+			m_seedVisualizationManager.setSeedColorMarker(m_selectedCloud, member->id, member->anchorPoint, markerRadius, color);
+		}
+	}
+
 	if (m_selectedCloud)
 	{
 		m_seedColorFeedback.applySeed(m_selectedCloud, primary.id, unionIndices);
@@ -1425,6 +1469,20 @@ void SeededPlanePlugin::restoreVisualsFromSeedState()
 		{
 			member->points = unionPoints;
 			member->pointIndices = unionIndices;
+		}
+
+		// T26: same color-feedback rule as fitSeedUnit() -- restoreVisualsFromSeedState() is a
+		// separate rebuild path (undo), so the marker has to be recreated here too rather than
+		// relying on fitSeedUnit() having run.
+		if (plane.valid && primary.fitParameters.effectiveNormalDistance > 0.0 && m_selectedCloud && m_dialog)
+		{
+			const ccColor::Rgb color = rmsFeedbackColor(plane.rmsError, primary.fitParameters.effectiveNormalDistance,
+				m_dialog->rmsColorGreenFactor(), m_dialog->rmsColorRedFactor());
+			const double markerRadius = std::max(m_dialog->seedRadius() * kSeedColorMarkerRadiusFactor, 1.0e-6);
+			for (SeedRegion* member : members)
+			{
+				m_seedVisualizationManager.setSeedColorMarker(m_selectedCloud, member->id, member->anchorPoint, markerRadius, color);
+			}
 		}
 
 		m_fittedPlanes.push_back(plane);

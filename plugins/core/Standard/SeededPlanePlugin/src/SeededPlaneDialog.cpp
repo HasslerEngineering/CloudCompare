@@ -50,6 +50,8 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 	, m_maxAreaSpinBox(new QDoubleSpinBox(this))
 	, m_adaptiveRefitCheckBox(new QCheckBox(tr("Adaptive refit"), this))
 	, m_maxSeedOffsetSpinBox(new QDoubleSpinBox(this))
+	, m_rmsColorGreenFactorSpinBox(new QDoubleSpinBox(this))
+	, m_rmsColorRedFactorSpinBox(new QDoubleSpinBox(this))
 	, m_seedTable(new QTableWidget(this))
 	, m_captureToggleShortcut(new QShortcut(QKeySequence(Qt::Key_Space), this))
 	, m_idleStatusMessage(tr("Ready."))
@@ -129,6 +131,22 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 		"plane, that refit is rolled back and growth stops there instead of running away from the seed. "
 		"Only used when Adaptive refit is on."));
 
+	// T26: thresholds are ratios of RMS to the (per-unit) effective Max. Normal Distance, not
+	// hard-coded absolute values -- so they stay meaningful across presets/scans with very
+	// different noise levels. Defaults per spec: green <= 0.5x, red >= 1.0x.
+	m_rmsColorGreenFactorSpinBox->setDecimals(2);
+	m_rmsColorGreenFactorSpinBox->setRange(0.01, 10.0);
+	m_rmsColorGreenFactorSpinBox->setValue(0.5);
+	m_rmsColorGreenFactorSpinBox->setSingleStep(0.05);
+	m_rmsColorGreenFactorSpinBox->setToolTip(tr("Seed color marker is green while RMS / Max. Normal Distance stays at or below this factor."));
+
+	m_rmsColorRedFactorSpinBox->setDecimals(2);
+	m_rmsColorRedFactorSpinBox->setRange(0.01, 10.0);
+	m_rmsColorRedFactorSpinBox->setValue(1.0);
+	m_rmsColorRedFactorSpinBox->setSingleStep(0.05);
+	m_rmsColorRedFactorSpinBox->setToolTip(tr("Seed color marker is red once RMS / Max. Normal Distance reaches this factor "
+		"(yellow in between the green and red factor)."));
+
 	m_dwellAnalysisLabel->setWordWrap(true);
 	m_lastUsedNormalDistanceLabel->setWordWrap(true);
 	m_lastUsedNormalDistanceLabel->setText(tr("Last used normal distance: -"));
@@ -153,6 +171,8 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 	controlsLayout->addRow(tr("Max. Area"), m_maxAreaSpinBox);
 	controlsLayout->addRow(QString(), m_adaptiveRefitCheckBox);
 	controlsLayout->addRow(tr("Max. Seed Offset"), m_maxSeedOffsetSpinBox);
+	controlsLayout->addRow(tr("RMS Color: Green <="), m_rmsColorGreenFactorSpinBox);
+	controlsLayout->addRow(tr("RMS Color: Red >="), m_rmsColorRedFactorSpinBox);
 	controlsLayout->addRow(QString(), m_lastUsedNormalDistanceLabel);
 
 	auto* buttonLayout = new QGridLayout();
@@ -308,6 +328,16 @@ bool SeededPlaneDialog::regionGrowingAdaptiveRefit() const
 double SeededPlaneDialog::regionGrowingMaxSeedOffset() const
 {
 	return m_maxSeedOffsetSpinBox->value();
+}
+
+double SeededPlaneDialog::rmsColorGreenFactor() const
+{
+	return m_rmsColorGreenFactorSpinBox->value();
+}
+
+double SeededPlaneDialog::rmsColorRedFactor() const
+{
+	return m_rmsColorRedFactorSpinBox->value();
 }
 
 void SeededPlaneDialog::setLastUsedNormalDistance(double distance)

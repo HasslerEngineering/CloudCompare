@@ -103,6 +103,7 @@ Abnahme.
 | T11-T15 Incremental Fit, Gates, Undo, UI, Metadaten | erledigt und validiert |
 | T16-T20 Drag-Fix, ESC, Dialog/Single-Instance, Close/Keep-Fix | erledigt und validiert |
 | T23 Space, T24 Gruppen, T25 Adaptive Refit/Seed Offset | implementiert, Tests gruen, qCC-Abnahme offen |
+| T26 Seed-Kugel-Farbe (Live-RMS-Feedback) | implementiert (zusaetzliche Kugel je Seed, siehe session-handoff.md), Build+Tests (12/12) gruen, installiert; qCC-Abnahme P1-P3 offen |
 
 ## Offene Validierung
 
@@ -138,15 +139,12 @@ Pinsel-Selektion/Brush-Seeds (ersetzt durch T26, s. Status), Dwell-Warnschwellen
 Nachbarschaftspunkte-Highlight im Dwell-Fall, RegionGrower-/`createPlaneEntity()`-Frame-
 Angleichung.
 
-- T26 "Seed-Kugel-Farbe als Live-RMS-Feedback": Kugel-Primitive faerbt sich nach aktuellem
-  Fit-RMS relativ zur Normal Distance Threshold (gruen <= 0,5x NDT, gelb 0,5-1,0x, rot >= 1,0x);
-  bei T24-Gruppen eine Farbe je Gruppe aus dem Gruppen-Fit; Schwellen aus NDT abgeleitet, nicht
-  hart kodiert. **Status: V45-Code-Nachweis gestoppt (2026-07-10) -- struktureller Befund,
-  siehe session-handoff.md.** Praemisse "Seed-Marker ist eine `ccSphere`" stimmt nicht: Seed-
-  Marker sind ausschliesslich `cc2DLabel` (keine Per-Marker-Farbe, T3-Fakt in AGENTS.md); die
-  einzige `ccSphere` im Plugin ist die transiente Hover-Radius-Vorschau, nicht seed-gebunden.
-  Ruecksprache mit Johannes noetig (Marker-System umstellen vs. zusaetzliche Kugel je
-  Seed/Gruppe vs. schlankere Alternative wie RMS-Text statt 3D-Farbe), bevor implementiert wird.
+- T26 "Seed-Kugel-Farbe als Live-RMS-Feedback": **implementiert** (2026-07-10, nach Johannes'
+  Entscheid auf den V45-Befund: zusaetzliche, kleine `ccSphere` je Seed statt Umstellung des
+  bestehenden `cc2DLabel`-Marker-Systems). Faerbung gruen/gelb/rot relativ zur effektiven Max.
+  Normal Distance, Schwellen ueber zwei neue Dialog-Spinboxen einstellbar (nicht hartkodiert);
+  bei T24-Gruppen eine Farbe je Gruppe aus dem Gruppen-Fit-RMS. Details, Wiederverwendungshinweise
+  und offene manuelle P1-P3-Abnahme in `session-handoff.md`.
 
 ## Ausblick: Plugin-Fusion
 
