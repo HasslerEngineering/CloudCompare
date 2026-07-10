@@ -8,11 +8,21 @@ Repo-Root (SeededPlanePlugin) und `plugins/core/Standard/qPlaneRelations/project
 Branch: `feature/merged-plugin`. Sicherheitsnetz: Git-Tag `pre-merge-r12-stable` (letzter stabiler
 Zwei-Plugin-Stand vor diesem Merge).
 
-## Aktueller Stand (2026-07-10, M1)
+## Aktueller Stand (2026-07-10, M2)
 
 **M1 implementiert: Build gruen, SeededPlanePluginTests.exe 12/12 gruen, cmake --install
 erfolgreich, altes SeededPlanePlugin nicht mehr im Build/Install-Verzeichnis. Manuelle qCC-
-Abnahme P1-P4 offen (siehe unten).**
+Abnahme P1-P4 (M1) weiterhin offen (siehe unten, unveraendert seit M1).**
+
+**M2 implementiert (direkt im Anschluss, ohne M1-P1-P4-Rueckmeldung -- explizite
+Johannes-Entscheidung "trotzdem weitermachen", s. Eintrag unten "2026-07-10 Update"): qPlaneRelations
+komplett nach `TrimRelations/` umgezogen (git mv), Tab-Wechsel-Guard fuer beide
+Interaktionsmechanismen (V61, s. u.) implementiert, altes `qPlaneRelations`-Plugin aus dem
+Build entfernt. Build gruen, SeededPlanePluginTests.exe 12/12 UND qPlaneRelationsTests.exe
+58/58 gruen, `cmake --install` erfolgreich (inkl. Bereinigung einer stale `qPlaneRelations.dll`
+aus einer frueheren Install-Session -- derselbe Stolperstein wie M1 mit `SeededPlanePlugin.dll`,
+jetzt zusaetzlich in AGENTS.md als wiederkehrendes Muster festgehalten). Manuelle qCC-Abnahme
+P1-P4 (M2) offen (siehe unten).**
 
 ## V60-Machbarkeitsnachweis (vor jeder Umsetzung, wie im Auftrag verlangt)
 
@@ -227,9 +237,204 @@ Bei Befund: Minimalrepro + betroffene Stelle (`qSemiAutoReconPlugin.cpp`/
 `SemiAutoReconDialog.cpp`/die drei neuen `SeededPlanePlugin`-Methoden) hier im Handoff
 festhalten, kleinen M1a-Fix schneiden -- nicht den M1-Eintrag oben umschreiben.
 
+**2026-07-10 Update (vor M2-Umsetzung):** Johannes hat entschieden, mit M2 weiterzumachen, OBWOHL
+die manuelle M1-P1-P4-Abnahme formal noch nicht zurueckgemeldet wurde (auf Rueckfrage bestaetigt:
+"trotzdem weitermachen"). Bewusste Abweichung von AGENTS.md Regel 5/der M2-Auftragsvoraussetzung
+"Batch M1 abgenommen" -- dokumentiert hier, keine stillschweigende Annahme.
+
+## M2 V61 -- Modus-Wechselwirkungsanalyse (vor der Umsetzung, wie im Auftrag verlangt)
+
+**Befund: kein Stopp, bestehende Abbruch-Pfade sind 1:1 wiederverwendbar/spiegelbar.**
+
+- Reiter 1 (SeededPlanePlugin) registriert Interaktion DIREKT ueber `ccGLWindowSignalEmitter`-
+  Signale (`leftButtonClicked`/`mouseMoved`/`buttonReleased`) + eigenen `eventFilter()` auf dem
+  GL-Widget fuer die ESC-Leiter (V60a-Befund, unveraendert gueltig). Voller Abbruch:
+  `SeededPlanePlugin::stopSeedCapture()`; der Tab-Wechsel-Sonderfall ist bereits als
+  `abortActiveGestureForTabSwitch()` implementiert (M1) -- No-Op wenn `!m_isCapturingSeed`, sonst
+  Statuszeile + `stopSeedCapture()`.
+- Reiter 2 (qPlaneRelations) registriert Interaktion ausschliesslich ueber
+  `ccPickingHub::addListener()` (`onItemPicked()`-Callback) + denselben ESC-`eventFilter()`-
+  Mechanismus auf `m_escapeFilterWidget` (identisches Muster, andere Registrierungsquelle).
+  Voller Abbruch existiert bereits: `qPlaneRelations::stopInteractiveMode()` (entfernt Picking-
+  Hub-Listener + Event-Filter + restauriert den Interaktionsmodus, ruft zuerst
+  `cancelCurrentGesture()` -- exaktes strukturelles Gegenstueck zu `stopSeedCapture()`). Es
+  existiert noch KEIN `abortActiveGestureForTabSwitch()`-Aequivalent -- neu zu schreiben, aber
+  nur ein duenner Wrapper wie beim Vorbild: No-Op wenn `!m_interactiveModeActive`, sonst
+  Statuszeile (`"Interactive mode stopped (switched tab)."`, englisch, M1-Sprachregel) +
+  `stopInteractiveMode()`.
+- **Maximal ein aktiver Modus global:** folgt strukturell aus dem QTabWidget/QStackedWidget-
+  Verhalten (V60b Punkt 3, bereits fuer Space nachgewiesen, gilt identisch fuer Ctrl+Z/Ctrl+Y):
+  nur der sichtbare Tab kann ueberhaupt eine neue Geste STARTEN (Buttons/Shortcuts im
+  unsichtbaren Tab feuern nicht bzw. sind durch `isVisible()`-Guards deaktiviert). Der einzige
+  verbleibende Fall ist der symmetrische hier behandelte: ein beim Verlassen bereits aktiver
+  Modus muss aktiv beendet werden, sonst bliebe er auf dem (jetzt Hintergrund-)GL-Fenster
+  haengen. Mit BEIDEN Abbruch-Pfaden am Tab-Wechsel verdrahtet ist die Invariante vollstaendig
+  erfuellt.
+- **Neuer Verdrahtungspunkt in `SemiAutoReconDialog`:** `onCurrentTabChanged(int index)` kennt
+  bisher nur den NEUEN Index (Qt-Signal-Parameter) und vergleicht ihn hart gegen
+  `kSeededPlanesTabIndex` -- das reicht bei zwei potenziell aktiven Tabs nicht mehr (waere ein
+  Wechsel von Reiter 2 auf Reiter 3 z. B. faelschlich kein "leavingTrimRelationsTab"-Trigger,
+  wenn nur auf den NEUEN Index geprueft wird). Fix: den vorherigen Index selbst mitfuehren
+  (`m_previousTabIndex`, in `onCurrentTabChanged()` vor dem Ueberschreiben ausgewertet) und je
+  nachdem, ob er `kSeededPlanesTabIndex` oder `kTrimRelationsTabIndex` war, das jeweils passende
+  Signal emittieren. Neues Signal `leavingTrimRelationsTab()` analog zu
+  `leavingSeededPlanesTab()`.
+- Ctrl+Z/Ctrl+Y brauchen keinen neuen Guard-Code: `PlaneRelationsDialog::
+  onUndo/RedoShortcutActivated()` pruefen bereits `if (!isVisible() || ...)` zuerst (identisches
+  Muster zu `SeededPlaneDialog::onSpaceShortcutActivated()`s `isVisible()`-Erstpruefung, V60b
+  Punkt 3) -- das Verstecken durch den `QStackedWidget` beim Tab-Wechsel deaktiviert das
+  `QApplication::ApplicationShortcut` also automatisch, ohne neuen Code.
+
+**Konsequenz fuer die Umsetzung:** `qPlaneRelations` bekommt eine neue Methode
+`abortActiveGestureForTabSwitch()` (Analogie zu `SeededPlanePlugin`s gleichnamiger M1-Methode);
+`SemiAutoReconDialog` bekommt `m_previousTabIndex` + `leavingTrimRelationsTab()`-Signal;
+`qSemiAutoReconPlugin` verbindet dieses neue Signal mit einem neuen
+`onLeavingTrimRelationsTab()`-Slot, der `m_planeRelations->abortActiveGestureForTabSwitch()`
+aufruft -- 1:1 das M1-Muster gespiegelt, kein neues Konzept.
+
+## M2 Umsetzung
+
+### Datei-Umzug (git mv, Historie erhalten)
+
+`plugins/core/Standard/qPlaneRelations/{include,src,tests,experiments}/*` ->
+`plugins/core/Standard/qSemiAutoRecon/TrimRelations/{include,src,tests,experiments}/*` --
+1:1 gespiegelt, gleiches Muster wie M1s SeededPlane-Umzug. `info.json`/`qPlaneRelations.qrc` im
+alten Ordner entfernt (`git rm`, wie M1s SeededPlane-Reste) -- die neue gemeinsame
+`qSemiAutoRecon`-Ressource deckt beide Tabs ab. Die FROZEN `projectPlan.md`/`session-handoff.md`
+(+ `_part1`-Archive) bleiben im alten Ordner liegen (AGENTS.md-Vorgabe).
+
+### Code-Anpassungen `qPlaneRelations`
+
+- `Q_INTERFACES`/`Q_PLUGIN_METADATA` entfernt (V60c: nur `qSemiAutoReconPlugin` bleibt pro DLL
+  registriert); Basisklassen-Init-String auf die gemeinsame `:/CC/plugin/qSemiAutoRecon/
+  info.json`-Ressource umgestellt (identischer Fix wie M1 bei `SeededPlanePlugin`).
+- `doAction()` -> `activateForEmbedding()` (gibt `PlaneRelationsDialog*` zurueck statt
+  top-level zu zeigen; die Selektionspruefung ("mindestens eine Entitaet") laeuft jetzt nur noch
+  beim ERSTEN Aufruf, analog `SeededPlanePlugin::activateForEmbedding()`s "schon offen -> nur
+  refokussieren"-Kurzschluss). `show()`/`raise()`/`activateWindow()` entfallen hier komplett --
+  liegt jetzt beim Wrapper (auf der AEUSSEREN `SemiAutoReconDialog`).
+- Neue Methode `abortActiveGestureForTabSwitch()` (V61-Konsequenz, s. o.): ruft
+  `stopInteractiveMode()` auf und ueberschreibt DANACH dessen generische "<Modus> ended."-
+  Statuszeile mit der tab-wechsel-spezifischen Meldung (Reihenfolge wichtig --
+  `stopInteractiveMode()` selbst setzt IMMER eine eigene Statuszeile, die sonst die
+  Tab-Wechsel-Meldung ueberschreiben wuerde). Zusaetzlich (bewusste kleine Erweiterung
+  gegenueber dem M1-Vorbild) ueber `logToConsole()` geloggt -- ein erzwungener Geste-Abbruch
+  ist handlungsrelevanter als die rein informativen "Modus gestartet/beendet"-Meldungen, die
+  R12c bewusst NICHT ins Konsolenlog routet.
+- `PlaneRelationsDialog::showEvent()`s B5-Kommentar aktualisiert (referenziert jetzt die
+  AEUSSERE `SemiAutoReconDialog` als Quelle des `show()`/`activateWindow()`-Aufrufs, Verhalten
+  selbst unveraendert -- der Timer-basierte Re-Assert bleibt harmlos-korrekt, egal ob dieses
+  Widget selbst top-level ist oder nicht).
+
+### `qSemiAutoReconPlugin`/`SemiAutoReconDialog`-Erweiterungen
+
+- `SemiAutoReconDialog`: `embedTrimRelationsTab()`/`activateTrimRelationsTab()` (Analogie zu den
+  Seeded-Planes-Pendants), `leavingTrimRelationsTab()`-Signal, `m_previousTabIndex` (V61-Fund:
+  `onCurrentTabChanged()` muss den VERLASSENEN Tab kennen, nicht nur den neuen -- sonst waere
+  ein Wechsel Reiter-2-zu-Reiter-3 faelschlich kein Trigger fuer `leavingTrimRelationsTab()`
+  gewesen).
+- `qSemiAutoReconPlugin` besitzt jetzt zusaetzlich eine `qPlaneRelations`-Instanz
+  (`m_planeRelations`), leitet `setMainAppInterface()` an beide Controller weiter.
+  `onNewSelection()`s Freischalt-Gate fuer die EINE QAction wurde von "genau eine Punktwolke"
+  (M1, reines SeededPlane-Erbe) auf "Selektion nicht leer" geweitet (qPlaneRelations' eigenes,
+  schwaecheres Gate) -- SeededPlanePlugin's eigener, striktere Guard in
+  `activateForEmbedding()` bleibt unveraendert und loggt weiterhin seinen eigenen Fehler, falls
+  nicht erfuellt.
+- `doAction()` versucht jetzt BEIDE Tab-Controller unabhaengig (`m_seededPlanes->
+  activateForEmbedding()` UND `m_planeRelations->activateForEmbedding()`) -- ein Fehlschlag des
+  einen blockiert den anderen nicht mehr (fruehes `return` bei SeededPlane-Fehlschlag waere seit
+  dem geweiteten Freischalt-Gate ein Bug gewesen: eine reine Facet-/Ebenen-Selektion haette dann
+  NIE das Dialogfenster geoeffnet, obwohl Reiter 2 dafuer voll nutzbar waere). Nur wenn BEIDE
+  fehlschlagen, bleibt die Aktion ein No-Op. Default-Tab bei Erstoeffnung bleibt "Seeded Planes"
+  (M1-Verhalten unveraendert, keine selektionsbasierte Tab-Heuristik -- out of scope).
+- **Gefundener Randfall (waehrend Umsetzung, VOR Test behoben):** `onDialogAboutToClose()` rief
+  bisher (M1-Vorbild) bedingungslos `activateForEmbedding()` auf beiden Controllern auf, um sie
+  zu schliessen. Mit zwei UNABHAENGIGEN Freischalt-Gates ist das nicht mehr sicher: ein Tab, der
+  in dieser Session NIE erfolgreich eingebettet wurde (Gate nie erfuellt), haette bei
+  `activateForEmbedding()` an dieser Stelle einen VOELLIG NEUEN Dialog gegen die dann AKTUELLE
+  Selektion erzeugt (statt nur einen bestehenden zurueckzugeben) -- nur um ihn sofort wieder zu
+  schliessen. Fix: zwei neue Flags `m_seededPlanesEverEmbedded`/`m_trimRelationsEverEmbedded`
+  (in `doAction()` gesetzt, sobald `embed...Tab()` tatsaechlich lief), `onDialogAboutToClose()`
+  ueberspringt einen Controller komplett, wenn sein Flag nie gesetzt wurde.
+
+### CMake
+
+- `plugins/core/Standard/CMakeLists.txt`: `add_subdirectory( qPlaneRelations )` entfernt.
+- `qSemiAutoRecon/CMakeLists.txt`: `TrimRelations/include`+`TrimRelations/src` ins Haupttarget
+  aufgenommen; `dxflib`-Link (R13-Erbe, PLAIN-Signatur wie schon bei `qPlaneRelations`, s.
+  Kommentar im File) + `OPTION_USE_DXF_LIB`-Warnung ins Haupt-CMakeLists gehoben.
+  `TrimRelations/tests` haengt an der bestehenden `PLUGIN_STANDARD_QSEMI_AUTO_RECON_TESTS`-
+  Option (Executable-Name unveraendert `qPlaneRelationsTests`, gleiche
+  Nicht-Umbenennungs-Regel). Neue eigene Option
+  `PLUGIN_STANDARD_QSEMI_AUTO_RECON_FACET_EXPERIMENT` fuer `TrimRelations/experiments`
+  (Analogie zur alten `PLUGIN_STANDARD_QPLANE_RELATIONS_FACET_EXPERIMENT`).
+- `/utf-8`-Flag (R12c-Erbe) jetzt in `TrimRelations/src/CMakeLists.txt` gesetzt -- wirkt technisch
+  auf den GESAMTEN `qSemiAutoRecon`-Target-Compile (ein `target_compile_options()`-Aufruf ist nicht
+  pro-Datei scopebar), nicht mehr nur auf den vormals eigenstaendigen `qPlaneRelations`-Target.
+  Bewusst akzeptiert (kein bekannter Nachteil von `/utf-8` fuer den restlichen Code) statt einer
+  aufwendigeren Datei-Property-Loesung -- kein Scope-Creep-Risiko, reine Kompilierungsoption.
+
+### Build-/Install-Nachweis dieser Session
+
+`cmake -S . -B CloudCompare-build -DPLUGIN_STANDARD_QSEMI_AUTO_RECON=ON
+-DPLUGIN_STANDARD_QSEMI_AUTO_RECON_TESTS=ON` -- Configure gruen, keine Fehler (dxflib bereits
+frueher aktiviert, keine `OPTION_USE_DXF_LIB`-Warnung). `cmake --build ... --target
+qSemiAutoRecon` gruen (nur die erwartete AutoMoc-Warnung "implements ccStdPluginInterface but
+does not list it in Q_INTERFACES" fuer `SeededPlanePlugin` UND jetzt zusaetzlich
+`qPlaneRelations` -- harmlos, gleiches Muster wie M1, kein `qobject_cast<ccStdPluginInterface*>`
+irgendwo im Code). `cmake --build ... --target SeededPlanePluginTests` UND `--target
+qPlaneRelationsTests` beide gruen; Testlaeufe **12/12** bzw. **58/58** gruen (Engine-Code
+unveraendert, reiner Dateiumzug). Voller `cmake --build ... --parallel` gruen. Keine laufende
+`CloudCompare.exe`-Instanz vorhanden. `cmake --install ... --config Release` erfolgreich.
+**Stolperstein (erwartet, s. AGENTS.md-Ergaenzung):** eine STALE `qPlaneRelations.dll` aus einer
+frueheren Install-Session lag noch im Install-Verzeichnis -- manuell geloescht (gleiches Muster
+wie M1s `SeededPlanePlugin.dll`-Fund).
+
+## Offene manuelle qCC-Abnahme M2 (P1-P4)
+
+Vorher: installierte qCC-Instanz mit diesem Stand starten (frisch installiert diese Session,
+inkl. Bereinigung der stale `qPlaneRelations.dll`). Falls Johannes zwischenzeitlich die
+M1-P1-P4-Liste noch nicht durchgefuehrt hat: P1 unten deckt den SeededPlane-Regressionsteil
+gleich mit ab (identischer Testinhalt wie M1-P1), spart also keinen eigenen Durchlauf, macht
+aber die M1-Liste faktisch redundant, sobald M2-P1 UND M2-P4 bestehen.
+
+1. **P1 (KRITISCHSTER PUNKT):** Voller `qPlaneRelations`-Regressionstest in Reiter 2 (aus dem
+   M2-Auftrag): Pick & Trim, Close Corner (inkl. Ueberstimm-Semantik R11k), Rundlauf-Konvergenz
+   (R11j), Undo/Redo-Kette, Hide-Checkboxen inkl. Werkzeugwechsel (R11l), DXF-Export (R13),
+   Kantenpflege (R11m) -- Verhalten identisch zum Vor-Merge-Stand (Tag `pre-merge-r12-stable`).
+2. **P2 (Durchstich-Workflow, der eigentliche Sinn des Merges):** Reiter 1 Ebenen extrahieren
+   (Seed setzen, Fit, Keep Results) -> Reiter 2 dieselben Ebenen trimmen/Ecken schliessen ->
+   Ergebnis im DB-Tree konsistent (beide Ergebnisbaeume weiterhin getrennt, source-agnostische
+   Uebergabe funktioniert wie bisher ueber die DB-Selektion, keine neue Kopplung in diesem
+   Batch, wie im Auftrag vorgegeben).
+3. **P3 (Moduswechsel-Matrix, V61-Kernnachweis):**
+   - Aktiver Modus in Reiter 1 (Seed Capture laeuft) -> Tab-Wechsel zu Reiter 2 -> Modus
+     beendet, Statuszeile "Seed capture stopped (switched tab).", GL-Fenster reagiert wieder
+     normal auf Kamera-Drehung.
+   - Aktiver Modus in Reiter 2 (Pick & Trim ODER Close Corner laeuft, mind. ein Anker gesetzt)
+     -> Tab-Wechsel zu Reiter 1 (oder 3) -> Modus beendet, Statuszeile UND Konsolen-Log zeigen
+     "[qPlaneRelations] Interactive mode stopped (switched tab)." (R12c-Konsolen-Log-Praefix
+     bleibt erhalten), kein haengender Picking-Hub-Listener (Reiter 1 Kamera-Drehung/Seed-Pick
+     funktionieren danach normal).
+   - Ctrl+Z in Reiter 1 (SeededPlane-Undo, eigener Stack) -> KEINE Wirkung auf den
+     `qPlaneRelations`-Undo-Stack in Reiter 2 (getrennte Stacks, wie im Auftrag vorgegeben,
+     keine Vereinheitlichung in diesem Batch).
+   - Ctrl+Z/Ctrl+Y bei aktivem Reiter 1 oder 3 -> KEINE Wirkung (Reiter-2-Shortcut kommt ueber
+     `isVisible()` automatisch scoped, s. V61 -- expliziter Test noetig, reine Codeanalyse
+     reicht laut M1-Precedent nicht).
+4. **P4:** Beide alten Plugins ("Seeded Plane Tool"/"Plane Relations") sind aus dem Plugin-Menue
+   verschwunden; genau EIN neues Plugin "Semi-Automatic Surface Reconstruction" mit drei
+   Reitern, Reiter 3 weiterhin Platzhalter.
+
+Bei Befund: Minimalrepro + betroffene Stelle (`qSemiAutoReconPlugin.cpp`/
+`SemiAutoReconDialog.cpp`/die neuen `qPlaneRelations`-Methoden) hier im Handoff festhalten,
+kleinen M2a-Fix schneiden -- nicht den M2-Eintrag oben umschreiben.
+
 ## Naechster Schritt
 
-Johannes fuehrt P1-P4 durch. Bei gruener Abnahme: Handoff aktualisieren, dann M2 (qPlaneRelations-
-Umzug nach Reiter 2) planen -- inklusive der V60a-Notiz oben zur Koexistenz der beiden
-Interaktionsregistrierungs-Mechanismen, sobald beide im selben Tab-Container leben. Bei Befund:
-Minimalrepro, betroffene Stelle, kleiner Fix-Task.
+Johannes fuehrt die M2-P1-P4-Pruefliste durch (deckt bei P1/P4 den SeededPlane-Teil der
+weiterhin offenen M1-P1-P4-Liste faktisch mit ab, s. o.). Bei gruener Abnahme: Handoff
+aktualisieren, dann M3 (Evaluation-Reiter: gescopte Cloud-zu-Facet-Distanzen als Scalar Field,
+Kennzahlen je Flaeche, Berichts-/CSV-Export; Umbenennung falls Maintainer-Feedback vorliegt;
+Uebersetzung bestehender deutscher UI-Strings; ggf. Upstream-RFC) planen. Bei Befund:
+Minimalrepro, betroffene Stelle, kleiner M2a-Fix-Task.

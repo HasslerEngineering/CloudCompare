@@ -14,7 +14,14 @@ vor diesem Merge (produktiv genutzte Version). Diese Arbeit laeuft auf dem Branc
 
 Stand 2026-07-10: **M1 implementiert** (Scaffold, SeededPlane-Umzug, altes SeededPlanePlugin aus
 dem Build entfernt), Build+Tests (12/12) gruen, `cmake --install` erfolgreich. Manuelle qCC-
-Abnahme P1-P4 offen, siehe `session-handoff.md`.
+Abnahme P1-P4 (M1) offen, siehe `session-handoff.md`.
+
+**M2 implementiert** (qPlaneRelations-Umzug nach Reiter 2 "Trim & Relations", Tab-Wechsel-Guard
+fuer beide Interaktionsmechanismen, altes qPlaneRelations aus dem Build entfernt), Build+Tests
+(SeededPlane 12/12, Relations 58/58) gruen, `cmake --install` erfolgreich. Manuelle qCC-Abnahme
+P1-P4 (M2) ebenfalls offen, siehe `session-handoff.md`. **Hinweis:** M2 wurde begonnen, OBWOHL
+die M1-P1-P4-Abnahme zu diesem Zeitpunkt noch nicht zurueckgemeldet war (explizite Entscheidung
+von Johannes, s. `session-handoff.md`) -- beide Abnahmelisten stehen daher aktuell offen.
 
 ## Vision
 
@@ -41,18 +48,23 @@ Zwei-Zeilen-Diff bleiben.
 
 ## Migrationsplan
 
-- **M1 (dieser Batch) -- IMPLEMENTIERT, manuelle P1-P4-Abnahme offen:** Plugin-Scaffold,
-  SeededPlane-Umzug (Reiter 1 komplett funktional), Reiter 2/3 als leere Platzhalter, altes
-  `SeededPlanePlugin` aus dem Build entfernt. `qPlaneRelations` bleibt in diesem Batch
-  UNVERAENDERT parallel im Build (kein Code-Umzug, kein Symbol-Konflikt -- disjunkter Code,
-  siehe V60c in `session-handoff.md`).
-- **M2 (spaeter):** qPlaneRelations-Umzug nach Reiter 2 "Trim & Relations"; altes
+- **M1 -- IMPLEMENTIERT, manuelle P1-P4-Abnahme offen:** Plugin-Scaffold, SeededPlane-Umzug
+  (Reiter 1 komplett funktional), Reiter 2/3 als leere Platzhalter, altes `SeededPlanePlugin`
+  aus dem Build entfernt. `qPlaneRelations` blieb in diesem Batch UNVERAENDERT parallel im Build
+  (kein Code-Umzug, kein Symbol-Konflikt -- disjunkter Code, siehe V60c in
+  `session-handoff.md`).
+- **M2 (dieser Batch) -- IMPLEMENTIERT, manuelle P1-P4-Abnahme offen:** qPlaneRelations-Umzug
+  nach Reiter 2 "Trim & Relations" (git mv nach `TrimRelations/`, Klassennamen unveraendert,
+  RelationEngine + 58 Tests mitgezogen), Tab-Wechsel-Guard fuer BEIDE Interaktionsmechanismen
+  (`ccGLWindowSignalEmitter`-Direktverbindung fuer Reiter 1, `ccPickingHub` fuer Reiter 2, s.
+  V61 in `session-handoff.md`), Ctrl+Z/Ctrl+Y kommen ueber den bestehenden
+  `isVisible()`-Guard automatisch scoped (kein neuer Code noetig, V61-Nachweis). Altes
   `qPlaneRelations`-Plugin aus dem Build entfernt.
 - **M3 (spaeter):** Evaluation-Reiter implementiert (Scalar Field, Kennzahlen, Export);
   Umbenennung falls Maintainer-Feedback vorliegt; Uebersetzung bestehender deutscher UI-Strings
   auf Englisch (CC-Konvention); ggf. Upstream-RFC.
 
-## Architektur (Ziel nach M1)
+## Architektur (Stand nach M2)
 
 ```text
 qSemiAutoRecon/
@@ -64,13 +76,54 @@ qSemiAutoRecon/
             SeedVisualizationManager.h, SeedColorFeedbackManager.h,
             SeededPlaneDialog.h, SeededPlanePlugin.h
     src/... (Spiegelbild)
-    tests/                           # eigenstaendiges Test-Executable, unveraendert gruen
-  TrimRelations/                     # M2: qPlaneRelations-Code (noch nicht umgezogen)
+    tests/                           # eigenstaendiges Test-Executable (SeededPlanePluginTests,
+                                      # Name unveraendert), unveraendert gruen (12/12)
+  TrimRelations/                     # M2: kompletter qPlaneRelations-Code (git mv, Klassennamen
+                                      # unveraendert)
+    include/RelationEngine.h, PlanarEntityAdapter.h, PlaneRelationsDialog.h,
+            qPlaneRelations.h, DxfCsvBuilder.h, DxfExporter.h
+    src/... (Spiegelbild)
+    tests/                           # eigenstaendiges Test-Executable (qPlaneRelationsTests,
+                                      # Name unveraendert), unveraendert gruen (58/58)
+    experiments/                     # R10-V0 Facet-Fidelity-Experiment (eigene Option, nicht
+                                      # Teil des Standard-Builds)
   Evaluation/                        # M3: neu
 ```
 
 Details zur V60-Machbarkeitsanalyse (Dialog-Basisklassen, Reparenting-Nachweis,
-Symbol-Kollisions-Pruefung) in `session-handoff.md`.
+Symbol-Kollisions-Pruefung) und zur V61-Wechselwirkungsanalyse (Tab-Wechsel-Guard fuer beide
+Interaktionsmechanismen) in `session-handoff.md`.
+
+## Verbindliche Invarianten -- Trim & Relations (aus qPlaneRelations, unveraendert gueltig)
+
+Konsolidiert aus dem FROZEN `qPlaneRelations/projectPlan.md` (M2-Doku-Konsolidierung, s.
+AGENTS.md-Hinweis) -- reiner Ort-, kein Inhaltswechsel; Details/Herleitung bleiben im alten Dok.
+
+- Results-Roots sind nach gemeinsamem Vorfahren der aktuellen Quellen gescoped. Kein Lauf darf
+  fremde Szene-/Wolken-Roots ersetzen.
+- Kantenidentitaet laeuft ueber Source-UniqueIDs plus Provenienz/Lineage, nicht ueber Namen.
+- Interaktive Kanten werden von Compute Relations nicht ersetzt; Auto-Kanten/-Ecken duerfen
+  deterministisch ersetzt werden.
+- Superseded Originalquellen bleiben erhalten und werden ausgeblendet. Plugin-eigene
+  Zwischen-Facets duerfen geloescht werden, wenn Provenienz und Undo-Snapshots erhalten bleiben.
+- Getrimmte Facets tragen `TrimSourceChain` und `PlaneRelations.TrimConstraints`. Beim
+  Wiederherstellen immer vollstaendige Metadaten-Snapshots kopieren, keine
+  Feld-fuer-Feld-Liste pflegen.
+- `ccFacet` ist ein Komposit: Kontur und Polygon-Mesh sind eigene Kinder. Sichtbarkeit,
+  Highlight, Display-Zuweisung und Supersession-Hide muessen diese Kinder beruecksichtigen.
+- Facet-Picks koennen als Mesh-Kind eintreffen; Picking muss zum Facet-Vorfahren aufsteigen.
+- Close Corner darf fruehere Trims nicht rueckgaengig machen (verletzte Constraints werden seit
+  R11k explizit ueberstimmt statt abgebrochen, mit Statusmeldung).
+- Wiederholte Trims/Corner-Laeufe aktualisieren vorhandene Paar-Kanten entlang der Lineage statt
+  Duplikate zu erzeugen.
+- Undo/Redo ist snapshot-basiert. UID-Wechsel nach Restore muessen in Undo- und Redo-Stacks
+  nachgezogen werden. Neue Aktionen nach Undo leeren Redo.
+- Facet-Namen duerfen maximal ein trailing ` (trimmed)` tragen.
+- `purgeEntityFromTrackedState()` ist die verbindliche zentrale Vorstufe vor jeder
+  plugin-initiierten Entity-Entfernung (s. AGENTS.md "Delete-/Lifetime-Fakt").
+- Interaktion nutzt `ccPickingHub::addListener()` (exklusiv); Pick & Trim und Close Corner sind
+  gegenseitig exklusive Modi. Ctrl+Z/Ctrl+Y sind ans Dialog-`isVisible()` gebunden (M2: dadurch
+  automatisch auf den aktiven Tab gescoped, s. V61).
 
 ## Pflege
 

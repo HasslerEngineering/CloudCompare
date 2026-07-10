@@ -5,26 +5,43 @@ Nutzer-Anweisung > diese Datei > eigene Präferenz.
 
 ## Projekt
 
-CloudCompare-Plugin zur seed-basierten Ebenenextraktion.
-Pfad: `plugins/core/Standard/SeededPlanePlugin` (interner Name: SeededPlanePlugin,
-nicht SeedPlanePlugin). Roadmap und geklärte technische Fakten: `projectPlan.md`.
-Aktueller Sessionstand: `session-handoff.md`.
+CloudCompare-Plugin zur seed-basierten Ebenenextraktion und zu Flächenbeziehungen/Trimmen.
+Arbeitstitel des fusionierten Plugins: `qSemiAutoRecon` ("Semi-Automatic Surface
+Reconstruction"), Pfad `plugins/core/Standard/qSemiAutoRecon`. Roadmap und geklärte
+technische Fakten: `plugins/core/Standard/qSemiAutoRecon/docs/projectPlan.md`. Aktueller
+Sessionstand: `plugins/core/Standard/qSemiAutoRecon/docs/session-handoff.md`.
 
-**Hinweis (2026-07-04):** Das Repo enthält zwei betreute Plugins. Die Arbeitsregeln und
-das Build-Recipe dieser Datei gelten für beide:
-- **SeededPlanePlugin** — Doku (`projectPlan.md`, `session-handoff.md`) im Repo-Root.
-- **qPlaneRelations** (Flächenbeziehungen, quellenagnostisch) — Doku im Plugin-Ordner
-  `plugins/core/Standard/qPlaneRelations/`.
+**Hinweis (2026-07-10, M2):** Die beiden vormals separaten Plugins `SeededPlanePlugin`
+(seed-basierte Ebenenextraktion) und `qPlaneRelations` (Flächenbeziehungen, quellenagnostisch)
+sind vollständig zu `qSemiAutoRecon` fusioniert (Reiter "Seeded Planes"/"Trim & Relations";
+dritter Reiter "Evaluation" noch Platzhalter, Batch M3). Beide alten Plugins sind aus dem Build
+entfernt (kein `PLUGIN_STANDARD_SEEDED_PLANE`/`PLUGIN_STANDARD_QPLANE_RELATIONS` mehr). Die
+Arbeitsregeln und das Build-Recipe dieser Datei gelten unverändert für `qSemiAutoRecon`; die
+unten dokumentierten Fakten (Datei+Zeile) beziehen sich weiterhin auf dieselben Klassen/Methoden
+unter ihren neuen Pfaden (`.../qSemiAutoRecon/SeededPlanes/...` bzw. `.../qSemiAutoRecon/
+TrimRelations/...` statt der alten Plugin-Wurzeln) -- Klassennamen sind unverändert (Batch-3-
+Territorium), Datei-Basisnamen ebenfalls, daher bleiben die vorhandenen `Datei.cpp:Zeile`-
+Verweise unten gültig. Die alten Doku-Sätze (`projectPlan.md`/`session-handoff.md` im Repo-Root
+für SeededPlanePlugin, `plugins/core/Standard/qPlaneRelations/` für qPlaneRelations) sind
+FROZEN und bleiben nur als historische Referenz liegen -- nicht mehr weiterpflegen.
 
 ## Build
 
-- CMake-Option: `PLUGIN_STANDARD_SEEDED_PLANE=ON` (default OFF — ohne dieses Flag
-  wird das Plugin nicht gebaut, Codeänderungen erscheinen dann nicht zur Laufzeit).
+- CMake-Option (M2, seit M1 gültig): `PLUGIN_STANDARD_QSEMI_AUTO_RECON=ON` (default OFF —
+  ohne dieses Flag wird das Plugin nicht gebaut, Codeänderungen erscheinen dann nicht zur
+  Laufzeit). Die alte Option `PLUGIN_STANDARD_SEEDED_PLANE` existiert nicht mehr (M1); die
+  alte Option `PLUGIN_STANDARD_QPLANE_RELATIONS` existiert seit M2 ebenfalls nicht mehr.
+  Test-Option: `PLUGIN_STANDARD_QSEMI_AUTO_RECON_TESTS=ON` (baut beide Test-Executables,
+  `SeededPlanePluginTests` + `qPlaneRelationsTests`, Namen unverändert, s. u.).
 - Validierung ausschließlich in **qCC** (Hauptanwendung), nicht ccViewer.
 - Build-Erfolg ≠ Plugin lädt: DLL-Ausgabepfad und qCC-Plugin-Suchpfad müssen
-  zusammenpassen.
+  zusammenpassen. Nach einer Migration (wie M1/M2) eine STALE DLL des alten,
+  entfernten Plugins im Install-Verzeichnis prüfen -- `cmake --install` räumt aus dem
+  Build entfernte Alt-Targets nicht selbst weg (in M1 UND M2 je einmal aufgetreten,
+  `SeededPlanePlugin.dll` bzw. `qPlaneRelations.dll`), sonst lädt qCC weiterhin die alte
+  Version parallel zur neuen.
 
-### Build-Recipe (VERIFIZIERT 2026-07-03, Windows, VS2022, Qt 6.11.1)
+### Build-Recipe (VERIFIZIERT 2026-07-10, Windows, VS2022, Qt 6.11.1)
 
 Repo: `C:\AI\CloudCompare` · Build-Ordner: `C:\AI\CloudCompare\CloudCompare-build`
 Qt: **6.11.1 msvc2022_64** (aktueller Master unterstützt Qt 6; die alte
@@ -33,7 +50,8 @@ Qt: **6.11.1 msvc2022_64** (aktueller Master unterstützt Qt 6; die alte
 ```
 cmake -S C:\AI\CloudCompare -B C:\AI\CloudCompare\CloudCompare-build ^
   -DCMAKE_PREFIX_PATH=C:\Qt\6.11.1\msvc2022_64 ^
-  -DPLUGIN_STANDARD_SEEDED_PLANE=ON
+  -DPLUGIN_STANDARD_QSEMI_AUTO_RECON=ON ^
+  -DPLUGIN_STANDARD_QSEMI_AUTO_RECON_TESTS=ON
 
 cmake --build C:\AI\CloudCompare\CloudCompare-build --config Release --parallel
 cmake --install C:\AI\CloudCompare\CloudCompare-build --config Release
