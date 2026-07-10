@@ -332,6 +332,35 @@ installierte Version R12a+R12b+R12c enthaelt.
 - `ccPointCloud`-Farbe braucht `setColor()` plus `showColors(true)`; Polyline-TempColor ist
   separat und funktioniert direkt.
 
+## 2026-07-06 — Backlog-Triage (Johannes) + Merge-Vision
+
+Reine Doku-Session (kein Code): Johannes hat das Backlog gemeinsam mit dem SeededPlane-Backlog
+triagiert und eine Merge-Vision festgelegt. Kurzfassung, Details in `projectPlan.md` (Backlog +
+neuer Abschnitt "Ausblick: Plugin-Fusion"):
+
+- CAD-/DXF-Export: neu auf HOECHSTE PRIORITAET, wird Task **R13** (spezifiziert, Kickoff liegt
+  bei Johannes). Ziel SolidWorks-Importierbarkeit ueber DXF-3D-Drahtmodell + CSV-Companion.
+- RelationGraph-Persistenz/inkrementelle Updates: aus dem Backlog GESTRICHEN (Workflow ist
+  interaktiv, Persistenz ohne praktischen Mehrwert; war nie sitzungsuebergreifendes Undo).
+- Treppenerkennung: GEPARKT.
+- Makro-UIX (Filter, Tabelle-zu-3D, Slider/Live, CSV-Export): GESTRICHEN. CSV-Teilaspekt geht
+  in R13 bzw. den geplanten Evaluation-Reiter auf.
+- Hover-Highlight waehrend Move-Phase: bleibt NICE TO HAVE.
+- Gummiband-Strichelung: GESTRICHEN, ersetzt durch neuen NICE-TO-HAVE-Punkt "Persistente
+  Visualisierung der ersten Auswahl beim Close Corner" (niedrige Prioritaet).
+- Opaque-facets-Option: bleibt NICE TO HAVE, neuer Wiedervorlage-Trigger (DXF-Export-
+  Nachbearbeitung oder Kunden-Screenshots).
+- CGAL-Buildpfad: bleibt GEPARKT, Trigger praezisiert (T22-Konturtreue bzw. Oeffnungs-Handling).
+- Neu: Abschnitt "Ausblick: Plugin-Fusion" — beide Plugins werden zu einem Plugin
+  "Semi-Automatic Surface Reconstruction" (Arbeitstitel qSemiAutoRecon) mit drei Reitern
+  (Seeded Planes / Trim & Relations / Evaluation) fusioniert, `qPlaneRelations` wird Reiter 2.
+  Identischer Abschnitt steht auch in der SeededPlane-Doku (Repo-Root).
+
+Abgleich mit evtl. vorher gelaufenen R13-Kickoffs: R13 war vor dieser Session noch nicht
+eingetragen (Volltextsuche in `projectPlan.md`, `session-handoff.md`, `projectPlan_part1.md`,
+`session-handoff_part1.md` zeigte keine bestehende R13-Spezifikation) — der obige Eintrag ist
+Neueintrag, kein Duplikat.
+
 ## Naechste Arbeit nach Johannes' Rueckmeldung
 
 1. **R15 zuerst manuell abnehmen:**

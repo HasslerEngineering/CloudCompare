@@ -169,14 +169,49 @@ Wenn ein Punkt fehlschlaegt:
 
 ## Backlog
 
-- CAD-/DXF-Export von Kanten/Relationen.
-- RelationGraph-Persistenz und inkrementelle Updates.
-- Treppenerkennung.
-- Makro-UIX: Filter, Tabelle-zu-3D-Verknuepfung, Slider/Live-Vorschau, CSV-Export.
-- Hover-Highlight waehrend Move-Phase.
-- Gummiband-Strichelung, falls ein tragfaehiges Repo-Muster gefunden wird.
-- Opaque-facets-Option statt stippled/transparenter ccFacet-Optik.
-- Optionaler CGAL-Buildpfad nur pruefen, falls kuenftig konkave Facets noetig werden.
+Stand nach Backlog-Triage (Johannes, 2026-07-06); Details siehe `session-handoff.md`.
+
+- **HOECHSTE PRIORITAET, Task R13** (spezifiziert, Kickoff liegt bei Johannes):
+  CAD-/DXF-Export von Kanten/Relationen. Ziel: SolidWorks-Importierbarkeit; DXF-3D-Drahtmodell
+  (Kanten, Eckpunkte, Facet-Konturen als geschlossene Polylinien, Layer je Kategorie,
+  Global-Shift-korrekt) + CSV-Companion je Facet (Name, Ebenenparameter, Konturpunkte) als
+  Datenbasis fuer spaetere native SolidWorks-Rekonstruktion per VBA-Makro (Makro nicht Teil von
+  R13). STL nur Notloesung, nicht geplant. V50-Vorpruefung: vorhandenen `qCC_io`-DXF-Filter
+  nutzen statt eigenem Writer, falls tauglich.
+- **NICE TO HAVE:** Hover-Highlight waehrend Move-Phase.
+- **NICE TO HAVE** (Ersatz fuer die gestrichene Gummiband-Strichelung): Persistente
+  Visualisierung der ersten Auswahl beim Close Corner. Johannes kann mit der aktuellen
+  Implementierung gut leben — niedrige Prioritaet.
+- **NICE TO HAVE:** Opaque-facets-Option statt stippled/transparenter ccFacet-Optik.
+  Wiedervorlage-Trigger: falls gestippelte Optik bei DXF-Export-Nachbearbeitung oder
+  Kunden-Screenshots stoert; dann eher globaler Default als Checkbox.
+- **GEPARKT:** Optionaler CGAL-Buildpfad. Wird faellig mit T22-Konturtreue (nicht-konvexe
+  Ist-Konturen, z. B. L-foermiger Boden) oder Oeffnungs-Handling (Fenster/Tueren als Loecher im
+  Facet) — beides erfordert beliebige Polygon-Triangulation; bis dahin ist jedes Facet per
+  Konstruktion konvex und die Faecher-Triangulation ausreichend.
+- **GEPARKT:** Treppenerkennung (perspektivisch interessant, Grundfunktionalitaet hat Vorrang).
+
+Gestrichen (Triage 2026-07-06):
+- RelationGraph-Persistenz und inkrementelle Updates — Workflow ist interaktiv, Compute
+  Relations rechnet billig neu; Persistenz ueber Datei-Speichern/Neuoeffnen hinweg ohne
+  praktischen Mehrwert (Klarstellung: war NICHT sitzungsuebergreifendes Undo).
+- Makro-UIX (Filter, Tabelle-zu-3D-Verknuepfung, Slider/Live-Vorschau, CSV-Export). Teilaspekt
+  CSV-Export geht in R13 (Companion) bzw. den geplanten Evaluation-Reiter auf. Slider/Live auch
+  fuer SeededPlane verworfen (Performance: Live-Re-Grow waere O(Wolke) je Tick; Refit-Kadenz
+  liefert bereits Live-Feedback).
+- Gummiband-Strichelung selbst (Ersatz s. o.).
+
+## Ausblick: Plugin-Fusion
+
+Beide Plugins werden zu einem Plugin "Semi-Automatic Surface Reconstruction" (Arbeitstitel
+qSemiAutoRecon, Name vorlaeufig bis Maintainer-Feedback) mit drei Reitern fusioniert:
+(1) Seeded Planes, (2) Trim & Relations, (3) Evaluation (neu: gescopte Cloud-zu-Facet-Distanzen
+als Scalar Field, Kennzahlen je Flaeche, Berichts-/CSV-Export). Ziel: Contribution ins
+CloudCompare-Upstream-Projekt (PR). Migrationsplan in Batches M1-M3 existiert auf
+Planungsebene; Upstream-RFC (GitHub Discussion) wird vor Merge-Beginn gepostet. Konsequenzen ab
+sofort: neue UI-Strings auf Englisch, CC-Konventionen fuer neuen Code verbindlich;
+Bestands-Angleichung erfolgt im Zuge des Merges, nicht als separater Vorab-Durchgang.
+`qPlaneRelations` wird darin Reiter 2 "Trim & Relations".
 
 ## Pflege
 
