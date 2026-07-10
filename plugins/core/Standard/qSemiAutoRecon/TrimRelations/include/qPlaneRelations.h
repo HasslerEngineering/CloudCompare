@@ -23,11 +23,16 @@ class PlaneRelationsDialog;
 //! Computes pairwise relations (intersection edges, angles, parallel distances) between
 //! planar entities, independently of the plugin that produced them (source-agnostic:
 //! geometry is the contract, metadata is enrichment only).
+//! M2: no longer independently plugin-registered (Q_INTERFACES/Q_PLUGIN_METADATA removed) --
+//! qSemiAutoReconPlugin is now the one registered ccStdPluginInterface for this DLL (a Qt plugin
+//! DLL can only have ONE Q_PLUGIN_METADATA entry point, see M1's SeededPlanePlugin precedent and
+//! docs/session-handoff.md V60c). This class still derives from ccStdPluginInterface purely for
+//! its convenience members (m_app via setMainAppInterface(), getIcon()/getDescription()) and is
+//! instantiated/driven directly by qSemiAutoReconPlugin as an internal "Trim & Relations" tab
+//! controller. Class name deliberately unchanged (Batch 3 territory).
 class qPlaneRelations : public QObject, public ccStdPluginInterface, public ccPickingListener
 {
 	Q_OBJECT
-	Q_INTERFACES( ccPluginInterface ccStdPluginInterface )
-	Q_PLUGIN_METADATA( IID "cccorp.cloudcompare.plugin.qPlaneRelations" FILE "../info.json" )
 
 public:
 	explicit qPlaneRelations(QObject* parent = nullptr);
@@ -35,6 +40,24 @@ public:
 
 	void onNewSelection(const ccHObject::Container& selectedEntities) override;
 	QList<QAction*> getActions() override;
+
+	//! M2: lazily creates (if needed) and wires up the Trim & Relations dialog widget, exactly
+	//! like the pre-merge doAction() did, but returns the widget instead of show()/raise()/
+	//! activateWindow()-ing it as a top-level window -- the qSemiAutoRecon wrapper embeds it into
+	//! its "Trim & Relations" tab instead (embedded once; later calls just skip re-wiring and
+	//! return the same widget, mirroring the pre-merge "already open -> just refocus" shortcut,
+	//! same pattern as SeededPlanePlugin::activateForEmbedding(), M1). Returns nullptr (nothing
+	//! to embed, error already logged) if the selection guard fails (empty selection) on first
+	//! activation.
+	PlaneRelationsDialog* activateForEmbedding();
+
+	//! M2/V61: called by the outer qSemiAutoRecon tab container when the user switches away from
+	//! the "Trim & Relations" tab while an interactive mode (Pick & Trim/Close Corner) is active --
+	//! aborts it cleanly via the existing stopInteractiveMode() (full teardown: picking-hub
+	//! listener, event filter, interaction mode restore; never closes the dialog itself, so this
+	//! is always tab-switch-safe unlike ESC's dialog-closing "stage 2"). No-op if no interactive
+	//! mode is active. Mirrors SeededPlanePlugin::abortActiveGestureForTabSwitch() (M1).
+	void abortActiveGestureForTabSwitch();
 
 	//! R9: catches Escape on the interactive mode's GL widget (installed/removed alongside
 	//! the mode itself -- see AGENTS.md T17 ESC-ladder fact).
@@ -125,7 +148,6 @@ private:
 	void configureB27Trace();
 	void traceB27(const QString& message);
 
-	void doAction();
 	//! Collects the current selection, runs the RelationEngine and (re-)builds the
 	//! "Plane Relations" results (Replace-Semantik: the previous run's "auto" entities are
 	//! replaced; interactive edges are read as additional corner-detection input, see R9h).

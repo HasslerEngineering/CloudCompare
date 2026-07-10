@@ -127,9 +127,10 @@ protected:
 	//! mode gets torn down (no dangling GL-window signal connections / overlay entities).
 	void closeEvent(QCloseEvent* event) override;
 	//! R9f/B5 mitigation: re-asserts window activation one event-loop turn after becoming
-	//! visible, so the OS-level activation (triggered by show()/activateWindow() in
-	//! qPlaneRelations::doAction()) has actually completed before the user's next physical
-	//! click -- see qPlaneRelations.cpp::doAction() for the other half of this fix.
+	//! visible, so the OS-level activation (M2: triggered by show()/activateWindow() on the
+	//! OUTER SemiAutoReconDialog now, see qSemiAutoReconPlugin.cpp::doAction()) has actually
+	//! completed before the user's next physical click -- see PlaneRelationsDialog.cpp's
+	//! showEvent() for the other half of this fix.
 	void showEvent(QShowEvent* event) override;
 	//! B26: the status label's available width changes with the dialog's own width (e.g. the
 	//! user manually widening it, or the Results table toggle changing the natural size) --

@@ -317,12 +317,16 @@ void PlaneRelationsDialog::showEvent(QShowEvent* event)
 {
 	QDialog::showEvent(event);
 
-	// R9f/B5 mitigation: qPlaneRelations::doAction() calls activateWindow() synchronously
-	// within the same click that triggered the plugin action, before the OS has actually
-	// finished processing that activation -- the user's very next click can then land
-	// while activation is still "in flight" and gets spent on it instead of the button
-	// underneath. Re-asserting activation one event-loop turn later (after Qt/the window
-	// system have settled) closes that race for the "freshly opened dialog" case.
+	// R9f/B5 mitigation, carried over verbatim from the pre-M2 top-level dialog: an
+	// activateWindow() call synchronously within the same click that triggered the plugin
+	// action can race the OS still processing that activation -- the user's very next click
+	// then lands while activation is still "in flight" and gets spent on it instead of the
+	// button underneath. Re-asserting activation one event-loop turn later (after Qt/the
+	// window system have settled) closes that race for the "freshly opened/shown" case. M2:
+	// the show()/raise()/activateWindow() sequence itself now lives on the OUTER
+	// SemiAutoReconDialog (qSemiAutoReconPlugin::doAction(), same as SeededPlanePlugin's tab,
+	// M1) -- this re-assertion still applies to whichever top-level window this now-embedded
+	// widget belongs to, harmless either way.
 	QTimer::singleShot(0, this, [this]() {
 		if (isVisible())
 		{

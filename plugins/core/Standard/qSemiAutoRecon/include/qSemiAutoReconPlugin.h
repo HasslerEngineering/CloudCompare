@@ -13,12 +13,13 @@
 #include <QPointer>
 
 class SeededPlanePlugin;
+class qPlaneRelations;
 class SemiAutoReconDialog;
 
-//! M1: the ONE ccStdPluginInterface CloudCompare actually loads for this DLL. Owns/drives the
-//! per-tab controllers (SeededPlanePlugin for "Seeded Planes"; "Trim & Relations"/"Evaluation"
-//! are still empty placeholders, see SemiAutoReconDialog) and the shared QTabWidget-based
-//! SemiAutoReconDialog they're embedded into.
+//! M1/M2: the ONE ccStdPluginInterface CloudCompare actually loads for this DLL. Owns/drives the
+//! per-tab controllers (SeededPlanePlugin for "Seeded Planes", qPlaneRelations for "Trim &
+//! Relations"; "Evaluation" is still an empty placeholder, see SemiAutoReconDialog) and the
+//! shared QTabWidget-based SemiAutoReconDialog they're embedded into.
 class qSemiAutoReconPlugin : public QObject, public ccStdPluginInterface
 {
 	Q_OBJECT
@@ -30,8 +31,9 @@ public:
 	~qSemiAutoReconPlugin() override;
 
 	//! M1: CC's plugin loader only calls this on the ONE registered ccStdPluginInterface (this
-	//! class) -- SeededPlanePlugin is just an internally-owned helper CC never sees directly, so
-	//! it would never get its own m_app/getMainAppInterface() otherwise. Forwarded explicitly.
+	//! class) -- SeededPlanePlugin/qPlaneRelations are just internally-owned helpers CC never
+	//! sees directly, so they would never get their own m_app/getMainAppInterface() otherwise.
+	//! Forwarded explicitly to both.
 	void setMainAppInterface(ccMainAppInterface* app) override;
 
 	void onNewSelection(const ccHObject::Container& selectedEntities) override;
@@ -42,11 +44,14 @@ private slots:
 	//! M1/P4: forwarded from SemiAutoReconDialog::leavingSeededPlanesTab() -- aborts an
 	//! in-progress seed-capture gesture cleanly instead of leaving a dangling interaction mode.
 	void onLeavingSeededPlanesTab();
+	//! M2/V61: same idea as onLeavingSeededPlanesTab(), forwarded from SemiAutoReconDialog::
+	//! leavingTrimRelationsTab() -- aborts an in-progress Pick & Trim/Close Corner gesture.
+	void onLeavingTrimRelationsTab();
 	//! M1: forwarded from SemiAutoReconDialog::aboutToClose() -- since the embedded
-	//! SeededPlaneDialog is no longer top-level, its own OS close event never fires anymore;
-	//! this explicitly calls close() on it instead, reproducing the exact same
-	//! dialogClosed() -> SeededPlanePlugin::finalizeAndClose() teardown chain the pre-merge
-	//! plugin relied on, unmodified.
+	//! SeededPlaneDialog/PlaneRelationsDialog are no longer top-level, their own OS close events
+	//! never fire anymore; this explicitly calls close() on both instead, reproducing the exact
+	//! same dialogClosed()/aboutToCloseWhileActive() -> finalizeAndClose()/
+	//! onDialogClosingWhileActive() teardown chains the pre-merge plugins relied on, unmodified.
 	void onDialogAboutToClose();
 
 private:
@@ -55,4 +60,16 @@ private:
 	QAction* m_action;
 	QPointer<SemiAutoReconDialog> m_dialog;
 	SeededPlanePlugin* m_seededPlanes;
+	qPlaneRelations* m_planeRelations;
+	//! M2: guards onDialogAboutToClose() against calling a tab controller's
+	//! activateForEmbedding() for a tab that was NEVER actually embedded this session --
+	//! without this, a tab whose selection guard failed on every doAction() click would still
+	//! get a fresh (never-embedded, immediately-closed) dialog conjured up at close time if the
+	//! CURRENT selection happens to satisfy its guard by then (see docs/session-handoff.md M2
+	//! entry for why the two tabs' guards aren't symmetric). Set once embedSeeded/
+	//! TrimRelationsTab() actually runs in doAction(), never cleared (dialogs are embedded at
+	//! most once for this object's lifetime, same single-instance-guard precedent as the tab
+	//! controllers themselves).
+	bool m_seededPlanesEverEmbedded;
+	bool m_trimRelationsEverEmbedded;
 };

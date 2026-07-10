@@ -2,6 +2,8 @@
 #include "../include/SemiAutoReconDialog.h"
 #include "../SeededPlanes/include/SeededPlanePlugin.h"
 #include "../SeededPlanes/include/SeededPlaneDialog.h"
+#include "../TrimRelations/include/qPlaneRelations.h"
+#include "../TrimRelations/include/PlaneRelationsDialog.h"
 
 #include <ccHObject.h>
 #include <ccMainAppInterface.h>
@@ -14,6 +16,9 @@ qSemiAutoReconPlugin::qSemiAutoReconPlugin(QObject* parent)
 	, m_action(nullptr)
 	, m_dialog(nullptr)
 	, m_seededPlanes(new SeededPlanePlugin(this))
+	, m_planeRelations(new qPlaneRelations(this))
+	, m_seededPlanesEverEmbedded(false)
+	, m_trimRelationsEverEmbedded(false)
 {
 }
 
@@ -23,6 +28,7 @@ void qSemiAutoReconPlugin::setMainAppInterface(ccMainAppInterface* app)
 {
 	ccStdPluginInterface::setMainAppInterface(app);
 	m_seededPlanes->setMainAppInterface(app);
+	m_planeRelations->setMainAppInterface(app);
 }
 
 void qSemiAutoReconPlugin::onNewSelection(const ccHObject::Container& selectedEntities)
@@ -32,11 +38,13 @@ void qSemiAutoReconPlugin::onNewSelection(const ccHObject::Container& selectedEn
 		return;
 	}
 
-	// M1: same gate SeededPlanePlugin::onNewSelection() used pre-merge -- Seeded Planes is the
-	// only functional tab so far, so the top-level action's enabled state mirrors its
-	// requirement (exactly one point cloud selected). Revisit once Trim & Relations (M2) also
-	// needs the action enabled for facet/plane selections.
-	m_action->setEnabled(selectedEntities.size() == 1 && selectedEntities.front()->isA(CC_TYPES::POINT_CLOUD));
+	// M2: broadened from M1's SeededPlane-only gate ("exactly one point cloud selected") --
+	// qPlaneRelations' own pre-merge gate (onNewSelection()) only required a non-empty
+	// selection, which is the weaker/necessary condition for EITHER tab's own activation guard
+	// (SeededPlanePlugin::activateForEmbedding() still enforces its own stricter "exactly one
+	// point cloud" check and logs its own error if that fails, unchanged). This lets the dialog
+	// open for a Trim & Relations workflow even when the selection isn't a single point cloud.
+	m_action->setEnabled(!selectedEntities.empty());
 }
 
 QList<QAction*> qSemiAutoReconPlugin::getActions()
@@ -61,6 +69,7 @@ void qSemiAutoReconPlugin::ensureDialog()
 
 	m_dialog = new SemiAutoReconDialog(m_app ? m_app->getMainWindow() : nullptr);
 	connect(m_dialog, &SemiAutoReconDialog::leavingSeededPlanesTab, this, &qSemiAutoReconPlugin::onLeavingSeededPlanesTab);
+	connect(m_dialog, &SemiAutoReconDialog::leavingTrimRelationsTab, this, &qSemiAutoReconPlugin::onLeavingTrimRelationsTab);
 	connect(m_dialog, &SemiAutoReconDialog::aboutToClose, this, &qSemiAutoReconPlugin::onDialogAboutToClose);
 }
 
@@ -73,20 +82,46 @@ void qSemiAutoReconPlugin::doAction()
 
 	ensureDialog();
 
-	// M1: SeededPlanePlugin::activateForEmbedding() runs the exact same selection guard
-	// doAction() used to run itself pre-merge (see that method's doc comment) -- logs+bails if
-	// not exactly one point cloud is selected, otherwise (re-)wires and returns the dialog
-	// widget, ready to embed/refresh.
-	if (SeededPlaneDialog* seededPlanesWidget = m_seededPlanes->activateForEmbedding())
+	// M1/M2: each tab controller's own activateForEmbedding() runs its own, independent
+	// selection guard (SeededPlanePlugin: exactly one point cloud; qPlaneRelations: non-empty
+	// selection), logging its own error and returning nullptr if unmet -- neither controller's
+	// failure blocks the other's tab from still being embedded/usable this same click. Known,
+	// accepted quirk (see docs/session-handoff.md M2 entry): on a SUBSEQUENT activation whose
+	// selection only satisfies ONE tab's guard, the other tab's controller (if not yet embedded
+	// on an EARLIER click) still logs its own "wrong selection" error as noise -- once a tab's
+	// dialog exists, though, its guard is skipped entirely (see activateForEmbedding()'s own
+	// doc comment), so this is a one-time-per-tab annoyance at worst, not a repeat one.
+	SeededPlaneDialog* seededPlanesWidget = m_seededPlanes->activateForEmbedding();
+	if (seededPlanesWidget)
 	{
 		m_dialog->embedSeededPlanesTab(seededPlanesWidget);
+		m_seededPlanesEverEmbedded = true;
 	}
-	else
+
+	PlaneRelationsDialog* trimRelationsWidget = m_planeRelations->activateForEmbedding();
+	if (trimRelationsWidget)
 	{
+		m_dialog->embedTrimRelationsTab(trimRelationsWidget);
+		m_trimRelationsEverEmbedded = true;
+	}
+
+	if (!seededPlanesWidget && !trimRelationsWidget)
+	{
+		// Neither tab's guard was satisfied -- nothing usable to show; both controllers already
+		// logged their own error.
 		return;
 	}
 
-	m_dialog->activateSeededPlanesTab();
+	// M1 default (unchanged): Seeded Planes wins if both tabs are usable this click. No
+	// selection-based tab-guessing heuristic -- out of scope for this batch.
+	if (seededPlanesWidget)
+	{
+		m_dialog->activateSeededPlanesTab();
+	}
+	else
+	{
+		m_dialog->activateTrimRelationsTab();
+	}
 
 	const bool wasVisible = m_dialog->isVisible();
 	m_dialog->show();
@@ -102,17 +137,35 @@ void qSemiAutoReconPlugin::onLeavingSeededPlanesTab()
 	m_seededPlanes->abortActiveGestureForTabSwitch();
 }
 
+void qSemiAutoReconPlugin::onLeavingTrimRelationsTab()
+{
+	m_planeRelations->abortActiveGestureForTabSwitch();
+}
+
 void qSemiAutoReconPlugin::onDialogAboutToClose()
 {
-	// M1: the embedded SeededPlaneDialog is no longer top-level, so its own OS close event
-	// never fires -- calling close() on it directly still triggers its closeEvent() override
-	// (QWidget::close() works on non-top-level widgets too), reproducing the unmodified
-	// dialogClosed() -> SeededPlanePlugin::finalizeAndClose() teardown chain.
-	// activateForEmbedding() is safe to call again here: once the widget already exists it just
-	// refreshes and returns the same pointer (see its own doc comment), no new dialog/side
-	// effects.
-	if (SeededPlaneDialog* seededPlanesWidget = m_seededPlanes->activateForEmbedding())
+	// M1/M2: the embedded SeededPlaneDialog/PlaneRelationsDialog are no longer top-level, so
+	// their own OS close events never fire -- calling close() on them directly still triggers
+	// their closeEvent() overrides (QWidget::close() works on non-top-level widgets too),
+	// reproducing the unmodified dialogClosed()/aboutToCloseWhileActive() ->
+	// finalizeAndClose()/onDialogClosingWhileActive() teardown chains. Gated by
+	// m_seeded/trimRelationsEverEmbedded: a tab that was NEVER embedded this session must NOT
+	// call activateForEmbedding() here -- with no existing m_dialog to just return, it would
+	// instead freshly CREATE one against whatever is selected right now (possibly nothing to do
+	// with what the user actually wanted), only to immediately close it again -- confusing,
+	// wasteful, and exactly the asymmetric-guard trap documented in docs/session-handoff.md M2.
+	if (m_seededPlanesEverEmbedded)
 	{
-		seededPlanesWidget->close();
+		if (SeededPlaneDialog* seededPlanesWidget = m_seededPlanes->activateForEmbedding())
+		{
+			seededPlanesWidget->close();
+		}
+	}
+	if (m_trimRelationsEverEmbedded)
+	{
+		if (PlaneRelationsDialog* trimRelationsWidget = m_planeRelations->activateForEmbedding())
+		{
+			trimRelationsWidget->close();
+		}
 	}
 }

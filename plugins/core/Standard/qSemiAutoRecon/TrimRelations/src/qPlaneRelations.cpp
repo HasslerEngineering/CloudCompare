@@ -747,7 +747,10 @@ namespace
 
 qPlaneRelations::qPlaneRelations(QObject* parent)
 	: QObject(parent)
-	, ccStdPluginInterface(":/CC/plugin/qPlaneRelations/info.json")
+	// M2: the shared qSemiAutoRecon resource -- ":/CC/plugin/qPlaneRelations/info.json" no longer
+	// exists (this class isn't independently plugin-registered anymore, see this header's class
+	// doc comment and M1's identical SeededPlanePlugin fix).
+	, ccStdPluginInterface(":/CC/plugin/qSemiAutoRecon/info.json")
 	, m_interactiveModeActive(false)
 	, m_gesture(InteractiveGesture::PickTrim)
 	, m_interactiveWindow(nullptr)
@@ -780,12 +783,17 @@ void qPlaneRelations::onNewSelection(const ccHObject::Container& selectedEntitie
 
 QList<QAction*> qPlaneRelations::getActions()
 {
+	// M2: vestigial -- qSemiAutoReconPlugin (the now-registered plugin) has its own QAction and
+	// never calls this anymore (this class isn't independently plugin-registered any longer, see
+	// this header's class doc comment). Kept as a harmless, still-compiling override rather than
+	// ripped out wholesale (Batch 3 territory), same precedent as SeededPlanePlugin::getActions()
+	// (M1); connect target updated so it still builds.
 	if (!m_action)
 	{
 		m_action = new QAction(tr("Plane Relations"), this);
 		m_action->setToolTip(getDescription());
 		m_action->setIcon(getIcon());
-		connect(m_action, &QAction::triggered, this, &qPlaneRelations::doAction);
+		connect(m_action, &QAction::triggered, this, &qPlaneRelations::activateForEmbedding);
 	}
 
 	return { m_action };
@@ -850,21 +858,21 @@ void qPlaneRelations::traceB27(const QString& message)
 	m_b27TraceEnabled = false;
 }
 
-void qPlaneRelations::doAction()
+PlaneRelationsDialog* qPlaneRelations::activateForEmbedding()
 {
 	if (!m_app)
 	{
-		return;
-	}
-
-	if (m_app->getSelectedEntities().empty())
-	{
-		ccLog::Error("[qPlaneRelations] Select at least one entity containing planar entities.");
-		return;
+		return nullptr;
 	}
 
 	if (!m_dialog)
 	{
+		if (m_app->getSelectedEntities().empty())
+		{
+			ccLog::Error("[qPlaneRelations] Select at least one entity containing planar entities.");
+			return nullptr;
+		}
+
 		m_dialog = new PlaneRelationsDialog(m_app->getMainWindow());
 		connect(m_dialog, &PlaneRelationsDialog::computeRequested, this, &qPlaneRelations::onComputeRequested);
 		connect(m_dialog, &PlaneRelationsDialog::pickTrimButtonClicked, this, &qPlaneRelations::onPickTrimButtonClicked);
@@ -892,16 +900,34 @@ void qPlaneRelations::doAction()
 	// results, no new entities. Only the "Compute Relations" button (onComputeRequested)
 	// triggers a run; see AGENTS.md/projectPlan.md R9c for the acceptance rationale.
 	//
-	// R9f/B5 mitigation: only force-activate when the dialog isn't already the active
-	// window. Calling raise()/activateWindow() unconditionally on every doAction() (even
-	// when the dialog was already open and focused) issues a redundant OS-level activation
-	// request; see PlaneRelationsDialog::showEvent() for the other half of this fix.
-	const bool wasVisible = m_dialog->isVisible();
-	m_dialog->show();
-	if (!wasVisible || !m_dialog->isActiveWindow())
+	// M2: show()/raise()/activateWindow() no longer happen here -- the dialog is embedded
+	// into the outer SemiAutoReconDialog's "Trim & Relations" tab instead of shown top-level;
+	// the wrapper (qSemiAutoReconPlugin::doAction(), tab-2 branch) show()/raise()/
+	// activateWindow()s the OUTER dialog and switches to this tab, same division of
+	// responsibility as SeededPlanePlugin::activateForEmbedding() (M1).
+	return m_dialog;
+}
+
+void qPlaneRelations::abortActiveGestureForTabSwitch()
+{
+	if (!m_interactiveModeActive)
 	{
-		m_dialog->raise();
-		m_dialog->activateWindow();
+		return;
+	}
+
+	// stopInteractiveMode() itself already sets a generic "<mode> ended." status message
+	// (see its own body) -- overwritten here afterwards with the tab-switch-specific one, so
+	// the user sees WHY the mode stopped (mirrors SeededPlanePlugin::
+	// abortActiveGestureForTabSwitch(), M1; unlike that precedent this also goes to the CC
+	// console log, since a forced mid-gesture abort is arguably more handlungsrelevant than the
+	// R12c doc comment's "purely informative" bar for setStatusMessage-only messages).
+	stopInteractiveMode();
+
+	if (m_dialog)
+	{
+		const QString message = tr("Interactive mode stopped (switched tab).");
+		m_dialog->setStatusMessage(message);
+		logToConsole(message);
 	}
 }
 

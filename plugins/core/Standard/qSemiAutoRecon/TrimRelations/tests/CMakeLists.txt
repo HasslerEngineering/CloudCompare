@@ -1,8 +1,9 @@
 project( qPlaneRelationsTests )
 
-# R1: standalone unit tests for the RelationEngine. Deliberately independent of the Qt
-# plugin target (PLUGIN_STANDARD_QPLANE_RELATIONS) -- links only CCCoreLib (for CCGeom.h),
-# no Qt, no qCC, no external test framework (see TestRunner.h; pattern: SeededPlane T10).
+# R1 (carried over from qPlaneRelations, executable name unchanged -- same non-renaming rule as
+# SeededPlanePluginTests): standalone unit tests for the RelationEngine. Deliberately independent
+# of the Qt plugin target (PLUGIN_STANDARD_QSEMI_AUTO_RECON) -- links only CCCoreLib (for
+# CCGeom.h), no Qt, no qCC, no external test framework (see TestRunner.h).
 add_executable( ${PROJECT_NAME}
 	${CMAKE_CURRENT_LIST_DIR}/../src/RelationEngine.cpp
 	${CMAKE_CURRENT_LIST_DIR}/../src/DxfCsvBuilder.cpp

@@ -29,7 +29,10 @@ SemiAutoReconDialog::SemiAutoReconDialog(QWidget* parent)
 	: QDialog(parent, Qt::Tool)
 	, m_tabs(new QTabWidget(this))
 	, m_seededPlanesPlaceholder(nullptr)
+	, m_trimRelationsPlaceholder(nullptr)
 	, m_seededPlanesEmbedded(false)
+	, m_trimRelationsEmbedded(false)
+	, m_previousTabIndex(kSeededPlanesTabIndex)
 {
 	setWindowTitle(tr("Semi-Automatic Surface Reconstruction"));
 	setAttribute(Qt::WA_DeleteOnClose, false);
@@ -37,9 +40,8 @@ SemiAutoReconDialog::SemiAutoReconDialog(QWidget* parent)
 
 	m_seededPlanesPlaceholder = makePlaceholderPage(m_tabs, tr("Loading..."));
 	m_tabs->addTab(m_seededPlanesPlaceholder, tr("Seeded Planes"));
-	m_tabs->addTab(makePlaceholderPage(m_tabs, tr("Trim & Relations -- not migrated to this plugin yet.\n"
-	                                               "Use the separate qPlaneRelations plugin for now.")),
-	               tr("Trim && Relations"));
+	m_trimRelationsPlaceholder = makePlaceholderPage(m_tabs, tr("Loading..."));
+	m_tabs->addTab(m_trimRelationsPlaceholder, tr("Trim && Relations"));
 	m_tabs->addTab(makePlaceholderPage(m_tabs, tr("Evaluation -- not implemented yet (planned: scoped "
 	                                               "cloud-to-facet distances as a scalar field, per-facet "
 	                                               "metrics, report/CSV export).")),
@@ -72,17 +74,52 @@ void SemiAutoReconDialog::embedSeededPlanesTab(QWidget* seededPlanesWidget)
 	m_seededPlanesEmbedded = true;
 }
 
+void SemiAutoReconDialog::embedTrimRelationsTab(QWidget* trimRelationsWidget)
+{
+	if (!trimRelationsWidget || m_trimRelationsEmbedded)
+	{
+		return;
+	}
+
+	const int index = m_tabs->indexOf(m_trimRelationsPlaceholder);
+	if (index < 0)
+	{
+		return;
+	}
+
+	m_tabs->removeTab(index);
+	delete m_trimRelationsPlaceholder;
+	m_trimRelationsPlaceholder = nullptr;
+
+	m_tabs->insertTab(kTrimRelationsTabIndex, trimRelationsWidget, tr("Trim && Relations"));
+	m_trimRelationsEmbedded = true;
+}
+
 void SemiAutoReconDialog::activateSeededPlanesTab()
 {
 	m_tabs->setCurrentIndex(kSeededPlanesTabIndex);
 }
 
+void SemiAutoReconDialog::activateTrimRelationsTab()
+{
+	m_tabs->setCurrentIndex(kTrimRelationsTabIndex);
+}
+
 void SemiAutoReconDialog::onCurrentTabChanged(int index)
 {
-	if (index != kSeededPlanesTabIndex)
+	// M2/V61: evaluate against the tab we're LEAVING (tracked separately, see this class'
+	// header doc comment for m_previousTabIndex), not the tab we're entering -- a bare
+	// "index != kSeededPlanesTabIndex" check would have wrongly fired leavingSeededPlanesTab()
+	// on every tab-3-to-tab-2 switch too, and never fired leavingTrimRelationsTab() at all.
+	if (m_previousTabIndex == kSeededPlanesTabIndex)
 	{
 		emit leavingSeededPlanesTab();
 	}
+	else if (m_previousTabIndex == kTrimRelationsTabIndex)
+	{
+		emit leavingTrimRelationsTab();
+	}
+	m_previousTabIndex = index;
 }
 
 void SemiAutoReconDialog::closeEvent(QCloseEvent* event)
