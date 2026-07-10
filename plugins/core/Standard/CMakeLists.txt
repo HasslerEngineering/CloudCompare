@@ -14,7 +14,7 @@ add_subdirectory( qPCV )
 add_subdirectory( qPoissonRecon )
 add_subdirectory( qRANSAC_SD )
 add_subdirectory( qSRA )
-add_subdirectory( SeededPlanePlugin )
+add_subdirectory( qSemiAutoRecon )
 add_subdirectory( qPlaneRelations )
 add_subdirectory( qMeshBoolean )
 

@@ -1,0 +1,17 @@
+{
+  "type" : "Standard",
+  "name" : "qSemiAutoRecon",
+  "icon" : ":/CC/plugin/qSemiAutoRecon/images/icon.png",
+  "description": "Semi-Automatic Surface Reconstruction: seed-based plane extraction, trim/relations and (planned) evaluation in one tabbed tool",
+  "authors" : [
+    {
+      "name": "CloudCompare Plugin Developer"
+    }
+  ],
+  "maintainers" : [
+    {
+      "name": "CloudCompare Plugin Developer"
+    }
+  ],
+  "references" : []
+}

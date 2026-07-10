@@ -26,11 +26,16 @@ class ccSphere;
 class SeededPlaneDialog;
 class QWidget;
 
+//! M1: no longer independently plugin-registered (Q_INTERFACES/Q_PLUGIN_METADATA removed) --
+//! qSemiAutoReconPlugin is now the one registered ccStdPluginInterface for this DLL (a Qt plugin
+//! DLL can only have ONE Q_PLUGIN_METADATA entry point). This class still derives from
+//! ccStdPluginInterface purely for its convenience members (m_app via setMainAppInterface(),
+//! getIcon()/getDescription()) and is instantiated/driven directly by qSemiAutoReconPlugin as an
+//! internal "Seeded Planes" tab controller. Class name deliberately unchanged (Batch 3 territory,
+//! see docs/projectPlan.md).
 class SeededPlanePlugin : public QObject, public ccStdPluginInterface
 {
 	Q_OBJECT
-	Q_INTERFACES( ccPluginInterface ccStdPluginInterface )
-	Q_PLUGIN_METADATA( IID "cccorp.cloudcompare.plugin.SeededPlanePlugin" FILE "../info.json" )
 
 public:
 	explicit SeededPlanePlugin(QObject* parent = nullptr);
@@ -40,8 +45,23 @@ public:
 	QList<QAction*> getActions() override;
 	bool eventFilter(QObject* watched, QEvent* event) override;
 
+	//! M1: lazily creates (if needed) and wires up the seed-capture dialog widget, exactly like
+	//! the pre-merge doAction() did, but returns the widget instead of show()/raise()/
+	//! activateWindow()-ing it as a top-level window -- the qSemiAutoRecon wrapper embeds it into
+	//! its "Seeded Planes" tab instead (embedded once; later calls just refresh and return the
+	//! same widget, mirroring the pre-merge "already open -> just refocus" shortcut). Returns
+	//! nullptr (nothing to embed, error already logged) if the selection guard fails (not exactly
+	//! one point cloud selected) on first activation.
+	SeededPlaneDialog* activateForEmbedding();
+
+	//! M1/P4: called by the outer qSemiAutoRecon tab container when the user switches away from
+	//! the "Seeded Planes" tab while a seed-capture gesture is active -- aborts the gesture
+	//! cleanly (same effect as ESC's "stage 1"), but WITHOUT ESC's "stage 2" fallback of closing
+	//! the dialog when no gesture is in progress (switching tabs must never close the embedded
+	//! dialog). No-op if no capture is in progress.
+	void abortActiveGestureForTabSwitch();
+
 private:
-	void doAction();
 	void ensureDialog();
 	void setActiveCloud(ccPointCloud* cloud);
 	void refreshDialog();

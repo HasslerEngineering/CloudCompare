@@ -100,7 +100,11 @@ namespace
 
 SeededPlanePlugin::SeededPlanePlugin(QObject* parent)
 	: QObject(parent)
-	, ccStdPluginInterface(":/CC/plugin/SeededPlanePlugin/info.json")
+	// M1: the old SeededPlanePlugin.qrc/info.json resource no longer exists (moved into
+	// qSemiAutoRecon.qrc/info.json) -- updated so this still-compiling base-class init doesn't
+	// point at a deleted resource, even though getIcon()/getDescription() are effectively unused
+	// now (see the now-vestigial getActions() above).
+	, ccStdPluginInterface(":/CC/plugin/qSemiAutoRecon/info.json")
 	, m_action(nullptr)
 	, m_dialog(nullptr)
 	, m_selectedCloud(nullptr)
@@ -138,28 +142,33 @@ void SeededPlanePlugin::onNewSelection(const ccHObject::Container& selectedEntit
 
 QList<QAction*> SeededPlanePlugin::getActions()
 {
+	// M1: vestigial -- qSemiAutoReconPlugin (the now-registered plugin) has its own QAction and
+	// never calls this anymore (this class isn't independently plugin-registered any longer, see
+	// this header's class doc comment). Kept as a harmless, still-compiling override rather than
+	// ripped out wholesale (Batch 3 territory); connect target updated so it still builds.
 	if (!m_action)
 	{
 		m_action = new QAction(tr("Seeded Plane Tool"), this);
 		m_action->setToolTip(getDescription());
 		m_action->setIcon(getIcon());
-		connect(m_action, &QAction::triggered, this, &SeededPlanePlugin::doAction);
+		connect(m_action, &QAction::triggered, this, &SeededPlanePlugin::activateForEmbedding);
 	}
 
 	return { m_action };
 }
 
-void SeededPlanePlugin::doAction()
+SeededPlaneDialog* SeededPlanePlugin::activateForEmbedding()
 {
 	if (!m_app)
 	{
-		return;
+		return nullptr;
 	}
-	if (m_dialog && m_dialog->isVisible())
+	if (m_dialog)
 	{
-		m_dialog->raise();
-		m_dialog->activateWindow();
-		return;
+		// M1: mirrors the pre-merge "already open -> just refocus" shortcut, generalized to
+		// "already embedded -> just refresh" (the wrapper owns show/raise/tab-activation now).
+		refreshDialog();
+		return m_dialog;
 	}
 
 	m_seedVisualizationManager.setApp(m_app);
@@ -168,7 +177,7 @@ void SeededPlanePlugin::doAction()
 	if (!m_app->haveOneSelection() || !selectedEntities.front()->isA(CC_TYPES::POINT_CLOUD))
 	{
 		ccLog::Error("[SeededPlanePlugin] Select exactly one point cloud.");
-		return;
+		return nullptr;
 	}
 
 	ccPointCloud* cloud = static_cast<ccPointCloud*>(selectedEntities.front());
@@ -176,9 +185,21 @@ void SeededPlanePlugin::doAction()
 	ensureDialog();
 	refreshDialog();
 
-	m_dialog->show();
-	m_dialog->raise();
-	m_dialog->activateWindow();
+	return m_dialog;
+}
+
+void SeededPlanePlugin::abortActiveGestureForTabSwitch()
+{
+	if (!m_isCapturingSeed)
+	{
+		return;
+	}
+
+	if (m_dialog)
+	{
+		m_dialog->setIdleStatusMessage(tr("Seed capture stopped (switched tab)."));
+	}
+	stopSeedCapture();
 }
 
 void SeededPlanePlugin::ensureDialog()
