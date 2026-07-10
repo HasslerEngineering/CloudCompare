@@ -140,6 +140,7 @@ Trimmen:
 | R11 Undo, Close Corner, Provenienz, Constraints, Redo | erledigt |
 | R11j-R11l Constraint-Verlaengerung, Ueberstimmen, Kantenpflege, Hide-Zustand | erledigt und validiert (P1-P5 bestanden) |
 | R12a-R12c Pick-Pair-Entfernung, Dialog-Layout, Encoding/Konsolen-Log | erledigt, manuelle P1-P5 offen |
+| R13 DXF-/CSV-Export | implementiert (Direktanbindung an `dxflib`, wie `qSRA`), Build+Tests (58/58) gruen, installiert; manuelle P1-P4-Abnahme offen |
 
 Bekannte, akzeptierte Konsequenz aus R11k (Design revidiert): Wenn Close Corner einen verletzten
 frueheren Trim-Constraint ueberstimmt, kann die neue konvexe Huelle auch abseits des Eckpunkts
@@ -171,13 +172,14 @@ Wenn ein Punkt fehlschlaegt:
 
 Stand nach Backlog-Triage (Johannes, 2026-07-06); Details siehe `session-handoff.md`.
 
-- **HOECHSTE PRIORITAET, Task R13** (spezifiziert, Kickoff liegt bei Johannes):
-  CAD-/DXF-Export von Kanten/Relationen. Ziel: SolidWorks-Importierbarkeit; DXF-3D-Drahtmodell
-  (Kanten, Eckpunkte, Facet-Konturen als geschlossene Polylinien, Layer je Kategorie,
-  Global-Shift-korrekt) + CSV-Companion je Facet (Name, Ebenenparameter, Konturpunkte) als
-  Datenbasis fuer spaetere native SolidWorks-Rekonstruktion per VBA-Makro (Makro nicht Teil von
-  R13). STL nur Notloesung, nicht geplant. V50-Vorpruefung: vorhandenen `qCC_io`-DXF-Filter
-  nutzen statt eigenem Writer, falls tauglich.
+- **Task R13 -- IMPLEMENTIERT, manuelle P1-P4-Abnahme offen** (siehe `session-handoff.md`):
+  CAD-/DXF-Export von Kanten/Eckpunkten/Facet-Konturen. Ziel: SolidWorks-Importierbarkeit;
+  DXF-3D-Drahtmodell (Layer EDGES/CORNERS/OUTLINES, Global-Shift-korrekt via `toGlobal3d()`) +
+  CSV-Companion je Facet (Name, Stuetzpunkt+Normale+[a,b,c,d], Konturpunkte) als Datenbasis fuer
+  spaetere native SolidWorks-Rekonstruktion per VBA-Makro (Makro nicht Teil von R13). STL nur
+  Notloesung, nicht geplant. **V50-Ergebnis:** der gemeinsame `qCC_io`-DXF-Filter vergibt Layer
+  pro Entity (auto-nummeriert), nicht pro Kategorie -- daher Direktanbindung an `dxflib`
+  (Praezedenzfall `qSRA`) statt `DxfFilter::saveToFile()`; Details/Beleg in `session-handoff.md`.
 - **NICE TO HAVE:** Hover-Highlight waehrend Move-Phase.
 - **NICE TO HAVE** (Ersatz fuer die gestrichene Gummiband-Strichelung): Persistente
   Visualisierung der ersten Auswahl beim Close Corner. Johannes kann mit der aktuellen

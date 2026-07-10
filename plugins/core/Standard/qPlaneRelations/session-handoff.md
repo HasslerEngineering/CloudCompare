@@ -332,6 +332,98 @@ installierte Version R12a+R12b+R12c enthaelt.
 - `ccPointCloud`-Farbe braucht `setColor()` plus `showColors(true)`; Polyline-TempColor ist
   separat und funktioniert direkt.
 
+## R13-Kickoff (2026-07-07 Folgesession): V50-Bestandsaufnahme DXF-Export
+
+**Ergebnis: NICHT stoppen — Direktanbindung an `dxflib`, nicht an `DxfFilter::saveToFile()`.**
+
+V50a — `qCC_io`-Filter (`libs/qCC_io/src/DxfFilter.cpp`) untersucht: schreibt `ccPolyline` als
+DXF-POLYLINE (Flag Bit 8 = 3D, falls `!is2DMode()`), `ccMesh` als 3DFACE, `ccPointCloud` als
+POINT — alles mit echten 3D-Vertices, kein 2D-Downgrade. ABER: Layer werden PRO ENTITY
+automatisch vergeben (`POLYLINE_001`, `POLYLINE_002`, ... `saveToFile()` ca. Zeile 864-918),
+nicht aus dem Objektnamen abgeleitet — expliziter TODO-Kommentar im Code: "would be better to
+use the polyline name!". Kategorie-Layer (EDGES/CORNERS/OUTLINES) sind damit über den
+gemeinsamen Filter-Entry-Point NICHT erreichbar, ohne `libs/qCC_io` zu aendern (verboten,
+Regel 7).
+
+V50b — Aufrufbarkeit aus einem Plugin: **Praezedenzfall gefunden**, `qSRA`-Plugin
+(`plugins/core/Standard/qSRA/src/dxfProfilesExporter.cpp`) nutzt NICHT den `DxfFilter`, sondern
+bindet die vendorte `dxflib` (`libs/qCC_io/extern/dxflib`, eigenes CMake-Target) direkt ein
+(`#include <dl_dxf.h>`, `DL_Dxf`, `DL_Attributes`) und baut Header/Tables/Layer/Entities
+selbst — inklusive frei waehlbarer, kategorie-basierter Layer (`PROFILE_LAYER`,
+`LEGEND_LAYER`, `VERT_PROFILE_LAYER_%1` etc., `dxfProfilesExporter.cpp:41-44`). `dxflib` ist ein
+regulaeres CMake-Target mit `target_compile_definitions( dxflib PUBLIC CC_DXF_SUPPORT )`
+(`libs/qCC_io/extern/dxflib/CMakeLists.txt:20`) — ein Plugin muss es nur selbst linken, um
+`CC_DXF_SUPPORT` und die dxflib-Header zu bekommen (kein Eingriff in `libs/qCC_io` noetig).
+
+V50c — Global-Shift: `DxfFilter::saveToFile()` schreibt durchgehend ueber
+`entity->toGlobal3d(P)` (z. B. Polylinien-Vertices, Mesh-Vertices, Punktwolken-Punkte) —
+also immer echte Weltkoordinaten, nie die lokal geshifteten. Dasselbe Muster wird fuer den
+eigenen Writer uebernommen.
+
+**Entscheidung:** R13 bindet `dxflib` direkt in `qPlaneRelations` ein (analog `qSRA`,
+CMake-Link + `#ifdef CC_DXF_SUPPORT`-Guard) statt den gemeinsamen `DxfFilter` aufzurufen. Damit
+sind ECHTE Kategorie-Layer erreichbar (besser als der im Auftrag vorgesehene Fallback
+"eindeutige Namenspraefixe"), Global-Shift-Korrektheit wird 1:1 vom bestehenden Filter-Muster
+uebernommen, und `libs/qCC_io` bleibt unangetastet (Regel 7).
+
+### R13: Umsetzung (2026-07-07 Folgesession, direkt nach V50)
+
+**Implementiert, Build+Tests gruen, Installation erfolgreich. Manuelle qCC-Abnahme P1-P4 offen
+(siehe unten).**
+
+Neue Dateien (CC-frei/testbar getrennt von qCC_db-/dxflib-Anbindung, gleiches Muster wie
+`RelationEngine`):
+- `include/DxfCsvBuilder.h` + `src/DxfCsvBuilder.cpp`: CC-/Qt-freier CSV-Builder
+  (`buildFacetCsv(const std::vector<PlanarSurface>&)`), Teil von `qPlaneRelationsTests.exe`.
+  Eine Zeile je Facet: Name (RFC-4180-quoted), Stuetzpunkt (= erster Randpunkt), Normale,
+  [a,b,c,d] -- `d` wird GEGEN DEN EXPORTIERTEN STUETZPUNKT NEU BERECHNET, nicht aus dem
+  Aufrufer-`PlanarSurface::d` uebernommen (das koennte aus einem anderen Koordinatenrahmen
+  stammen, V50c) --, PointCount, dann alle Randpunkte in Umlaufreihenfolge.
+- `include/DxfExporter.h` + `src/DxfExporter.cpp`: dxflib-Anbindung (`#ifdef CC_DXF_SUPPORT`,
+  analog `qSRA/src/dxfProfilesExporter.cpp`), NICHT Teil der CC-freien Testsuite. Layer nur fuer
+  tatsaechlich genutzte Kategorien angelegt: `EDGES` (offene 3D-Polylinien), `CORNERS`
+  (POINT-Entities), `OUTLINES` (geschlossene 3D-Polylinien, ein Facet-Rand je Polylinie).
+  Boilerplate (Header/Tables/Blocks/Objects/EOF) 1:1 aus `DxfFilter.cpp` uebernommen (bewaehrtes
+  Muster, kein Neuerfinden).
+- Neue Dialog-Gruppe "Export" (R12b-Stil, fuenfte `QGroupBox`): Checkboxen "Include facet
+  outlines" (Default an) und "Export CSV companion" (Default an), Button "Export DXF...".
+  Getter `includeFacetOutlines()`/`exportCsvCompanion()`, Signal `exportDxfRequested()` --
+  gleiches Muster wie `trimBothSides()`/`trimAllSurfaces()`.
+- `qPlaneRelations::onExportDxfRequested()`: gleiches Scoping wie `onUpdateCornersRequested()`
+  (aktuelle Selektion -> gemeinsamer Vorfahre -> dessen Results-Root fuer Kanten/Ecken).
+  Facet-Konturen werden NICHT aus dem Results-Root, sondern aus der GESAMTEN Selektion via
+  `PlanarEntityAdapter::collect()` gesammelt (Facets liegen als Geschwister ihrer Quelle, nicht
+  unter dem Root) und auf `entity->isVisible()` gefiltert (Superseded ist durch `collect()`
+  bereits ausgeschlossen). Alle Koordinaten (Kanten, Ecken, Facet-Konturen) werden ueber
+  `toGlobal3d()` auf dem jeweiligen `ccPolyline`/`ccPointCloud` in echte Weltkoordinaten
+  umgerechnet (V50c-Muster) -- NICHT die bereits im DB-Baum liegenden, ggf. lokal geshifteten
+  `PlanarSurface`-Randpunkte aus `PlanarEntityAdapter` direkt wiederverwendet. Öffnet
+  `QFileDialog::getSaveFileName()` selbst; schreibt DXF ueber `DxfExporter::WriteDxf()`,
+  CSV-Companion (falls angehakt und Facets vorhanden) als `<dxf-basisname>.csv` daneben;
+  Statuszeile + Konsolen-Log (R12c-Muster) melden Anzahl Kanten/Ecken/Konturen + Zieldateien.
+- CMake: `dxflib` wird PLAIN (nicht PRIVATE/PUBLIC) gelinkt -- `AddPlugin()` linkt
+  `qPlaneRelations` bereits mit der Plain-Signatur (`CCCoreLib`/`CCPluginAPI`/`CCPluginStub`,
+  `plugins/cmake/Plugins.cmake`), CMake verbietet das Mischen von Plain- und Keyword-Signatur
+  auf demselben Target -- erster Build-Anlauf schlug genau daran fehl, Fix: `target_link_libraries(
+  qPlaneRelations dxflib )` ohne PRIVATE-Keyword. Guard analog `qSRA`, falls
+  `OPTION_USE_DXF_LIB` aus ist (Warning, `DxfExporter::IsSupported()==false`, sauberer
+  Statuszeilen-Abbruch statt Absturz).
+- Tests: neue `tests/test_dxf_csv_builder.cpp` (5 Faelle: Header-Zeile, leere Liste,
+  Degenerierte Facets uebersprungen, CSV-Quoting + d-Neuberechnung, PointCount/Randpunkte).
+  `qPlaneRelationsTests.exe` **58/58 gruen** (53 vorher + 5 neu; die im Auftrag genannte Zahl
+  "50/50" war bereits vor dieser Session veraltet, siehe Abschnitt oben -- 53 war der Stand vor
+  R13).
+
+Build/Install-Nachweis dieser Session: `cmake -S . -B CloudCompare-build` (Rekonfigurieren fuer
+die neuen Quelldateien) -> `cmake --build ... --target qPlaneRelations` gruen im ersten Anlauf
+nach dem CMake-Fix -> `cmake --build ... --target qPlaneRelationsTests` gruen,
+`qPlaneRelationsTests.exe` 58/58 -> `cmake --build ... --parallel` (voller Release-Build) gruen
+-> laufende `CloudCompare.exe`-Instanz vor Install geschlossen (AGENTS.md-Vorgabe) ->
+`cmake --install ... --config Release` erfolgreich, `qPlaneRelations.dll` frisch im
+Install-Verzeichnis nachgewiesen.
+
+**Offene manuelle qCC-Abnahme P1-P4 (siehe unten, "Naechste Arbeit").**
+
 ## 2026-07-06 — Backlog-Triage (Johannes) + Merge-Vision
 
 Reine Doku-Session (kein Code): Johannes hat das Backlog gemeinsam mit dem SeededPlane-Backlog
@@ -360,6 +452,27 @@ Abgleich mit evtl. vorher gelaufenen R13-Kickoffs: R13 war vor dieser Session no
 eingetragen (Volltextsuche in `projectPlan.md`, `session-handoff.md`, `projectPlan_part1.md`,
 `session-handoff_part1.md` zeigte keine bestehende R13-Spezifikation) — der obige Eintrag ist
 Neueintrag, kein Duplikat.
+
+## Offene manuelle Abnahme R13 (DXF-/CSV-Export) -- NEU, vorrangig vor der R15-Liste unten
+
+Vorher: installierte qCC-Instanz mit dem R13-Stand starten (frisch installiert diese Session).
+
+1. **P1 (KRITISCHSTER PUNKT):** Standard-Raumecke (drei Waende + Boden o. ae., Compute Relations
+   gelaufen) exportieren (Export-Gruppe -> "Export DXF...", beide Checkboxen an) -> DXF-Datei in
+   SolidWorks importieren (3D-Skizze). Erwartet: drei Kanten + Eckpunkt + Konturen vorhanden auf
+   den Layern EDGES/CORNERS/OUTLINES; ein bekanntes Mass in SolidWorks nachmessen -- muss
+   mm-genau mit der CC-Messung uebereinstimmen.
+2. **P2:** Szene mit echtem Global Shift (TLS-/grosse-UTM-Koordinaten) exportieren -> Koordinaten
+   in der DXF sind ECHTE Weltkoordinaten, kein sichtbarer Shift-Offset (V50c-Anspruch).
+3. **P3:** CSV-Companion (gleicher Dateiname, `.csv`) oeffnen -> Ebenenparameter plausibel
+   (Normale normiert, Stuetzpunkt liegt sichtbar auf der Ebene, D passt zu Normale*Stuetzpunkt),
+   Konturpunkte vollstaendig und in sinnvoller Umlaufreihenfolge.
+4. **P4:** Szene mit superseded Zwischenstaenden (mehrfach getrimmt) exportieren -> nur die
+   AKTUELLE, sichtbare Geometrie landet in DXF/CSV, keine ausgeblendeten Zwischen-Facets.
+
+Bei Befund: Minimalrepro + betroffene Stelle (DxfExporter.cpp/DxfCsvBuilder.cpp/
+qPlaneRelations.cpp::onExportDxfRequested()) im Handoff festhalten, kleinen R13a/R13b-Fix
+schneiden -- nicht den R13-Eintrag oben umschreiben.
 
 ## Naechste Arbeit nach Johannes' Rueckmeldung
 
