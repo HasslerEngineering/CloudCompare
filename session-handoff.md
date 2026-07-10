@@ -130,6 +130,72 @@ Abgleich mit evtl. vorher gelaufenen Kickoffs: Weder T26 noch die T25-Doku-Notiz
 dieser Session bereits eingetragen (geprueft per Volltextsuche in `projectPlan.md`,
 `session-handoff.md` und den `_part1`-Archiven) — alles oben ist Neueintrag, keine Duplikate.
 
+## T26 V45 (2026-07-10 Folgesession): Code-Nachweis -- STOP, struktureller Befund
+
+**Schritt 0 (Doku) geprueft:** Die in diesem Auftrag genannte Backlog-Triage (T21/T22 geparkt,
+Presets/Seed-Editing nice to have, Dwell-Tuning/Highlight/Frame-Angleichung gestrichen,
+SurfaceModel/Batch gestrichen, Brush-Selektion durch T26 ersetzt, T25-Doku-Notiz zum Max Seed
+Offset) ist bereits vollstaendig in `projectPlan.md` (Abschnitt "Backlog", "Wichtige technische
+Fakten") und im obigen Handoff-Eintrag "2026-07-06 -- Backlog-Triage (Johannes) + Merge-Vision"
+vorhanden (Session vom 2026-07-06/07). Keine Doppelung noetig, nichts fehlte.
+
+**V45-Ergebnis: T26 wie spezifiziert nicht wie beauftragt umsetzbar -- Praemisse stimmt nicht
+mit dem Code ueberein.**
+
+Der Auftrag geht davon aus, dass jeder Seed durch eine `ccSphere`-Primitive markiert wird, die
+sich per `setTempColor()` einfaerben liesse. Tatsaechlich ist die EINZIGE `ccSphere`-Instanz im
+gesamten Plugin `m_seedRadiusPreview` (`SeededPlanePlugin.cpp:572`) -- eine transiente
+Hover-Radius-Vorschau waehrend des Capture-Modus, die verschwindet/neu positioniert wird
+(`setGLTransformation()`), bevor ueberhaupt ein Seed gesetzt wird. Sie ist NICHT an einen
+bestimmten Seed gebunden und existiert nach dem Setzen eines Seeds nicht mehr fuer diesen.
+
+Die tatsaechlichen, persistenten Seed-Marker sind ausschliesslich `cc2DLabel`-Objekte, erzeugt
+in `SeedVisualizationManager::addSeedMarker()` (`SeedVisualizationManager.cpp:46-78`), aufgerufen
+von allen vier Stellen, an denen `SeededPlanePlugin.cpp` einen Marker anlegt/umbenennt
+(Zeilen 466, 481, 1230, 1337) -- keine einzige davon erzeugt eine `ccSphere`. Und
+`cc2DLabel`-Punktmarker haben laut AGENTS.md (bereits dokumentierter, mehrfach referenzierter
+Fakt aus T3) **keine Per-Marker-Farbe** ("folgen der globalen `context.labelDefaultMarkerCol`
+-- anders als `ccSphere::setTempColor()`"). Genau der Unterschied, den AGENTS.md dort schon
+festhaelt, ist der Grund, warum das im Auftrag beschriebene "Kugel faerbt sich um" strukturell
+nicht existiert: es gibt keine Kugel zum Einfaerben, und das vorhandene Label-Marker-System kann
+es architektonisch nicht (jedenfalls nicht individuell pro Marker).
+
+Das ist kein Kleinaufwand-"Update-Pfad fehlt noch"-Fall (den der Auftrag als akzeptable
+Ueberraschung vorwegnimmt), sondern eine strukturelle Weichenstellung: um farbiges Live-RMS-
+Feedback wie spezifiziert zu bekommen, muesste ENTWEDER (a) das gesamte Marker-System von
+`cc2DLabel` auf `ccSphere` umgestellt werden (Verlust der kostenlosen bildschirmkonstanten
+Groesse -- `cc2DLabel` bekommt das ueber `context.labelMarkerSize * m_relMarkerScale` geschenkt,
+T3-Fakt, `ccSphere` muesste das selbst nachbauen, siehe die bestehende
+`kSeedPreviewMinIntervalMs`-Drossel-/Redraw-Erfahrung aus T4b als Vergleichsmassstab fuer den
+Aufwand einer neuen Screen-Space-Groessenlogik) ODER (b) zusaetzlich zum bestehenden Label eine
+ZWEITE, kleine `ccSphere` je Seed/Gruppe eingefuehrt werden, rein fuer die Farbe (additiv, TA-
+und Undo-/Remove-/Gruppen-Tracking muesste komplett dupliziert werden -- dieselbe Buchfuehrung,
+die `SeedVisualizationManager::m_markersBySeed` fuer Label schon leistet, bräuchte ein zweites
+Paralleltracking fuer Kugeln).
+
+**Gemaess Auftrag ("bei strukturellen Ueberraschungen stoppen und Befund liefern") hier
+gestoppt, nichts implementiert.** Aus Sicht des Agenten ist (b) der risikoaermere Weg (bestehendes
+validiertes Label-System bleibt unangetastet, reine Ergaenzung), aber das ist eine Erweiterung
+des urspruenglich als klein eingeschaetzten Tasks und sollte von Johannes bestaetigt werden,
+bevor implementiert wird -- insbesondere die Kosten/Nutzen-Frage, ob eine zweite Geometrie pro
+Seed (Performance/Sichtbarkeits-Unordnung bei vielen Seeds) den Live-RMS-Nutzen wert ist, oder ob
+eine schlankere Alternative (z. B. RMS-Wert/Ampel-Text in der Statuszeile/Seed-Tabelle statt
+3D-Farbe) den eigentlichen Bedarf genauso deckt.
+
+Was bei einer Fortsetzung wiederverwendbar ist (kein weiterer Code-Nachweis noetig):
+- RMS ist nach jedem Fit in `FittedPlane::rmsError` verfuegbar (`FittedPlane.h:13`), aber NICHT
+  persistent pro Seed gespeichert -- `SeedRegion` (`SeedRegion.h:24-41`) haette ein neues Feld
+  (z. B. `lastRms`) noetig, um es nach dem Refit fuer eine spaetere Markeraktualisierung
+  vorzuhalten (ansonsten simpler Zusatzaufwand, kein struktureller Blocker fuer sich).
+  Refit-Kadenz (T25-Stand) laeuft weiterhin ueber `RegionGrower`/`fitSeedUnit()`.
+- Gruppen-Fit-RMS (T24) ist bereits EIN gemeinsamer Wert je Fit-Einheit (Gruppen fitten als
+  eine Einheit, ein `FittedPlane`) -- Punkt 2 des Auftrags ("eine Farbe je Gruppe aus dem
+  gemeinsamen Gruppen-Fit-RMS") waere daher ohne Sonderfall erreichbar, sobald ueberhaupt eine
+  einfaerbbare Marker-Geometrie existiert.
+- Normal Distance Threshold (NDT) ist bereits ein laufzeitgebundener, nicht hartkodierter
+  Parameterwert (`SeedFitParameters::effectiveNormalDistance`), also direkt als Schwellenbasis
+  nutzbar, sobald eine Farbzuweisung ueberhaupt stattfindet.
+
 ## Naechster Schritt
 
 Johannes fuehrt P1-P5 durch. Bei gruener Abnahme Handoff aktualisieren und danach erst den

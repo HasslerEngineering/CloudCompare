@@ -141,7 +141,12 @@ Angleichung.
 - T26 "Seed-Kugel-Farbe als Live-RMS-Feedback": Kugel-Primitive faerbt sich nach aktuellem
   Fit-RMS relativ zur Normal Distance Threshold (gruen <= 0,5x NDT, gelb 0,5-1,0x, rot >= 1,0x);
   bei T24-Gruppen eine Farbe je Gruppe aus dem Gruppen-Fit; Schwellen aus NDT abgeleitet, nicht
-  hart kodiert. Status: spezifiziert, Kickoff liegt bei Johannes.
+  hart kodiert. **Status: V45-Code-Nachweis gestoppt (2026-07-10) -- struktureller Befund,
+  siehe session-handoff.md.** Praemisse "Seed-Marker ist eine `ccSphere`" stimmt nicht: Seed-
+  Marker sind ausschliesslich `cc2DLabel` (keine Per-Marker-Farbe, T3-Fakt in AGENTS.md); die
+  einzige `ccSphere` im Plugin ist die transiente Hover-Radius-Vorschau, nicht seed-gebunden.
+  Ruecksprache mit Johannes noetig (Marker-System umstellen vs. zusaetzliche Kugel je
+  Seed/Gruppe vs. schlankere Alternative wie RMS-Text statt 3D-Farbe), bevor implementiert wird.
 
 ## Ausblick: Plugin-Fusion
 
