@@ -5,9 +5,11 @@ project( qPlaneRelationsTests )
 # no Qt, no qCC, no external test framework (see TestRunner.h; pattern: SeededPlane T10).
 add_executable( ${PROJECT_NAME}
 	${CMAKE_CURRENT_LIST_DIR}/../src/RelationEngine.cpp
+	${CMAKE_CURRENT_LIST_DIR}/../src/DxfCsvBuilder.cpp
 	${CMAKE_CURRENT_LIST_DIR}/TestRunner.h
 	${CMAKE_CURRENT_LIST_DIR}/main.cpp
 	${CMAKE_CURRENT_LIST_DIR}/test_relation_engine.cpp
+	${CMAKE_CURRENT_LIST_DIR}/test_dxf_csv_builder.cpp
 )
 
 target_link_libraries( ${PROJECT_NAME} PRIVATE CCCoreLib )

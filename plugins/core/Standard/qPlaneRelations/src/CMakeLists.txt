@@ -4,6 +4,8 @@ target_sources( ${PROJECT_NAME}
 		${CMAKE_CURRENT_LIST_DIR}/qPlaneRelations.cpp
 		${CMAKE_CURRENT_LIST_DIR}/PlanarEntityAdapter.cpp
 		${CMAKE_CURRENT_LIST_DIR}/RelationEngine.cpp
+		${CMAKE_CURRENT_LIST_DIR}/DxfCsvBuilder.cpp
+		${CMAKE_CURRENT_LIST_DIR}/DxfExporter.cpp
 )
 
 # R12c: without this, MSVC decodes this plugin's UTF-8-encoded .cpp source files (no BOM) using

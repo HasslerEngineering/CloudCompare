@@ -1,6 +1,8 @@
 #include "../include/qPlaneRelations.h"
 #include "../include/PlanarEntityAdapter.h"
 #include "../include/PlaneRelationsDialog.h"
+#include "../include/DxfCsvBuilder.h"
+#include "../include/DxfExporter.h"
 
 #include <ccColorTypes.h>
 #include <ccFacet.h>
@@ -16,6 +18,8 @@
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
+#include <QFile>
+#include <QFileDialog>
 #include <QFileInfo>
 #include <QKeyEvent>
 #include <QMainWindow>
@@ -871,6 +875,7 @@ void qPlaneRelations::doAction()
 		connect(m_dialog, &PlaneRelationsDialog::updateCornersRequested, this, &qPlaneRelations::onUpdateCornersRequested);
 		connect(m_dialog, &PlaneRelationsDialog::undoRequested, this, &qPlaneRelations::onUndoRequested);
 		connect(m_dialog, &PlaneRelationsDialog::redoRequested, this, &qPlaneRelations::onRedoRequested);
+		connect(m_dialog, &PlaneRelationsDialog::exportDxfRequested, this, &qPlaneRelations::onExportDxfRequested);
 	}
 
 	configureB27Trace();
@@ -2222,6 +2227,198 @@ void qPlaneRelations::onRedoRequested()
 		m_dialog->setStatusMessage(message);
 	}
 	logToConsole(message);
+}
+
+void qPlaneRelations::onExportDxfRequested()
+{
+	if (!m_app || !m_dialog)
+	{
+		return;
+	}
+
+	if (!DxfExporter::IsSupported())
+	{
+		const QString msg = tr("Export DXF: this build has no DXF support (dxflib not compiled in).");
+		m_dialog->setStatusMessage(msg);
+		logToConsole(msg);
+		return;
+	}
+
+	// Same scoping convention as onUpdateCornersRequested(): current selection's common
+	// ancestor -> its existing results root (edges/corners only exist there).
+	const std::vector<PlanarEntityAdapter::CollectedEntity> collected =
+	    PlanarEntityAdapter::collect(m_app->getSelectedEntities());
+	if (collected.size() < 2)
+	{
+		const QString msg = tr("Export DXF: select at least 2 planar entities first.");
+		m_dialog->setStatusMessage(msg);
+		logToConsole(msg);
+		return;
+	}
+
+	std::vector<ccHObject*> sourceEntities;
+	sourceEntities.reserve(collected.size());
+	for (const PlanarEntityAdapter::CollectedEntity& item : collected)
+	{
+		sourceEntities.push_back(item.entity);
+	}
+	ccHObject* commonParent = findCommonAncestor(sourceEntities);
+	ccHObject* root = findExistingResultsRoot(commonParent);
+	if (!root)
+	{
+		const QString msg = tr("Export DXF: no results found for this selection -- run Compute Relations first.");
+		m_dialog->setStatusMessage(msg);
+		logToConsole(msg);
+		return;
+	}
+
+	// --- edges: auto ones are direct children of `root`, interactive ones live in its
+	// Interactive subgroup (same layout onUpdateCornersRequested()'s collectResolvedEdgeRelations()
+	// reads) -- R13/V50c: coordinates converted to true global/world space via toGlobal3d(),
+	// same convention DxfFilter.cpp uses.
+	std::vector<DxfCsvBuilder::ExportEdge> edges;
+	auto collectEdgesFrom = [&edges](ccHObject* group) {
+		if (!group)
+		{
+			return;
+		}
+		for (unsigned i = 0; i < group->getChildrenNumber(); ++i)
+		{
+			ccHObject* child = group->getChild(i);
+			if (!child || !child->isA(CC_TYPES::POLY_LINE))
+			{
+				continue;
+			}
+			const QString type = child->getMetaData(kMetaType).toString();
+			if (type != QStringLiteral("IntersectionEdge") && type != QStringLiteral("InteractiveEdge"))
+			{
+				continue;
+			}
+			ccPolyline* edge = static_cast<ccPolyline*>(child);
+			if (edge->size() < 2)
+			{
+				continue;
+			}
+			DxfCsvBuilder::ExportEdge e;
+			e.name = edge->getName().toStdString();
+			e.start = edge->toGlobal3d(*edge->getPoint(0));
+			e.end = edge->toGlobal3d(*edge->getPoint(1));
+			edges.push_back(std::move(e));
+		}
+	};
+	collectEdgesFrom(root);
+	collectEdgesFrom(findInteractiveGroup(root));
+
+	// --- corners: direct children of `root`, tagged CornerPoint (single-point clouds). ---
+	std::vector<DxfCsvBuilder::ExportCorner> corners;
+	for (unsigned i = 0; i < root->getChildrenNumber(); ++i)
+	{
+		ccHObject* child = root->getChild(i);
+		if (!child || child->getMetaData(kMetaType).toString() != QStringLiteral("CornerPoint"))
+		{
+			continue;
+		}
+		ccPointCloud* cloud = dynamic_cast<ccPointCloud*>(child);
+		if (!cloud || cloud->size() < 1)
+		{
+			continue;
+		}
+		DxfCsvBuilder::ExportCorner c;
+		c.name = cloud->getName().toStdString();
+		c.position = cloud->toGlobal3d(*cloud->getPoint(0));
+		corners.push_back(std::move(c));
+	}
+
+	// --- facet outlines: gathered from the WHOLE selection (facets live as siblings of their
+	// source, not under `root`, see PlanarEntityAdapter.cpp), restricted to currently visible
+	// ones (R13 spec: "Konturen ALLER SICHTBAREN Facets"; PlanarEntityAdapter::collect() already
+	// excludes Superseded ones). Gathered whenever either checkbox needs them (outlines in the
+	// DXF, or the CSV companion, which is facet-based) -- which one actually gets written is
+	// decided below.
+	std::vector<PlanarSurface> facetSurfaces;
+	if (m_dialog->includeFacetOutlines() || m_dialog->exportCsvCompanion())
+	{
+		for (const PlanarEntityAdapter::CollectedEntity& item : collected)
+		{
+			if (!item.entity->isA(CC_TYPES::FACET) || !item.entity->isVisible())
+			{
+				continue;
+			}
+			ccFacet* facet = static_cast<ccFacet*>(item.entity);
+			const ccPolyline* contour = facet->getContour();
+			if (!contour || contour->size() < 3)
+			{
+				continue;
+			}
+			PlanarSurface surface;
+			surface.sourceName = facet->getName().toStdString();
+			surface.id = static_cast<int>(facet->getUniqueID());
+			surface.boundary.reserve(contour->size());
+			for (unsigned i = 0; i < contour->size(); ++i)
+			{
+				surface.boundary.push_back(contour->toGlobal3d(*contour->getPoint(i)));
+			}
+			// Orientation only (unaffected by the global-shift translation) -- DxfCsvBuilder
+			// recomputes `d` fresh against the exported (global) support point, see its own doc
+			// comment, so a possibly locally-computed `d` here would never actually be used.
+			const PointCoordinateType* eq = facet->getPlaneEquation();
+			surface.normal = CCVector3d(eq[0], eq[1], eq[2]);
+			surface.normal.normalize();
+			facetSurfaces.push_back(std::move(surface));
+		}
+	}
+	const std::vector<PlanarSurface> dxfFacets = m_dialog->includeFacetOutlines() ? facetSurfaces : std::vector<PlanarSurface>();
+
+	if (edges.empty() && corners.empty() && dxfFacets.empty())
+	{
+		const QString msg = tr("Export DXF: nothing to export (no edges, corners or visible facet outlines found).");
+		m_dialog->setStatusMessage(msg);
+		logToConsole(msg);
+		return;
+	}
+
+	const QString filename = QFileDialog::getSaveFileName(m_dialog, tr("Export DXF"), QString(), tr("DXF geometry (*.dxf)"));
+	if (filename.isEmpty())
+	{
+		return; // user cancelled -- no status message needed
+	}
+
+	QString dxfError;
+	if (!DxfExporter::WriteDxf(filename, edges, corners, dxfFacets, &dxfError))
+	{
+		const QString msg = tr("Export DXF failed: %1").arg(dxfError);
+		m_dialog->setStatusMessage(msg);
+		logToConsole(msg);
+		return;
+	}
+
+	QString csvNote;
+	if (m_dialog->exportCsvCompanion() && !facetSurfaces.empty())
+	{
+		const QFileInfo dxfInfo(filename);
+		const QString csvPath = QDir(dxfInfo.absolutePath()).filePath(dxfInfo.completeBaseName() + QStringLiteral(".csv"));
+		QFile csvFile(csvPath);
+		if (csvFile.open(QIODevice::WriteOnly | QIODevice::Text))
+		{
+			const std::string csv = DxfCsvBuilder::buildFacetCsv(facetSurfaces);
+			csvFile.write(csv.data(), static_cast<qint64>(csv.size()));
+			csvFile.close();
+			csvNote = tr(", CSV '%1'").arg(QFileInfo(csvPath).fileName());
+		}
+		else
+		{
+			csvNote = tr(" (CSV companion FAILED to write)");
+		}
+	}
+
+	const QString msg = tr("Export DXF: %1 edge(s), %2 corner(s), %3 outline(s) -> '%4'%5")
+	                        .arg(edges.size())
+	                        .arg(corners.size())
+	                        .arg(dxfFacets.size())
+	                        .arg(QFileInfo(filename).fileName())
+	                        .arg(csvNote);
+	m_dialog->setStatusMessage(msg);
+	logToConsole(msg);
 }
 
 namespace

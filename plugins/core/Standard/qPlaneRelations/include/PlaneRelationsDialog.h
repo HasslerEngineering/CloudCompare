@@ -84,6 +84,12 @@ public:
 	//! R11h (B23): same idea as setUndoEnabled(), for "Redo"/Ctrl+Y.
 	void setRedoEnabled(bool enabled);
 
+	//! R13: state of the "Include facet outlines" checkbox (default checked) -- read on demand
+	//! at export time, same on-demand pattern as trimBothSides()/trimAllSurfaces().
+	bool includeFacetOutlines() const;
+	//! R13: state of the "Export CSV companion" checkbox (default checked).
+	bool exportCsvCompanion() const;
+
 signals:
 	void computeRequested();
 	//! R9h: "Update Corners" button clicked.
@@ -110,6 +116,11 @@ signals:
 	//! R11h (B23): "Redo" button clicked, or Ctrl+Y pressed (same code path, see
 	//! onRedoShortcutActivated()).
 	void redoRequested();
+	//! R13: "Export DXF..." button clicked. qPlaneRelations reads includeFacetOutlines()/
+	//! exportCsvCompanion() and opens its own QFileDialog::getSaveFileName() (same
+	//! button-click-is-just-a-trigger convention as computeRequested() etc. -- the dialog owns
+	//! widget state, the plugin owns file I/O and DB-tree gathering).
+	void exportDxfRequested();
 
 protected:
 	//! R9: the dialog may be closed while the interactive mode is active -- make sure the
@@ -159,12 +170,15 @@ private:
 	QCheckBox* m_hidePlanesCheck;
 	QCheckBox* m_trimBothCheck;
 	QCheckBox* m_trimAllCheck;
+	QCheckBox* m_includeFacetOutlinesCheck;
+	QCheckBox* m_exportCsvCompanionCheck;
 	QPushButton* m_computeButton;
 	QPushButton* m_updateCornersButton;
 	QPushButton* m_pickTrimButton;
 	QPushButton* m_closeCornerButton;
 	QPushButton* m_undoButton;
 	QPushButton* m_redoButton;
+	QPushButton* m_exportDxfButton;
 	QToolButton* m_resultsToggleButton;
 	QTableWidget* m_table;
 	QLabel* m_statusLabel;

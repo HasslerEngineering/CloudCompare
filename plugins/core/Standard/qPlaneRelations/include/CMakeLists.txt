@@ -4,6 +4,8 @@ target_sources( ${PROJECT_NAME}
 		${CMAKE_CURRENT_LIST_DIR}/PlaneRelationsDialog.h
 		${CMAKE_CURRENT_LIST_DIR}/qPlaneRelations.h
 		${CMAKE_CURRENT_LIST_DIR}/RelationEngine.h
+		${CMAKE_CURRENT_LIST_DIR}/DxfCsvBuilder.h
+		${CMAKE_CURRENT_LIST_DIR}/DxfExporter.h
 )
 
 target_include_directories( ${PROJECT_NAME}

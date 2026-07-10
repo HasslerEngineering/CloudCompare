@@ -12,6 +12,19 @@ if( PLUGIN_STANDARD_QPLANE_RELATIONS )
 
 	AddPlugin( NAME ${PROJECT_NAME} )
 
+	# R13: DXF export links `dxflib` directly (same precedent as qSRA's dxfProfilesExporter.cpp)
+	# instead of going through qCC_io's DxfFilter -- see session-handoff.md "R13-Kickoff: V50"
+	# for why (DxfFilter assigns layers per entity, not per category, and libs/qCC_io may not be
+	# modified). Degrades gracefully (DxfExporter::IsSupported() == false) if dxflib is off.
+	if( NOT OPTION_USE_DXF_LIB )
+		message( WARNING "qPlaneRelations' DXF export (R13) needs dxflib support! (enable OPTION_USE_DXF_LIB)" )
+	else()
+		# Plain (non-keyword) signature: AddPlugin() already links this target with the plain
+		# signature (CCCoreLib/CCPluginAPI/CCPluginStub, plugins/cmake/Plugins.cmake) -- CMake
+		# forbids mixing plain and keyword target_link_libraries() calls on the same target.
+		target_link_libraries( ${PROJECT_NAME} dxflib )
+	endif()
+
 	add_subdirectory( include )
 	add_subdirectory( src )
 endif()

@@ -83,12 +83,15 @@ PlaneRelationsDialog::PlaneRelationsDialog(QWidget* parent)
 	, m_hidePlanesCheck(new QCheckBox(tr("Hide planes"), this))
 	, m_trimBothCheck(new QCheckBox(tr("Trim both"), this))
 	, m_trimAllCheck(new QCheckBox(tr("Trim all"), this))
+	, m_includeFacetOutlinesCheck(new QCheckBox(tr("Include facet outlines"), this))
+	, m_exportCsvCompanionCheck(new QCheckBox(tr("Export CSV companion"), this))
 	, m_computeButton(new QPushButton(tr("Compute Relations"), this))
 	, m_updateCornersButton(new QPushButton(tr("Update Corners"), this))
 	, m_pickTrimButton(new QPushButton(tr("Pick & Trim (Esc)"), this))
 	, m_closeCornerButton(new QPushButton(tr("Close Corner (Esc)"), this))
 	, m_undoButton(new QPushButton(tr("Undo (Ctrl+Z)"), this))
 	, m_redoButton(new QPushButton(tr("Redo (Ctrl+Y)"), this))
+	, m_exportDxfButton(new QPushButton(tr("Export DXF..."), this))
 	, m_resultsToggleButton(new QToolButton(this))
 	, m_table(new QTableWidget(this))
 	, m_statusLabel(new QLabel(this))
@@ -110,6 +113,9 @@ PlaneRelationsDialog::PlaneRelationsDialog(QWidget* parent)
 	m_undoButton->setEnabled(false);
 	// R11h: nothing to redo yet either.
 	m_redoButton->setEnabled(false);
+	// R13: both default ON (spec) -- most exports want the full wireframe + the CSV data basis.
+	m_includeFacetOutlinesCheck->setChecked(true);
+	m_exportCsvCompanionCheck->setChecked(true);
 
 	// R12b: four groups (design decision, projectPlan.md) -- pure regrouping of the exact same
 	// widgets/signals built above, no behavioural change.
@@ -145,6 +151,13 @@ PlaneRelationsDialog::PlaneRelationsDialog(QWidget* parent)
 	automationButtonLayout->addWidget(m_computeButton);
 	automationLayout->addLayout(automationButtonLayout);
 
+	// R13: fifth group, same QGroupBox style as R12b's four -- CAD-/DXF-Export.
+	QGroupBox* exportGroup = new QGroupBox(tr("Export"), this);
+	QVBoxLayout* exportLayout = new QVBoxLayout(exportGroup);
+	exportLayout->addWidget(m_includeFacetOutlinesCheck);
+	exportLayout->addWidget(m_exportCsvCompanionCheck);
+	exportLayout->addWidget(m_exportDxfButton);
+
 	m_table->setColumnCount(ColumnCount);
 	m_table->setHorizontalHeaderLabels({ tr("A"), tr("B"), tr("Type"), tr("Angle [deg]"),
 	                                    tr("Distance"), tr("Edge Length"), tr("Orthogonal") });
@@ -173,6 +186,7 @@ PlaneRelationsDialog::PlaneRelationsDialog(QWidget* parent)
 	mainLayout->addWidget(displayGroup);
 	mainLayout->addWidget(historyGroup);
 	mainLayout->addWidget(automationGroup);
+	mainLayout->addWidget(exportGroup);
 	mainLayout->addWidget(m_resultsToggleButton);
 	mainLayout->addWidget(m_table);
 	mainLayout->addWidget(m_statusLabel);
@@ -185,6 +199,7 @@ PlaneRelationsDialog::PlaneRelationsDialog(QWidget* parent)
 	connect(m_hidePlanesCheck, &QCheckBox::toggled, this, &PlaneRelationsDialog::hidePlanesToggled);
 	connect(m_undoButton, &QPushButton::clicked, this, &PlaneRelationsDialog::undoRequested);
 	connect(m_redoButton, &QPushButton::clicked, this, &PlaneRelationsDialog::redoRequested);
+	connect(m_exportDxfButton, &QPushButton::clicked, this, &PlaneRelationsDialog::exportDxfRequested);
 	connect(m_resultsToggleButton, &QToolButton::toggled, this, &PlaneRelationsDialog::setResultsExpanded);
 
 	// R12a: Space (formerly toggling the now-removed Pick Pair mode, R9i/B8) is gone ersatzlos
@@ -251,6 +266,16 @@ void PlaneRelationsDialog::setCloseCornerActive(bool active)
 bool PlaneRelationsDialog::trimAllSurfaces() const
 {
 	return m_trimAllCheck->isChecked();
+}
+
+bool PlaneRelationsDialog::includeFacetOutlines() const
+{
+	return m_includeFacetOutlinesCheck->isChecked();
+}
+
+bool PlaneRelationsDialog::exportCsvCompanion() const
+{
+	return m_exportCsvCompanionCheck->isChecked();
 }
 
 void PlaneRelationsDialog::setHidePointCloudsChecked(bool checked)

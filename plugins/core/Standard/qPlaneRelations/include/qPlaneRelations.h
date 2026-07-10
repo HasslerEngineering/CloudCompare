@@ -89,6 +89,14 @@ protected slots:
 	//! progress (same guard as onUndoRequested()).
 	void onRedoRequested();
 
+	//! R13: "Export DXF..." button. Same scoping convention as onUpdateCornersRequested()
+	//! (current selection's common ancestor -> its results root for edges/corners); facet
+	//! outlines are gathered from the whole selection via PlanarEntityAdapter::collect(), not
+	//! just the results root (facets live as siblings of their source, not under the root --
+	//! see PlanarEntityAdapter.cpp). Opens its own QFileDialog::getSaveFileName(); writes the
+	//! DXF via DxfExporter and, if requested, the CSV companion via DxfCsvBuilder.
+	void onExportDxfRequested();
+
 private:
 	//! R10b/R11b (R12a: down to two since Pick Pair's removal): which interactive gesture is
 	//! active while m_interactiveModeActive is true (V13: single shared mode/anchor/overlay
