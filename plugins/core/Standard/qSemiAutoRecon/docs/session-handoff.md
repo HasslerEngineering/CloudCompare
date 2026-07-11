@@ -505,11 +505,133 @@ Bei Befund: da Uebersetzungs-/Aufraeum-Commits NULL Verhaltensaenderung haben so
 Befund hier per Definition ein Bug in einem der M3-Commits (nicht eine offene Design-Frage) --
 Minimalrepro, betroffenen Commit identifizieren, kleinen M3a-Fix schneiden.
 
+**2026-07-11 Update (E1-Kickoff):** Johannes hat entschieden, mit E1 (Evaluation-Reiter) zu
+starten, OBWOHL M2/M3-P-Listen weiterhin unbestaetigt sind ("trotzdem weitermachen", gleiches
+Muster wie M1->M2->M3). E1 selbst verlangt nach V70 einen STOPP -- dieser Abschnitt IST dieser
+Stopp; keine Umsetzung in dieser Session, nur die V70-Recherche.
+
+## E1 V70 -- Kernfrage: Punkt-zu-Facet-Zuordnung (STOPP, Umsetzung folgt erst nach Freigabe)
+
+**Zusammenfassung: keine persistente Zuordnung vorhanden, geometrisches Re-Scoping (Option i)
+ist die einzig tragfaehige UND die goldrichtige Wahl -- nicht nur mangels Alternative, sondern
+weil es das einzige Verfahren ist, das P3 (nur aktuelle Facet-Kontur zaehlt) automatisch
+korrekt erfuellt, ohne Aenderungen an Reiter 1/2.**
+
+### V70a -- Existiert eine persistente Punkt-zu-Flaeche-Zuordnung?
+
+**Nein, an keiner Stelle.**
+
+- `SeededPlanePlugin::applyPlaneMetadata()` (`SeededPlanePlugin.cpp:1580-1618`) schreibt nur
+  `kMetaPointCount` (eine Anzahl) sowie RMS/Normale/Zentroid/Fit-Parameter/Quellwolken-
+  IDENTITAET (`kMetaSourceCloudId`/`kMetaSourceCloudName`) in die Metadaten der `ccPlane`-
+  Ergebnisentitaet -- die tatsaechlichen Punktindizes (`SeedRegion::pointIndices`) leben
+  AUSSCHLIESSLICH transient in `SeedManager`/`SeedRegion` (bestaetigt AGENTS.md-Architekturtabelle:
+  "Datenhaltung: ... Punktindizes"). `keepResults()` (`SeededPlanePlugin.cpp:1319-1340`) gibt beim
+  Uebergang in den dauerhaften DB-Baum nur die Plugin-Verwaltung ab (`m_planeResultsRoot =
+  nullptr`) -- KEIN zusaetzlicher Persistenz-Schritt fuer Indizes.
+- `qPlaneRelations::createTrimmedFacetEntity()` (`qPlaneRelations.cpp:1088-1213`) baut fuer ein
+  getrimmtes Facet eine KOMPLETT NEUE `QVariantMap` von Grund auf (Schema-Version,
+  `TrimSourceUniqueID`, `TrimSourceChain`, `TrimConstraints`, Keep-Point) -- es kopiert NICHT
+  die volle Metadaten-Map der Quellentitaet (dieses "voller Snapshot"-Muster existiert nur beim
+  Undo-Restore-Pfad, `buildFacetSnapshot()`/`DeletedSourceSnapshot`, nicht beim regulaeren Trim).
+  **Konsequenz:** `kMetaSourceCloudId`/`kMetaSourceCloudName` (SeededPlane-spezifische Keys, die
+  `qPlaneRelations` als bewusst quellenagnostisches Plugin gar nicht kennt) werden bei JEDEM Trim
+  stillschweigend NICHT weitergereicht. Ein zweimal getrimmtes Facet hat keinerlei
+  Metadaten-Spur zu seiner urspruenglichen Quellwolke mehr -- nur `TrimSourceChain` (eine Liste
+  von Entity-UniqueIDs, keine Cloud-UIDs, keine Punktindizes).
+- `ccPlane`s Rand in Reiter 2 wird ohnehin nur als REKONSTRUIERTES RECHTECK behandelt (aus
+  `PlaneRelationsDialog`/`PlanarEntityAdapter`s "Rechteck-Boundary rekonstruieren"-Regel, s.
+  `projectPlan.md` Invarianten) -- selbst ein frisches, ungetrimmtes SeededPlane-Ergebnis hat in
+  Reiter 2 also gar keine Kontur, die der tatsaechlichen (oft unregelmaessigen) Punktwolkenform
+  entspricht; nur die vom RegionGrower gewachsene Punktmenge selbst kennt die echte Form, und die
+  ist wie oben beschrieben bereits ab Reiter 1 nicht persistent.
+
+### V70b -- Bewertung der zwei Rekonstruktions-Optionen
+
+**Option (ii) (Indizes ab jetzt persistieren) wird NICHT empfohlen, auch nicht fuer neue
+Extraktionen.** Grund: P3 der Auftrags-Pruefliste ("nur Punkte innerhalb der AKTUELLEN Kontur")
+verlangt so oder so eine Kontur-Neubewertung bei jedem Trim -- ein persistenter Indexsatz muesste
+also bei JEDEM `performTrim()`/`performCloseCorner()`-Aufruf neu geclippt und in der
+`qPlaneRelations`-Metadatenkette mitgefuehrt werden (Cross-Cutting-Aenderung an einem Plugin, das
+bewusst quellenagnostisch ist und heute keinerlei Punktindex-Konzept kennt -- Verstoss gegen
+"quellenagnostisch bleiben", die verbindliche Design-Vorgabe aus dem FROZEN
+`qPlaneRelations/projectPlan.md`). Der vermeintliche Vorteil ("einmal berechnen, wiederverwenden")
+entfaellt dadurch fast vollstaendig; der Umsetzungsaufwand UND das Kopplungsrisiko sind hoeher als
+bei Option (i).
+
+**Option (i) (geometrisches Re-Scoping) ist die empfohlene Wahl:**
+- Distanz Punkt->Ebene ist im Code bereits als triviale analytische Formel etabliert
+  (`PlaneFitter.cpp:91`: `normal.dot(diff)`, dieselbe Formel, die die RMS-Berechnung schon
+  verwendet) -- KEINE `CCCoreLib::DistanceComputationTools`-Maschinerie noetig (die ist fuer
+  Cloud-zu-Mesh-Approximation gedacht, hier liegt die exakte Ebenengleichung je Facet vor,
+  ohnehin over-engineered fuer diesen Fall -- bestaetigt die Auftrags-Abgrenzung "nicht die
+  Bordmittel duplizieren").
+- Kontur-Test: jedes Facet ist per Konstruktion konvex (bestaetigte, bereits dokumentierte
+  Invariante, s. GEPARKT-CGAL-Backlog-Eintrag in der FROZEN `qPlaneRelations`-Doku) -- ein
+  Punkt-in-konvexem-Polygon-Test reicht, KEIN allgemeiner Punkt-in-Polygon-Algorithmus (Ray
+  Casting/Winding Number) noetig. `RelationEngine.cpp`s bereits vorhandene `to2D()`-Projektion
+  (lokale 2D-Basis in der Facet-Ebene) und die Kanten-Vorzeichen-Pruefung, die `clipPolygon2D()`
+  (`RelationEngine.cpp:276`, anonymer Namespace, intern) pro Kante ohnehin schon durchfuehrt, sind
+  direkt wiederverwendbar fuer einen neuen, kleinen `RelationEngine`-Helfer
+  (Arbeitstitel `isPointInsideConvexPolygon()`) -- keine neue Geometrie-Bibliothek, kein neues
+  Konzept, nur ein zusaetzlicher OEFFENTLICHER Query-Wrapper um bereits vorhandene Bausteine.
+  Genau der in der Auftrags-Akzeptanz geforderte neue Engine-Test ("Projektion-in-Kontur").
+- Performance: `RegionGrower`/`SeedManager` etablieren bereits das Muster
+  `cloud->getOctree()` (falls vorhanden) sonst `cloud->computeOctree(&progressDialog)`
+  (`SeededPlanePlugin.cpp:546-575`, `ensureCloudOctree()`) -- direkt uebertragbar: Octree-
+  Kugelabfrage um die Facet-Bounding-Sphere als billiger Vorfilter, danach erst der exakte
+  Ebenen-Distanz- + Kontur-Test auf den wenigen Kandidatenpunkten. Kein Vollscan der Wolke pro
+  Facet noetig.
+- **Erfuellt P3 automatisch, by construction:** da die Kontur bei jeder Anfrage LIVE aus der
+  aktuellen `PlanarSurface`-Randgeometrie gelesen wird (nicht aus einem alten Indexsatz), zaehlen
+  bei einem getrimmten Facet zwingend nur Punkte innerhalb der AKTUELLEN Kontur -- ohne
+  Sonderfall-Code fuer "wurde inzwischen getrimmt".
+- **Quellwolken-Ermittlung (V70a-Konsequenz):** da `kMetaSourceCloudId` bei Trims nicht
+  weitergereicht wird, kann die Quellwolke NICHT zuverlaessig ueber Facet-Metadaten gefunden
+  werden. Empfehlung: dasselbe bereits etablierte Scoping-Muster wiederverwenden, das
+  `qPlaneRelations::collectObstructingClouds()` (`qPlaneRelations.cpp:3148-3167`) schon nutzt --
+  kompletter DB-Baum-Scan nach `ccPointCloud`-Kandidaten (mit Ausschluss der eigenen
+  Ergebnis-Teilbaeume ueber `PlaneRelations.CollectionType`), NICHT eine Metadaten-Verknuepfung.
+  Das ist robuster (funktioniert fuer jede Facet-Generation gleichermassen) und braucht keine neue
+  Kopplung zwischen den beiden vormaligen Plugins.
+
+### V70c -- CC-Muster fuer Scalar-Field-Erzeugung/-Anzeige (belegt, einsatzbereit)
+
+Praezedenzfall `qM3C2Process.cpp:1104-1116` (M3C2-Distanz-SF, strukturell identisches Problem:
+vorzeichenbehaftete Distanz, symmetrische Farbskala um 0):
+```
+sf->computeMinAndMax();
+sf->setSymmetricalScale(true);      // ccScalarField.h:222 -- genau der gesuchte Mechanismus
+RemoveScalarField(cloud, sf->getName());  // lokaler Helfer: getScalarFieldIndexByName() + deleteScalarField() falls vorhanden (T2-Muster, AGENTS.md)
+sfIdx = cloud->addScalarField(sf);
+cloud->setCurrentDisplayedScalarField(sfIdx);
+cloud->showSF(true);
+```
+Keine explizite Farbrampen-Zuweisung noetig -- `setSymmetricalScale(true)` reicht, CCs eigene
+Standard-Farbskala (blau-weiss-rot-artig) reagiert automatisch symmetrisch um 0. Bestaetigt: die
+Auftrags-Vorgabe "CC-Standard-Farbskala, symmetrisch um 0" ist mit exakt diesem Muster erreichbar,
+ohne `ccColorScalesManager` direkt anzufassen.
+
+### Offene Design-Frage fuer die Planungsebene (kein V70-Blocker, aber zu entscheiden)
+
+Bei MEHREREN "Compute distances"-Laeufen auf demselben "SASR_Deviation"-SF (z. B. nach einer
+Selektionsaenderung): sollen Punkte, die im VORHERIGEN Lauf einem jetzt nicht mehr ausgewaehlten
+Facet zugeordnet waren, explizit auf NaN zurueckgesetzt werden (volle Neuberechnung je Lauf) oder
+bleibt ihr alter Wert stehen (nur additiv)? Auftrag spezifiziert nur "Punkte ohne
+Facet-Zuordnung: NaN" fuer den aktuellen Lauf, nicht das Verhalten ueber mehrere Laeufe hinweg --
+Empfehlung: volle Neuberechnung (SF komplett auf NaN zuruecksetzen, dann nur die aktuell
+ausgewaehlten Facets neu befuellen) fuer Vorhersagbarkeit, aber das ist eine Zuschnittsfrage, keine
+V70-Tatsachenfrage.
+
 ## Naechster Schritt
 
-Johannes fuehrt die M2-P1-P4-Pruefliste durch (deckt bei P1/P4 den SeededPlane-Teil der
-weiterhin offenen M1-P1-P4-Liste faktisch mit ab, s. o.), plus die neue M3-P1-P2-Pruefliste
-oben. Bei gruener Abnahme: Handoff aktualisieren, dann M3 Teil 4 (feedback-abhaengige
-Umbenennungen, sobald Maintainer-Feedback vorliegt) oder den Evaluation-Reiter (naechster
-inhaltlicher Meilenstein) planen. Bei Befund: Minimalrepro, betroffene Stelle, kleiner
-M3a-Fix-Task.
+**STOPP wie im Auftrag verlangt.** V70-Befund oben geliefert; Planungsebene (Johannes) entscheidet
+den Zuschnitt, bevor die "Umsetzung (Default-Zuschnitt)"-Schritte 1-5 aus dem E1-Auftrag beginnen.
+Bei Freigabe: neuer `Evaluation/`-Unterordner (Analogie `SeededPlanes/`/`TrimRelations/`),
+`RelationEngine`-Erweiterung um `isPointInsideConvexPolygon()` + Tests zuerst (reine Engine-Logik,
+unabhaengig von qCC_db), danach die restlichen Schritte je eigener Commit wie im Auftrag verlangt.
+
+Ansonsten unveraendert: Johannes fuehrt die M2-P1-P4-Pruefliste durch (deckt bei P1/P4 den
+SeededPlane-Teil der weiterhin offenen M1-P1-P4-Liste faktisch mit ab, s. o.), plus die
+M3-P1-P2-Pruefliste oben. Bei Befund zu einem der vorherigen Batches: Minimalrepro, betroffene
+Stelle, kleiner Fix-Task.

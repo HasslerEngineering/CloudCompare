@@ -31,6 +31,13 @@ ausgefuehrt** -- kein Maintainer-Feedback aus der GitHub-Discussion lag vor (nur
 Auftrags-Platzhalter), wie im Auftrag fuer diesen Fall vorgesehen. Manuelle qCC-Abnahme
 P1-P2 (M3) offen, siehe `session-handoff.md`; M1/M2-P1-P4-Listen ebenfalls weiterhin offen.
 
+Stand 2026-07-11 (E1-Kickoff): **V70 (Kernfrage Punkt-zu-Facet-Zuordnung) recherchiert und
+dokumentiert, wie im Auftrag verlangt STOPP nach diesem Schritt -- keine Implementierung in
+dieser Session.** Befund: keine persistente Zuordnung im Bestand; geometrisches Re-Scoping
+empfohlen (nicht Index-Persistenz); CC-Scalar-Field-Muster (`qM3C2Process.cpp`-Praezedenzfall)
+belegt. Details/vollstaendige Herleitung in `session-handoff.md` Abschnitt "E1 V70". Wartet auf
+Zuschnitts-Freigabe durch die Planungsebene.
+
 ## Vision
 
 Beide bisherigen Plugins (`SeededPlanePlugin`, `qPlaneRelations`) werden zu EINEM Plugin
@@ -74,9 +81,29 @@ Zwei-Zeilen-Diff bleiben.
   (Teil 3). Teil 4 (feedback-abhaengige Umbenennungen: Plugin-Name, ggf. Klassen-/Dateinamen,
   CMake-Integration, Qt-Zielversion) NICHT ausgefuehrt -- kein Maintainer-Feedback vorlag (nur
   der Auftrags-Platzhalter); folgt in einer Folgesession, sobald es vorliegt.
-- **Evaluation-Reiter (spaeter, noch kein Batch-Buchstabe zugewiesen):** gescopte
-  Cloud-zu-Facet-Distanzen als Scalar Field, Kennzahlen je Flaeche, Berichts-/CSV-Export; ggf.
-  Upstream-RFC nach Fertigstellung.
+- **Evaluation-Reiter / E1 -- V70-STOPP erreicht, Umsetzung noch NICHT freigegeben:** gescopte
+  Cloud-zu-Facet-Distanzen als Scalar Field, Kennzahlen je Flaeche, Berichts-/CSV-Export. V70-
+  Kernfragen-Befund (Punkt-zu-Facet-Zuordnung, Rekonstruktionsoptionen, CC-SF-Muster) in
+  `session-handoff.md` dokumentiert -- Planungsebene entscheidet den Zuschnitt vor
+  Implementierungsbeginn. Ggf. Upstream-RFC nach Fertigstellung.
+
+## Evaluation-Reiter: fachlicher Rahmen (Abgrenzung, E1-Auftrag)
+
+CloudCompare kann Cloud/Mesh-Distanzen bereits nativ berechnen (das allgemeine "Compute
+Distances"-Werkzeug). Der Mehrwert dieses Reiters liegt NICHT in einer weiteren allgemeinen
+Distanz-UI (die wuerde CC-Bordmittel duplizieren -- explizit NICHT bauen), sondern in:
+
+- **Scoping:** Distanz je Facet nur gegen die dem Facet tatsaechlich ZUGEHOERIGEN Punkte, nicht
+  gegen die gesamte Wolke -- via geometrisches Re-Scoping (Ebenen-Distanz + Konturtest gegen die
+  AKTUELLE Facet-Kontur), s. V70b in `session-handoff.md`. Keine persistente
+  Punkt-zu-Facet-Zuordnung existiert im Bestand (V70a) -- muss bei jeder Auswertung neu bestimmt
+  werden, was gleichzeitig automatisch korrektes Verhalten fuer getrimmte Facets sicherstellt.
+- **Aggregation:** Kennzahlen je Flaeche (RMS, Mittelwert, Max, Punktanzahl, ggf. Abdeckung),
+  Warnfarben gegen eine Schwelle, CSV-Berichtsdatenbasis -- alles Dinge, die das allgemeine
+  Distanz-Werkzeug nicht je-Flaeche aggregiert liefert.
+
+Dieser Rahmen ist verbindlich fuer jede zukuenftige Erweiterung dieses Reiters: keine
+allgemeine Distanz-Konfigurations-UI, kein Duplizieren von CC-Bordmitteln.
 
 ## Architektur (Stand nach M2)
 
