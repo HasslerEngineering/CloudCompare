@@ -8,7 +8,17 @@ Repo-Root (SeededPlanePlugin) und `plugins/core/Standard/qPlaneRelations/project
 Branch: `feature/merged-plugin`. Sicherheitsnetz: Git-Tag `pre-merge-r12-stable` (letzter stabiler
 Zwei-Plugin-Stand vor diesem Merge).
 
-## Aktueller Stand (2026-07-10, M2)
+## Aktueller Stand (2026-07-11, M3)
+
+**M3 Teile 1-3 implementiert, je eigener Commit (Strings/Kommentare/Aufraeumen strikt
+getrennt, wie im Auftrag verlangt). Teil 4 (Umbenennungen) zurueckgestellt -- kein
+Maintainer-Feedback vorlag. Build gruen, SeededPlanePluginTests 12/12 und
+qPlaneRelationsTests 58/58 gruen, `cmake --install` erfolgreich (keine stale DLL diesmal --
+nur die aktuelle `qSemiAutoRecon.dll` im Install-Plugins-Verzeichnis gefunden). Details siehe
+"M3 Teil 3" unten sowie die Commits selbst. Manuelle qCC-Abnahme P1-P2 (M3) offen (siehe
+unten), zusaetzlich zu den weiterhin offenen M1/M2-P1-P4-Listen.**
+
+## Vorheriger Stand (2026-07-10, M2)
 
 **M1 implementiert: Build gruen, SeededPlanePluginTests.exe 12/12 gruen, cmake --install
 erfolgreich, altes SeededPlanePlugin nicht mehr im Build/Install-Verzeichnis. Manuelle qCC-
@@ -471,12 +481,35 @@ FROZEN `qPlaneRelations/projectPlan.md`) -- `createTrimmedFacetEntity()` und
   sind einmalige, handlungsbezogene Status-Zusammenfassungen je Nutzeraktion, keine
   Per-Iteration-Dumps).
 
+## Offene manuelle qCC-Abnahme M3 (P1-P2)
+
+Vorher: installierte qCC-Instanz mit diesem Stand starten (frisch installiert diese Session).
+Uebersetzungs-/Aufraeum-Commits duerfen laut Auftrag NULL Verhaltensaenderung erzeugen -- diese
+Liste ist entsprechend eine Kurzform, kein voller Regressionstest (der ist die weiterhin offene
+M1/M2-P1-P4-Liste).
+
+1. **P1 (Funktions-Smoke, Kurzform):** Reiter 1 -- ein Seed setzen, fitten, Ergebnis behalten.
+   Reiter 2 -- zwei Flaechen picken und trimmen (Pick & Trim), danach Undo. Tab-Wechsel waehrend
+   einer laufenden Geste in beiden Richtungen (V61-Guard). Erwartet: exakt dasselbe Verhalten wie
+   vor den M3-Commits -- kein Feature, kein Bugfix, nur Text/Aufraeum-Aenderungen in diesem Batch.
+2. **P2 (Sprache/Encoding/Glossar):** Statuszeile UND Konsolen-Log bei "Clear Seeds"
+   (Bestaetigungsdialog jetzt englisch) und bei "Compute Relations" (Statuszeile/Konsolen-Log
+   jetzt "N entities, M pairs, K edges, C corners.") pruefen -- keine Umlaute/Mojibake, korrektes
+   Englisch. Stichprobenartig 2-3 weitere Statusmeldungen in Reiter 2 (z. B. Close Corner,
+   Export DXF) gegen das neue Glossar in `projectPlan.md` gegenchecken (Begriffe wie "Facet",
+   "Corner", "Constraint", "Supersede" konsistent verwendet, keine Synonyme). Mit aktivem
+   `qPlaneRelations_trace.ON`-Marker (falls fuer P1 ohnehin aktiv): pruefen, dass die B12-Dumps
+   jetzt im `qPlaneRelations_trace.log` landen, NICHT mehr im CC-Konsolenfenster.
+
+Bei Befund: da Uebersetzungs-/Aufraeum-Commits NULL Verhaltensaenderung haben sollen, ist jeder
+Befund hier per Definition ein Bug in einem der M3-Commits (nicht eine offene Design-Frage) --
+Minimalrepro, betroffenen Commit identifizieren, kleinen M3a-Fix schneiden.
+
 ## Naechster Schritt
 
 Johannes fuehrt die M2-P1-P4-Pruefliste durch (deckt bei P1/P4 den SeededPlane-Teil der
 weiterhin offenen M1-P1-P4-Liste faktisch mit ab, s. o.), plus die neue M3-P1-P2-Pruefliste
-(siehe `projectPlan.md`/Auftrag: Funktions-Smoke beider Reiter, Status-/Log-Sprache,
-Glossar-Konsistenz). Bei gruener Abnahme: Handoff aktualisieren, dann M3 Teil 4
-(feedback-abhaengige Umbenennungen, sobald Maintainer-Feedback vorliegt) oder den
-Evaluation-Reiter (naechster inhaltlicher Meilenstein) planen. Bei Befund: Minimalrepro,
-betroffene Stelle, kleiner M3a-Fix-Task.
+oben. Bei gruener Abnahme: Handoff aktualisieren, dann M3 Teil 4 (feedback-abhaengige
+Umbenennungen, sobald Maintainer-Feedback vorliegt) oder den Evaluation-Reiter (naechster
+inhaltlicher Meilenstein) planen. Bei Befund: Minimalrepro, betroffene Stelle, kleiner
+M3a-Fix-Task.

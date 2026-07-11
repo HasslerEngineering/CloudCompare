@@ -23,6 +23,14 @@ P1-P4 (M2) ebenfalls offen, siehe `session-handoff.md`. **Hinweis:** M2 wurde be
 die M1-P1-P4-Abnahme zu diesem Zeitpunkt noch nicht zurueckgemeldet war (explizite Entscheidung
 von Johannes, s. `session-handoff.md`) -- beide Abnahmelisten stehen daher aktuell offen.
 
+Stand 2026-07-11: **M3 Teile 1-3 implementiert** (letzte deutsche UI-Strings auf Englisch +
+Glossar, Kommentare der angefassten Dateien auf Englisch, TODO-Audit + B12-Debug-Logs hinter
+Trace-Kanal + Totcode-Befund konsolidiert), je eigener Commit, Build+Tests (SeededPlane 12/12,
+Relations 58/58) gruen, `cmake --install` erfolgreich. **Teil 4 (Umbenennungen) NICHT
+ausgefuehrt** -- kein Maintainer-Feedback aus der GitHub-Discussion lag vor (nur der
+Auftrags-Platzhalter), wie im Auftrag fuer diesen Fall vorgesehen. Manuelle qCC-Abnahme
+P1-P2 (M3) offen, siehe `session-handoff.md`; M1/M2-P1-P4-Listen ebenfalls weiterhin offen.
+
 ## Vision
 
 Beide bisherigen Plugins (`SeededPlanePlugin`, `qPlaneRelations`) werden zu EINEM Plugin
@@ -60,9 +68,15 @@ Zwei-Zeilen-Diff bleiben.
   V61 in `session-handoff.md`), Ctrl+Z/Ctrl+Y kommen ueber den bestehenden
   `isVisible()`-Guard automatisch scoped (kein neuer Code noetig, V61-Nachweis). Altes
   `qPlaneRelations`-Plugin aus dem Build entfernt.
-- **M3 (spaeter):** Evaluation-Reiter implementiert (Scalar Field, Kennzahlen, Export);
-  Umbenennung falls Maintainer-Feedback vorliegt; Uebersetzung bestehender deutscher UI-Strings
-  auf Englisch (CC-Konvention); ggf. Upstream-RFC.
+- **M3 (dieser Batch) -- Teile 1-3 IMPLEMENTIERT, Teil 4 zurueckgestellt:** letzte deutsche
+  UI-Strings auf Englisch + Glossar (Teil 1), Kommentare der angefassten Dateien auf Englisch
+  (Teil 2), TODO/HACK-Audit + Totcode-Dokumentation + B12-Debug-Logs hinter `traceB27()`-Kanal
+  (Teil 3). Teil 4 (feedback-abhaengige Umbenennungen: Plugin-Name, ggf. Klassen-/Dateinamen,
+  CMake-Integration, Qt-Zielversion) NICHT ausgefuehrt -- kein Maintainer-Feedback vorlag (nur
+  der Auftrags-Platzhalter); folgt in einer Folgesession, sobald es vorliegt.
+- **Evaluation-Reiter (spaeter, noch kein Batch-Buchstabe zugewiesen):** gescopte
+  Cloud-zu-Facet-Distanzen als Scalar Field, Kennzahlen je Flaeche, Berichts-/CSV-Export; ggf.
+  Upstream-RFC nach Fertigstellung.
 
 ## Architektur (Stand nach M2)
 
