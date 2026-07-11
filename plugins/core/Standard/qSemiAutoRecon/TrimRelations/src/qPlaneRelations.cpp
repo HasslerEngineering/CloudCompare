@@ -4214,7 +4214,7 @@ void qPlaneRelations::performCloseCorner(unsigned firstUid, const CCVector3& fir
 	// Pairs (1,3) and (2,3): with "Trim all" on, both sides contributed a contact segment
 	// (union, symmetric to pair (1,2)); with "Trim all" off, only the trimmed side (1 or 2)
 	// has one -- surface 3 itself wasn't trimmed, so its own contact segment doesn't exist
-	// (Umsetzungspunkt 3d: "Kontaktsegment der getrimmten Fläche verwenden").
+	// (spec item 3d: "use the contact segment of the trimmed surface").
 	{
 		std::vector<CCVector3d> candidates = { trim1.contactStart, trim1.contactEnd };
 		if (trimAll)

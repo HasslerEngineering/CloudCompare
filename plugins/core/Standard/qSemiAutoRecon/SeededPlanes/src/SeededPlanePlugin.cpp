@@ -1018,7 +1018,7 @@ void SeededPlanePlugin::fitSeedUnit(const std::vector<SeedRegion*>& members,
 		usedParameters.effectiveNormalDistance = params.maxNormalDistance;
 
 		// T25: one anchor per contributing seed, consulted by the adaptive-refit rollback
-		// check (ignored otherwise). "Der Seed bleibt der Anker": the seed's original click
+		// check (ignored otherwise). "The seed remains the anchor": the seed's original click
 		// point, not its whole captured patch.
 		std::vector<CCVector3> anchorPoints;
 		anchorPoints.reserve(members.size());
