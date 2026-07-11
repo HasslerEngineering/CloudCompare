@@ -125,6 +125,16 @@ AGENTS.md-Hinweis) -- reiner Ort-, kein Inhaltswechsel; Details/Herleitung bleib
   gegenseitig exklusive Modi. Ctrl+Z/Ctrl+Y sind ans Dialog-`isVisible()` gebunden (M2: dadurch
   automatisch auf den aktiven Tab gescoped, s. V61).
 
+## Bekannte Totcode-Befunde in CloudCompare-Kern (nicht fixbar hier, Regel 7)
+
+- **R10-V0, `ccFacet::getSurface()`:** liefert historisch unzuverlaessige Werte (Kern-Klasse,
+  `libs/qCC_db`) -- `qPlaneRelations.cpp` (`createTrimmedFacetEntity()`, ~Zeile 1114) und
+  `PlanarEntityAdapter.cpp` umgehen ihn deshalb bewusst und rekonstruieren die Facet-Flaeche
+  stattdessen selbst (explizite Ebenengleichung + eigener Boundary-Punktesatz statt
+  `ccFacet::Create()`s automatischem Refit). Kein Upstream-Fix in diesem Repo (Regel 7: keine
+  Aenderungen an `libs/`/`qCC/`); dies ist reine Dokumentation eines bekannten Umgehungspfads,
+  konsolidiert aus dem FROZEN `qPlaneRelations/projectPlan.md` (M3-Aufraeumen).
+
 ## Glossary (M3, English terms used consistently across both tabs)
 
 Both tabs' user-visible text (UI strings, status messages, console log) uses these terms

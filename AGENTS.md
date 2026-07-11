@@ -75,7 +75,7 @@ Hinweise:
 
 | Datei | Zuständigkeit |
 |---|---|
-| `SeededPlanePlugin.cpp` | Plugin-Registrierung, QAction, Selektionslogik, Capture-Orchestrierung, Hover-Vorschau (T4b), Dwell-Timer-Analyse (T5), Seed-Entfernen/Keep-Results (T6/T6b), Region-Growing-Orchestrierung (T7); TODO-Kommentare bei :~284-285 (Zeilen haben sich durch T6/T7 verschoben, nicht mehr exakt nachgeführt) |
+| `SeededPlanePlugin.cpp` | Plugin-Registrierung, QAction, Selektionslogik, Capture-Orchestrierung, Hover-Vorschau (T4b), Dwell-Timer-Analyse (T5), Seed-Entfernen/Keep-Results (T6/T6b), Region-Growing-Orchestrierung (T7); zwei TODO-Kommentare bei :533-534 (M3-Aufraeumen: geprueft und als gueltiges Backlog belassen, s. `qSemiAutoRecon/docs/session-handoff.md`) |
 | `SeededPlaneDialog.cpp` | UI: Radius/Toleranz, Buttons (inkl. Remove Seed, Keep Results), Seed-Tabelle, Dwell-Analyse-Anzeige (T5), Region-Growing-Parameter (T7) |
 | `SeedManager` | Datenhaltung: SeedRegion (ID, Ankerpunkt, Punktliste, Punktindizes, Fit-Status); `removeSeedById()` (T6, keine Re-Nummerierung) |
 | `SeedVisualizationManager.cpp` | Marker (ccSphere + cc2DLabel) unter Wurzelknoten "SeededPlane Seed Markers"; seit T6 pro Seed-ID in einer Map getrackt für gezieltes `removeSeedMarker()` |

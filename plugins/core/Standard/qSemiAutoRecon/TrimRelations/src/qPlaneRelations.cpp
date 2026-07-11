@@ -2802,13 +2802,16 @@ void qPlaneRelations::computeAndBuildResults(const RelationParams& params)
 	const std::vector<PlanarEntityAdapter::CollectedEntity> collected =
 	    PlanarEntityAdapter::collect(m_app->getSelectedEntities());
 
-	ccLog::Print(QString("[qPlaneRelations] Collected %1 planar entities:").arg(collected.size()));
+	// M3: per-entity dump used to be unconditional ccLog::Print() console noise on every single
+	// Compute Relations click, regardless of scene size -- moved into the traceB27() file-trace
+	// channel (marker-file-gated), which is only ever consulted during an active investigation.
+	traceB27(QStringLiteral("computeAndBuildResults: collected %1 planar entities").arg(collected.size()));
 	for (const PlanarEntityAdapter::CollectedEntity& item : collected)
 	{
-		ccLog::Print(QString("[qPlaneRelations]   '%1' (%2, %3 boundary points)")
-		                 .arg(item.entity->getName(),
-		                      item.entity->isKindOf(CC_TYPES::PLANE) ? "plane" : "facet")
-		                 .arg(item.surface.boundary.size()));
+		traceB27(QStringLiteral("  '%1' (%2, %3 boundary points)")
+		             .arg(item.entity->getName(),
+		                  item.entity->isKindOf(CC_TYPES::PLANE) ? "plane" : "facet")
+		             .arg(item.surface.boundary.size()));
 	}
 
 	if (collected.size() < 2)
@@ -4357,16 +4360,14 @@ void qPlaneRelations::performTrim(unsigned targetUid, const CCVector3& targetKee
 		traceB27(QString::fromStdString(line));
 	};
 
-	// R10e/V20-V22 diagnostic (B12 investigation): headless reproductions (winding-/normal-
-	// sign variants directly into trimConvexPolygon(), and a real ccFacet::Create() round-trip,
-	// chained or not) all clip correctly -- the hypothesis "classification bug in
-	// trimConvexPolygon()/the ccFacet contour round-trip" is disproven at that level (see
-	// session-handoff.md R10e entry). This log line is kept in production so the next live qCC
-	// repro of B12 ("re-trimmed facet never gets smaller") can be diagnosed from the actual
-	// input instead of guessing further: if the target's boundary vertex count going in here
-	// doesn't match what's visibly displayed, or the resulting polygon size equals the input
-	// (extend, not clip), that's visible directly in this line.
-	ccLog::Print(QString("[qPlaneRelations] performTrim(): target '%1' (%2 boundary points) vs. cutter '%3' (%4 boundary points), trimBoth=%5")
+	// R10e/V20-V22 diagnostic (B12 investigation, resolved -- root cause turned out to be
+	// supersession visibility, not a trimConvexPolygon()/ccFacet contour classification bug,
+	// see FROZEN qPlaneRelations/session-handoff.md). M3: these two lines used to be
+	// unconditional ccLog::Print() console output on every single Pick & Trim call -- moved
+	// into the existing traceB27() file-trace channel (marker-file-gated, same mechanism the
+	// line right below already used) instead of leaving them as permanent production console
+	// noise for an investigation that has since concluded.
+	traceB27(QStringLiteral("performTrim: target '%1' (%2 boundary points) vs. cutter '%3' (%4 boundary points), trimBoth=%5")
 	    .arg(targetEntity->getName()).arg(targetSurface.boundary.size())
 	    .arg(cutterEntity->getName()).arg(cutterSurface.boundary.size())
 	    .arg(trimBoth ? "true" : "false"));
@@ -4374,8 +4375,6 @@ void qPlaneRelations::performTrim(unsigned targetUid, const CCVector3& targetKee
 	// Both trims (if "Trim both") are computed from the ORIGINAL, untouched geometry of both
 	// entities -- order-independent, see projectPlan.md R10b Punkt 3b.
 	const TrimResult targetTrim = RelationEngine::trimConvexPolygon(targetSurface, cutterSurface, toCCVector3d(targetKeepPoint), params);
-	ccLog::Print(QString("[qPlaneRelations] performTrim(): target trim status=%1, result polygon has %2 point(s) (input had %3)")
-	    .arg(static_cast<int>(targetTrim.status)).arg(targetTrim.polygon.size()).arg(targetSurface.boundary.size()));
 	traceB27(QStringLiteral("performTrim: targetTrim status=%1 inputVertices=%2 outputVertices=%3")
 	             .arg(formatTrimStatus(targetTrim.status))
 	             .arg(targetSurface.boundary.size())

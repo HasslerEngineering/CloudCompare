@@ -430,11 +430,53 @@ Bei Befund: Minimalrepro + betroffene Stelle (`qSemiAutoReconPlugin.cpp`/
 `SemiAutoReconDialog.cpp`/die neuen `qPlaneRelations`-Methoden) hier im Handoff festhalten,
 kleinen M2a-Fix schneiden -- nicht den M2-Eintrag oben umschreiben.
 
+**2026-07-11 Update:** Johannes hat entschieden, mit M3 weiterzumachen, OBWOHL die M2-P1-P4-
+Abnahme (und die aeltere M1-Liste) formal noch nicht zurueckgemeldet wurde ("trotzdem
+weitermachen", gleiches Muster wie der M1->M2-Uebergang). Kein Maintainer-Feedback aus der
+geplanten GitHub-Discussion lag vor (nur der Auftrags-Platzhalter) -- M3 Teil 4
+(feedback-abhaengige Umbenennungen) daher in diesem Batch NICHT ausgefuehrt, nur Teile 1-3.
+
+## M3 Teil 3 -- Aufraeumen: TODO/HACK-Audit, Totcode, Debug-Logs
+
+**TODO/HACK/FIXME/XXX-Vollaudit (`plugins/core/Standard/qSemiAutoRecon`, alle `.cpp`/`.h`):**
+genau zwei Treffer, beide in `SeededPlanePlugin.cpp` (:533-534), kein HACK/FIXME/XXX irgendwo.
+
+| Marker | Fundstelle | Entscheidung |
+|---|---|---|
+| `// TODO: Replace radius-based seed capture with true painted brush selection` | `SeededPlanePlugin.cpp:533` | **Dokumentieren, behalten.** Echte Zukunfts-Idee (UX-Verbesserung), kein vergessener Bug -- gehoert ins Backlog, nicht entfernt. |
+| `// TODO: Add seed editing (move/delete individual seed)` | `SeededPlanePlugin.cpp:534` | **Dokumentieren, behalten.** Dito -- "Remove Seed" existiert bereits (T6), "Move" fehlt tatsaechlich. |
+
+Beide bleiben als Backlog-Notiz im Code UND hier stehen; AGENTS.md-Architektur-Tabelle auf die
+jetzt korrekte Zeilennummer aktualisiert (Alt-Verweis ":~284-285" war laut eigenem Kommentar
+schon vor M1 nicht mehr exakt).
+
+**Toter Code (Kern, nicht fixbar hier):** `ccFacet::getSurface()` (R10-V0-Befund, unveraendert
+gueltig, jetzt zusaetzlich in `qSemiAutoRecon/docs/projectPlan.md` dokumentiert statt nur im
+FROZEN `qPlaneRelations/projectPlan.md`) -- `createTrimmedFacetEntity()` und
+`PlanarEntityAdapter` umgehen ihn bereits bewusst, keine Codeaenderung noetig/erlaubt (Regel 7).
+
+**Debug-/Diagnose-Logzeilen aus der B12-Aera entfernt/umgehaengt** (`qPlaneRelations.cpp`):
+- `performTrim()`: zwei `ccLog::Print()`-Zeilen (Target-/Cutter-Boundary-Dump, Trim-Status-Dump)
+  liefen UNBEDINGT bei jedem einzelnen Pick-&-Trim-Klick ins CC-Konsolenfenster -- Ueberbleibsel
+  der R10e/V20-V22-B12-Untersuchung (laut FROZEN `qPlaneRelations/session-handoff.md`: "B12 war
+  Supersession-Sichtbarkeit", die Klassifikations-Hypothese, die diese Zeilen absichern sollten,
+  ist damit widerlegt/erledigt). In den bereits vorhandenen `traceB27()`-Datei-Trace-Kanal
+  verschoben (marker-datei-gesteuert, gleicher Mechanismus wie die direkt daneben stehende
+  `traceB27()`-Zeile, die es schon vorher gab) -- Diagnosewert bleibt fuer eine kuenftige
+  Untersuchung erhalten, aber nicht mehr als Dauerrauschen im Produktivbetrieb.
+- `computeAndBuildResults()`: Ein Per-Entity-Dump ("Collected N planar entities:" + eine Zeile
+  pro Entity) lief UNBEDINGT bei jedem "Compute Relations"-Klick, unabhaengig von Szenengroesse
+  -- ebenfalls in `traceB27()` verschoben.
+- Kein Aequivalent in `SeededPlanePlugin.cpp` gefunden (alle dortigen `ccLog::Print()`-Aufrufe
+  sind einmalige, handlungsbezogene Status-Zusammenfassungen je Nutzeraktion, keine
+  Per-Iteration-Dumps).
+
 ## Naechster Schritt
 
 Johannes fuehrt die M2-P1-P4-Pruefliste durch (deckt bei P1/P4 den SeededPlane-Teil der
-weiterhin offenen M1-P1-P4-Liste faktisch mit ab, s. o.). Bei gruener Abnahme: Handoff
-aktualisieren, dann M3 (Evaluation-Reiter: gescopte Cloud-zu-Facet-Distanzen als Scalar Field,
-Kennzahlen je Flaeche, Berichts-/CSV-Export; Umbenennung falls Maintainer-Feedback vorliegt;
-Uebersetzung bestehender deutscher UI-Strings; ggf. Upstream-RFC) planen. Bei Befund:
-Minimalrepro, betroffene Stelle, kleiner M2a-Fix-Task.
+weiterhin offenen M1-P1-P4-Liste faktisch mit ab, s. o.), plus die neue M3-P1-P2-Pruefliste
+(siehe `projectPlan.md`/Auftrag: Funktions-Smoke beider Reiter, Status-/Log-Sprache,
+Glossar-Konsistenz). Bei gruener Abnahme: Handoff aktualisieren, dann M3 Teil 4
+(feedback-abhaengige Umbenennungen, sobald Maintainer-Feedback vorliegt) oder den
+Evaluation-Reiter (naechster inhaltlicher Meilenstein) planen. Bei Befund: Minimalrepro,
+betroffene Stelle, kleiner M3a-Fix-Task.
