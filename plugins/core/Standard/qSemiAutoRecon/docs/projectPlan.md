@@ -125,6 +125,27 @@ AGENTS.md-Hinweis) -- reiner Ort-, kein Inhaltswechsel; Details/Herleitung bleib
   gegenseitig exklusive Modi. Ctrl+Z/Ctrl+Y sind ans Dialog-`isVisible()` gebunden (M2: dadurch
   automatisch auf den aktiven Tab gescoped, s. V61).
 
+## Glossary (M3, English terms used consistently across both tabs)
+
+Both tabs' user-visible text (UI strings, status messages, console log) uses these terms
+consistently -- do not introduce synonyms for the same concept in new UI strings.
+
+| Term | Meaning |
+|---|---|
+| Seed | User-picked anchor point (plus captured neighbourhood) that a plane is fitted from (Tab 1). |
+| Facet | A `ccFacet` result entity: a bounded planar surface with a contour, as opposed to an unbounded `ccPlane`. |
+| Trim | Clipping a planar entity's boundary against another plane, producing a new (trimmed) Facet. |
+| Corner | The point where three planar entities meet ("Close Corner" gesture, "corner point" result entity). |
+| Constraint | A previously-applied Trim cut recorded on a Facet (`PlaneRelations.TrimConstraints`), respected -- or explicitly overridden -- by later Trim/Close Corner operations. |
+| Supersede | Marking an original source entity as replaced (hidden, tagged `Superseded`) by a newer trimmed/derived result, without deleting it. |
+| Entity | Generic term for any planar source (`ccPlane`/`ccFacet`) collected by `PlanarEntityAdapter`. |
+| Relation | A pairwise classification between two entities (coplanar/parallel/intersecting), optionally with a computed edge. |
+
+M3 also translated the two remaining German-language user-visible strings repo-wide (a
+`QMessageBox` confirmation in `SeededPlanePlugin::clearSeeds()` and the Compute-Relations status/
+console-log line in `qPlaneRelations::computeAndBuildResults()`) -- no German UI-visible text
+should remain in either tab from this point forward.
+
 ## Pflege
 
 Dieser Plan soll knapp bleiben. Historische Nachweise/Diagnosen gehoeren ins Handoff. Neue

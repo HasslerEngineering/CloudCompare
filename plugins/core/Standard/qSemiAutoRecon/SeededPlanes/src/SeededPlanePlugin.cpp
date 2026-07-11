@@ -1172,7 +1172,7 @@ void SeededPlanePlugin::clearSeeds()
 
 	if (QMessageBox::question(m_app ? m_app->getMainWindow() : nullptr,
 		tr("Clear Seeds"),
-		tr("Entfernt %1 Seeds und die aktuellen Ergebnis-Ebenen — fortfahren?").arg(seedCount),
+		tr("Removes %1 seeds and the current result planes -- continue?").arg(seedCount),
 		QMessageBox::Yes | QMessageBox::No,
 		QMessageBox::No) != QMessageBox::Yes)
 	{

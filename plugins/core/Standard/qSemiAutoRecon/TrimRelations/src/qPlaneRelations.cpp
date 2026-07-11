@@ -2974,11 +2974,9 @@ void qPlaneRelations::computeAndBuildResults(const RelationParams& params)
 	// post-mutation refresh instead of duplicating the call at every entity-creation site.
 	refreshResultsView();
 
-	// Status line wording per projectPlan.md Abschnitt 5/R4+R6: "N Entitäten, M Paare,
-	// K Kanten, C Ecken". R12c/V44: was spelled "Entitaeten" (ASCII workaround) -- now that the
-	// plugin's own CMakeLists.txt sets /utf-8 for MSVC (src/CMakeLists.txt), the real Umlaut
-	// round-trips correctly and there's no reason to keep dodging it.
-	ccLog::Print(QString("[qPlaneRelations] %1 Entitäten, %2 Paare, %3 Kanten, %4 Ecken.")
+	// M3: status line/console wording translated to English (repo-wide convention, see
+	// projectPlan.md glossary) -- was "N Entitaeten, M Paare, K Kanten, C Ecken" before.
+	ccLog::Print(QString("[qPlaneRelations] %1 entities, %2 pairs, %3 edges, %4 corners.")
 	                 .arg(collected.size())
 	                 .arg(relations.size())
 	                 .arg(edgeCount)
@@ -2990,7 +2988,7 @@ void qPlaneRelations::computeAndBuildResults(const RelationParams& params)
 	                 .arg(isNewRoot ? QStringLiteral("new") : QStringLiteral("reused")));
 	if (m_dialog)
 	{
-		QString message = tr("%1 Entitäten, %2 Paare, %3 Kanten, %4 Ecken.")
+		QString message = tr("%1 entities, %2 pairs, %3 edges, %4 corners.")
 		                       .arg(collected.size())
 		                       .arg(relations.size())
 		                       .arg(edgeCount)
