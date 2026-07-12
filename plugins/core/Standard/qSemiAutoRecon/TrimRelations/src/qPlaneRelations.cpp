@@ -1190,7 +1190,9 @@ ccHObject* qPlaneRelations::createTrimmedFacetEntity(ccHObject* sourceEntity, co
 	// R10b: sibling of the source (same parent), NOT under the results root -- reuses
 	// attachResultsRoot()'s "already-parented, then addToDB()" pattern (it isn't
 	// root-specific despite the name, see its own doc comment).
-	attachResultsRoot(facet, sourceEntity->getParent());
+	// R17: autoExpand=false -- the facet's contour/mesh children are never user-selection-
+	// relevant, so the facet should appear collapsed in the DB tree.
+	attachResultsRoot(facet, sourceEntity->getParent(), false);
 
 	// R10c/V16 fix: ccHObject::addChild() (called by attachResultsRoot() above, since
 	// sourceEntity's parent already has a display) sets the display only on `facet` itself,
@@ -1351,7 +1353,9 @@ ccHObject* qPlaneRelations::restoreDeletedFacet(const DeletedSourceSnapshot& sna
 	traceB27(QStringLiteral("RestoreDeletedFacet: before attach newUid=%1 parentResolvedUid=%2")
 	             .arg(facet->getUniqueID())
 	             .arg(parent ? parent->getUniqueID() : 0));
-	attachResultsRoot(facet, parent ? parent : dbRoot);
+	// R17: autoExpand=false -- restored facets must appear collapsed in the DB tree, same as
+	// freshly created ones (createTrimmedFacetEntity()'s attachResultsRoot() call above).
+	attachResultsRoot(facet, parent ? parent : dbRoot, false);
 
 	if (ccGenericGLDisplay* display = parent ? parent->getDisplay() : nullptr)
 	{
@@ -1692,7 +1696,7 @@ ccHObject* qPlaneRelations::findExistingResultsRoot(ccHObject* parent) const
 	return nullptr;
 }
 
-void qPlaneRelations::attachResultsRoot(ccHObject* root, ccHObject* parent)
+void qPlaneRelations::attachResultsRoot(ccHObject* root, ccHObject* parent, bool autoExpand)
 {
 	if (!m_app || !root)
 	{
@@ -1706,7 +1710,12 @@ void qPlaneRelations::attachResultsRoot(ccHObject* root, ccHObject* parent)
 	{
 		parent->addChild(root);
 	}
-	m_app->addToDB(root);
+	// R17: autoExpandDBTree=false leaves `root` itself collapsed in the DB tree (only its
+	// already-existing parent node gets expanded, see ccDBRoot::addElement()'s autoExpand==false
+	// branch) -- used for ccFacet roots so the contour polyline/polygon mesh children aren't
+	// shown pre-expanded. Update/rebuild call sites (edges, result/interactive groups) keep the
+	// default (true), unchanged behaviour.
+	m_app->addToDB(root, false, autoExpand);
 }
 
 ccHObject* qPlaneRelations::findInteractiveGroup(ccHObject* root) const

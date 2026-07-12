@@ -301,6 +301,84 @@ R13-SolidWorks-Empirie), T28 (D12/D13 offen), X/G/K-Serien (eigene Plugins, D-Fr
 E1-NaN-Entscheidung ist gefallen (volle Neuberechnung je Lauf, s. Roadmap Phase 1.5) und
 wird mit P08 im projectPlan verankert.
 
+## R17 umgesetzt (2026-07-12, P03-Session): Facets im DB-Tree zugeklappt einfuegen
+
+**Auftrag:** `docs/prompts/P03-r17-dbtree-collapse.md`. Neu erzeugte Trim-Facets/
+Corner-Ergebnisse erschienen im DB-Tree aufgeklappt (Kontur-Polyline + Polygon-Mesh als
+sichtbare Kind-Knoten), obwohl diese Kinder fuer den Nutzer nie auswahlrelevant sind.
+
+**Inventur aller `addToDB()`-Aufrufe fuer Facet-artige/Ergebnis-Entities in TrimRelations**
+(`qPlaneRelations.cpp`, einziger direkter `m_app->addToDB()`-Aufruf war in
+`attachResultsRoot()`, alle anderen Erzeugungsstellen rufen diese zentrale Methode auf):
+
+| Aufrufstelle (vor der Aenderung) | Objekt-Typ | Facet-Komposit? |
+|---|---|---|
+| `createTrimmedFacetEntity()` -- `qPlaneRelations.cpp:1193` | `ccFacet` (Pick&Trim/Close Corner) | JA |
+| `restoreDeletedFacet()` -- `qPlaneRelations.cpp:1354` (jetzt :1356) | `ccFacet` (Undo/Redo-Restore) | JA |
+| `restoreDeletedEdge()` -- `qPlaneRelations.cpp:1637` | `ccPolyline` (Kontaktkante) | NEIN |
+| `findOrCreateInteractiveGroup()` -- `qPlaneRelations.cpp:1749` | Ergebnis-Gruppe (Container) | NEIN |
+| `computeAndBuildResults()` -- `qPlaneRelations.cpp:2967` | Results-Root "Plane Relations" (neu) | NEIN |
+| Close Corner -- `qPlaneRelations.cpp:4184` | Results-Root "Plane Relations" (neu) | NEIN |
+| Pick & Trim -- `qPlaneRelations.cpp:4614` | Results-Root "Plane Relations" (neu) | NEIN |
+
+Reiter 1 (`ccPlane`-Ergebnisse, `SeededPlanePlugin.cpp`) geprueft: `ccPlane` hat keine
+Kind-Entities (kein Komposit) -- nicht betroffen, laut Auftrag nicht angefasst.
+
+**API-Recherche:** `ccMainAppInterface::addToDB()` (`ccMainAppInterface.h:103-107`) hat
+`autoExpandDBTree` als 2. bool-Parameter (Default `true`). Implementierung
+`MainWindow::addToDB()` (`qCC/mainwindow.cpp:10479`) reicht ihn unveraendert an
+`ccDBRoot::addElement(obj, autoExpandDBTree)` durch (`qCC/db_tree/ccDBRoot.cpp:375`).
+Dort der entscheidende Befund: bei `autoExpand=false` wird NUR `insertNodeIndex`
+(= Index des bereits existierenden PARENT-Knotens) expandiert (Zeile 429), NIE der Index
+des neuen Objekts selbst (das waere nur im `autoExpand=true`-Zweig der Fall, Zeile 423-425).
+Ein neu eingefuegter Knoten bleibt in Qt's `QTreeView` ohne expliziten `expand()`-Aufruf
+kollabiert -- `autoExpandDBTree=false` reicht also aus, KEIN Collapse-API auf `ccDBRoot`
+noetig, KEIN STOPP. Ausserdem kein spaeterer Tree-Refresh im Plugin gefunden, der erneut
+aufklappen wuerde (`refreshResultsView()`/`redrawAll()` betreffen nur die 3D-Ansicht, nicht
+den DB-Tree).
+
+**Aenderung:** `attachResultsRoot(ccHObject* root, ccHObject* parent, bool autoExpand = true)`
+(`qPlaneRelations.h:553`, `qPlaneRelations.cpp:1695`) um Parameter erweitert, reicht ihn an
+`m_app->addToDB(root, false, autoExpand)` durch. Default `true` erhaelt das bisherige
+Verhalten fuer Ergebnis-Gruppen/Kanten (Tabellenzeilen 3-7 oben, unveraendert). Nur die
+beiden Facet-Erzeugungsstellen rufen jetzt mit `false` auf:
+- `qPlaneRelations.cpp:1195` (`createTrimmedFacetEntity()`, Pick & Trim + Close Corner)
+- `qPlaneRelations.cpp:1358` (`restoreDeletedFacet()`, Undo/Redo-Restore)
+
+Scope bewusst eng gehalten: Corner-Punktwolken (`createCornerEntity()`) und Kontaktkanten
+(`createEdgeEntity()`) werden nicht direkt per `addToDB()` eingefuegt, sondern per
+`root->addChild()` in einen bereits in der DB befindlichen Ergebnis-Root gehaengt (kein
+eigener DB-Tree-Expand-Effekt, sie sind zudem keine Komposite) -- daher unangetastet.
+
+**Build/Test/Install:** `cmake --build ... --parallel` gruen (keine Compiler-Fehler/
+-Warnungen). `SeededPlanePluginTests.exe` 12/12, `qPlaneRelationsTests.exe` (unter
+`TrimRelations/tests/Release/`) 58/58. `cmake --install ...` erfolgreich, Stale-DLL-Check:
+nur `CloudCompare-install/CloudCompare/plugins/qSemiAutoRecon.dll` vorhanden (frisch,
+Zeitstempel nach Install), keine alte `SeededPlanePlugin.dll`/`qPlaneRelations.dll`.
+
+### Manuelle Pruefung (R17)
+
+1. Reiter 2 (Trim & Relations): zwei Flaechen auswaehlen, Pick & Trim ausfuehren -> das neue
+   "... (trimmed)"-Facet erscheint im DB-Tree ZUGEKLAPPT (Kontur-Polyline/Polygon-Mesh-Kinder
+   erst nach manuellem Klick auf den Aufklapp-Pfeil sichtbar). Fehlschlag: Facet erscheint
+   bereits mit sichtbaren Kindern.
+2. Ctrl+Z (Undo) auf den Trim, dann Ctrl+Shift+Z (Redo, sofern gebunden) bzw. erneutes Trimmen
+   nach Undo -> das wiederhergestellte/neu erzeugte Facet ist ebenfalls zugeklappt.
+   Fehlschlag: nach Undo/Redo aufgeklappt.
+3. Close Corner mit drei Flaechen ausfuehren -> alle drei neuen Trim-Facets zugeklappt.
+   Fehlschlag: eines oder mehrere aufgeklappt.
+4. Gegenprobe: manuelles Aufklappen eines Facet-Knotens im Tree funktioniert weiterhin
+   (Klick auf Pfeil zeigt Kontur/Mesh); Sichtbarkeit/Highlight des Facets in der 3D-Ansicht
+   unveraendert (Komposit-Kinder werden bei Sichtbarkeits-Toggle weiterhin beruecksichtigt --
+   das aendert nur die Tree-DARSTELLUNG, keine Sichtbarkeits-/Auswahllogik). Fehlschlag:
+   Facet laesst sich nicht mehr aufklappen, ODER Sichtbarkeits-/Highlight-Verhalten hat sich
+   veraendert.
+5. Regressions-Smoke: "Compute Relations" bzw. "Update Corners" ausfuehren -> der
+   Ergebnis-Root ("Plane Relations") und die Interactive-Gruppe verhalten sich UNVERAENDERT
+   (weiterhin wie vor diesem Fix aufgeklappt/expandiert, da deren `attachResultsRoot()`-Aufrufe
+   den Default `autoExpand=true` behalten). Fehlschlag: Ergebnis-Root/Gruppen erscheinen jetzt
+   ebenfalls zugeklappt (waere ein Scope-Fehler dieser Aenderung).
+
 ## Vorheriger Stand (2026-07-11, M3)
 
 **M3 Teile 1-3 implementiert, je eigener Commit (Strings/Kommentare/Aufraeumen strikt

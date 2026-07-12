@@ -550,7 +550,12 @@ private:
 	//! R8: attaches `root` to the DB under `parent` (child of `parent` if it isn't the DB
 	//! root, else a plain top-level entity -- unchanged behaviour for the "everything under
 	//! DB root" case), see the ccDBRoot::addElement() finding in projectPlan.md Abschnitt 3.
-	void attachResultsRoot(ccHObject* root, ccHObject* parent);
+	//! R17: `autoExpand` forwards to ccMainAppInterface::addToDB()'s own autoExpandDBTree
+	//! parameter (default true, unchanged behaviour for result-group/edge roots). Callers that
+	//! attach a ccFacet (a composite with a contour polyline + polygon mesh child the user never
+	//! needs to select directly) pass false so the facet itself doesn't appear pre-expanded in
+	//! the DB tree.
+	void attachResultsRoot(ccHObject* root, ccHObject* parent, bool autoExpand = true);
 	//! R9d: the "Interactive" child of `root` (found via metadata, not name), created
 	//! lazily on first use. Keeps interactively created edges out of the "auto" replace
 	//! sweep in computeAndBuildResults() (which only removes direct children of `root`
