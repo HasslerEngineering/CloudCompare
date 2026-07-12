@@ -229,6 +229,7 @@ void SeededPlanePlugin::ensureDialog()
 	connect(m_dialog, &SeededPlaneDialog::keepResultsRequested, this, &SeededPlanePlugin::keepResults);
 	connect(m_dialog, &SeededPlaneDialog::undoRequested, this, &SeededPlanePlugin::undo);
 	connect(m_dialog, &SeededPlaneDialog::showMarkersToggled, this, &SeededPlanePlugin::setMarkersVisible);
+	connect(m_dialog, &SeededPlaneDialog::sphereColorModeChanged, this, &SeededPlanePlugin::setSphereColorMode);
 	connect(m_dialog, &SeededPlaneDialog::seedRadiusChanged, this, &SeededPlanePlugin::updateSeedPreviewRadius);
 	connect(m_dialog, &SeededPlaneDialog::escapePressed, this, &SeededPlanePlugin::handleEscape);
 	connect(m_dialog, &SeededPlaneDialog::dialogClosed, this, &SeededPlanePlugin::finalizeAndClose);
@@ -1218,6 +1219,16 @@ void SeededPlanePlugin::clearSeeds()
 void SeededPlanePlugin::setMarkersVisible(bool visible)
 {
 	m_seedVisualizationManager.setMarkersVisible(visible);
+
+	if (m_selectedCloud && m_selectedCloud->getDisplay())
+	{
+		m_selectedCloud->getDisplay()->redraw(false);
+	}
+}
+
+void SeededPlanePlugin::setSphereColorMode(SeedSphereColorMode mode)
+{
+	m_seedVisualizationManager.setColorMode(mode);
 
 	if (m_selectedCloud && m_selectedCloud->getDisplay())
 	{

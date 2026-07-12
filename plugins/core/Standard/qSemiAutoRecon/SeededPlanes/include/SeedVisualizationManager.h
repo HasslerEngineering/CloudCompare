@@ -11,6 +11,22 @@ class ccMainAppInterface;
 class ccPointCloud;
 class ccSphere;
 
+//! T27: sphere color mode for the T26 live-RMS-feedback markers. Kept as its own enum (rather
+//! than a bool) so T28 (Roadmap: group / RMS / uniform / off selector) can ADD values here
+//! without any caller needing to change its switch/if-chain shape -- T27 itself only wires up
+//! the first two.
+enum class SeedSphereColorMode
+{
+	//! Default, T26 behavior: green/yellow/red from RMS relative to the effective Max. Normal
+	//! Distance (SeededPlanePlugin::rmsFeedbackColor()).
+	RmsQuality,
+	//! T27: single neutral color for all spheres, ignoring RMS. Same white as every
+	//! ccDrawableObject's own temp-color default before T26 introduced this sphere
+	//! (ccDrawableObject::ccDrawableObject() -> setTempColor(ccColor::white, false),
+	//! ccDrawableObject.cpp:33) -- i.e. "as if T26 had never colored it".
+	Uniform
+};
+
 class SeedVisualizationManager
 {
 public:
@@ -42,8 +58,19 @@ public:
 	void setMarkersVisible(bool visible);
 	bool markersVisible() const;
 
+	//! T27: switches how ALL sphere markers (current and future) are colored. Takes effect
+	//! immediately on every existing sphere via setTempColor() -- no geometry rebuild, no re-fit
+	//! needed (spec point 4). The RMS color passed into setSeedColorMarker() by the caller is
+	//! cached per seed so switching back to RmsQuality restores the correct color even for seeds
+	//! that were (re-)fitted while Uniform was active.
+	void setColorMode(SeedSphereColorMode mode);
+	SeedSphereColorMode colorMode() const;
+
 private:
 	bool ensureRoot();
+	//! Applies the color appropriate for the current mode (cached RMS color, or the uniform
+	//! color) to a single sphere.
+	void applyColorModeToSphere(ccSphere* sphere, const ccColor::Rgb& rmsColor) const;
 
 private:
 	ccMainAppInterface* m_app;
@@ -51,5 +78,9 @@ private:
 	std::map<int, cc2DLabel*> m_markersBySeed;
 	//! T26: parallel to m_markersBySeed, keyed the same way -- see setSeedColorMarker().
 	std::map<int, ccSphere*> m_colorMarkersBySeed;
+	//! T27: last RMS-quality color computed by the caller for each seed, kept even while
+	//! Uniform is active so RmsQuality can be restored exactly (see setColorMode()).
+	std::map<int, ccColor::Rgb> m_lastRmsColorBySeed;
 	bool m_markersVisible;
+	SeedSphereColorMode m_colorMode;
 };

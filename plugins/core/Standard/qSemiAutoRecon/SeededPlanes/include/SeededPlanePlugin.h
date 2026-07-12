@@ -127,6 +127,10 @@ private:
 	void restoreVisualsFromSeedState();
 	void rebuildSeedColorFeedback();
 	void setMarkersVisible(bool visible);
+	//! T27: single Dialog -> Plugin -> SeedVisualizationManager setter path for the sphere color
+	//! mode combo box. Applies immediately to all existing spheres (see
+	//! SeedVisualizationManager::setColorMode()).
+	void setSphereColorMode(SeedSphereColorMode mode);
 	void clearPlaneResults();
 	void removePlaneResult(int seedId);
 	//! T24: removes the shared result entity for a seed group (all group members reference

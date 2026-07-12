@@ -1,10 +1,13 @@
 #pragma once
 
+#include "SeedVisualizationManager.h"
+
 #include <QDialog>
 
 #include <vector>
 
 class QCheckBox;
+class QComboBox;
 class QLabel;
 class QPushButton;
 class QTableWidget;
@@ -57,6 +60,8 @@ public:
 	//! T26: RMS/NDT ratio at or above which a seed's color marker is red (default 0.02, revised
 	//! 2026-07-10 -- was 1.0). Ratios strictly between the green and red factor are yellow.
 	double rmsColorRedFactor() const;
+	//! T27: current sphere color mode selection (default RmsQuality).
+	SeedSphereColorMode sphereColorMode() const;
 	//! Displays the last auto-computed normal distance as an informational label only (T9:
 	//! no longer written back into the input field, so a later seed can't silently inherit an
 	//! earlier seed's auto threshold).
@@ -84,6 +89,8 @@ signals:
 	void keepResultsRequested();
 	void undoRequested();
 	void showMarkersToggled(bool visible);
+	//! T27: fires whenever the "Sphere color mode" combo box selection changes.
+	void sphereColorModeChanged(SeedSphereColorMode mode);
 	void seedRadiusChanged(double radius);
 	void escapePressed();
 	void dialogClosed();
@@ -103,6 +110,9 @@ private:
 	//! captureSeedRequested() signal), except while an input widget (spinbox, table) has
 	//! focus, and only while the dialog is actually visible.
 	void onSpaceShortcutActivated();
+	//! T27: translates the combo box's current row index into a SeedSphereColorMode and emits
+	//! sphereColorModeChanged().
+	void onSphereColorModeIndexChanged(int index);
 
 private:
 	QLabel* m_activeCloudLabel;
@@ -130,6 +140,7 @@ private:
 	QDoubleSpinBox* m_maxSeedOffsetSpinBox;
 	QDoubleSpinBox* m_rmsColorGreenFactorSpinBox;
 	QDoubleSpinBox* m_rmsColorRedFactorSpinBox;
+	QComboBox* m_sphereColorModeComboBox;
 	QTableWidget* m_seedTable;
 	QShortcut* m_captureToggleShortcut;
 	QString m_idleStatusMessage;

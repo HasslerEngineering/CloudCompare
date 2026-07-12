@@ -220,6 +220,13 @@ da `ccOctree : public QObject, public CCCoreLib::DgmOctree`), ohne dass RegionGr
 - `ccHObject::draw()` bricht bei `!isEnabled()` **vor** der Kind-Rekursion ab:
   `setEnabled(false)` auf einem Wurzelknoten versteckt alle aktuellen und künftig
   hinzugefügten Kinder — ideal für Sichtbarkeits-Toggles ganzer Gruppen.
+- **(T27, 2026-07-13)** Jedes `ccDrawableObject` (Basis unter anderem von `ccHObject`,
+  damit auch `ccSphere`/`ccGenericPrimitive`) initialisiert seine eigene `m_tempColor` im
+  Konstruktor mit `setTempColor(ccColor::white, false)` (`ccDrawableObject.cpp:33`) — das ist
+  die "neutrale" Farbe eines frisch erzeugten Objekts, bevor irgendein Aufrufer `setTempColor()`
+  mit einem eigenen Wert überschreibt. Nützlich als Referenz für "wie sah X aus, bevor Feature Y
+  es eingefärbt hat", wenn X selbst erst mit Y neu eingeführt wurde (kein Vorgängerzustand im
+  Objekt selbst).
 
 ### Hover-Vorschau-Fakten (aus T4b, 2026-07-03)
 

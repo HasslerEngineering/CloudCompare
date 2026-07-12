@@ -1359,11 +1359,98 @@ Vorher: installierte qCC-Instanz mit diesem Stand starten (frisch installiert 20
    wieder "SeededPlane Results", nicht "(kept #N)"), kein Absturz. Fehlschlag = Crash oder
    Zugriffsverletzung beim Fit nach der manuellen Loeschung.
 
+## T27 umgesetzt (2026-07-13, P06-Session): Seed-Kugel-Farbmodus (RMS/Uniform) umschaltbar
+
+**Auftrag:** `docs/prompts/P06-t27-seedkugel-farbmodus.md`. T26 (Live-RMS-Farbfeedback der
+Seed-Kugeln) abschaltbar machen, als Vorstufe zum T28-Farbmodus-Selektor (Roadmap: Gruppe /
+RMS / einfarbig / aus).
+
+**Umgesetzt:**
+- Neuer Enum `SeedSphereColorMode { RmsQuality, Uniform }`
+  (`SeededPlanes/include/SeedVisualizationManager.h:14-27`) -- bewusst als eigener Typ (nicht
+  `bool`) angelegt, damit T28 weitere Werte ERGAENZEN kann, ohne dass ein Aufrufer sein
+  switch/if umbauen muss. `RmsQuality` = 0 = Default/heutiges T26-Verhalten.
+- **Ein** Setter-Pfad Dialog -> Plugin -> Manager: `SeededPlaneDialog::sphereColorModeChanged(SeedSphereColorMode)`
+  (`SeededPlaneDialog.h:93`, emittiert in `onSphereColorModeIndexChanged()`,
+  `SeededPlaneDialog.cpp:435-440`) -> `SeededPlanePlugin::setSphereColorMode()`
+  (`SeededPlanePlugin.cpp:1229-1237`) -> `SeedVisualizationManager::setColorMode()`
+  (`SeedVisualizationManager.cpp:180-215`). Keine zweite Route.
+- ComboBox "Sphere color mode" (`SeededPlaneDialog.cpp:149-158` Setup, Layout-Row
+  `SeededPlaneDialog.cpp:189`) mit GENAU zwei Eintraegen: "Fit quality (RMS)" (Index 0,
+  Default) und "Uniform" (Index 1).
+  Kein dritter Modus, keine Persistenz (Default faellt bei jedem Dialog-Neuaufbau auf Index 0
+  zurueck, wie gefordert).
+- **Uniform-Farbe = `ccColor::white`**, belegt im Code (nicht geraten): jedes
+  `ccDrawableObject` (Basis von `ccHObject`/`ccSphere`) initialisiert seine eigene
+  `m_tempColor` im Konstruktor mit `setTempColor(ccColor::white, false)`
+  (`libs/qCC_db/src/ccDrawableObject.cpp:33`) -- das ist exakt der Zustand, den die T26-Kugel
+  haette, wenn sie nie eingefaerbt wuerde. Verifiziert per Git-History (`git show 18f95322 --
+  '*SeedVisualizationManager.cpp'`): die `ccSphere` selbst ist eine reine T26-Neuerung (kein
+  Vorgaengerobjekt mit eigener "alter" Farbe), daher ist die Objekt-Default-Temp-Color die
+  einzig sinnvolle Referenz fuer "die Farbe von vor T26".
+- Moduswechsel wirkt SOFORT auf alle vorhandenen Kugeln, ohne Geometrie-Neuaufbau:
+  `SeedVisualizationManager::setColorMode()` iteriert `m_colorMarkersBySeed` und ruft pro
+  Sphere `applyColorModeToSphere()` -> `sphere->setTempColor(...)`
+  (`SeedVisualizationManager.cpp:222-235`), danach ein `m_root->redrawDisplay()`.
+- Rueckkehr zu RMS-Farben auch fuer waehrend "Uniform" (re-)gefittete Seeds: `setSeedColorMarker()`
+  cached die vom Plugin berechnete RMS-Farbe pro Seed-ID IMMER (`m_lastRmsColorBySeed`,
+  `SeedVisualizationManager.cpp:90-97`), unabhaengig vom aktuell aktiven Modus -- ein Wechsel
+  zurueck auf RmsQuality liest diesen Cache, statt zu raten oder stehenzubleiben. Ein neuer
+  Seed, der WAEHREND Uniform gefittet wird, bekommt seine Kugel ueber denselben
+  `setSeedColorMarker()`-Pfad -> `applyColorModeToSphere()` sofort uniform, nicht kurz
+  RMS-gefaerbt (kein Zwischenzustand moeglich, da Erzeugung und Einfaerbung ein Aufruf sind).
+- Aufrufer-Architektur unveraendert: `SeededPlanePlugin::rmsFeedbackColor()` (die
+  RMS->Farbe-Berechnung) bleibt vollstaendig in `SeededPlanePlugin.cpp`, der Manager kennt nur
+  Farben, keine RMS-Logik -- Modus-Entscheidung ist rein im Manager, keine Vermischung.
+
+**Selbsttest:** Kein neuer Unit-Test. `SeedVisualizationManager`/`setColorMode()` ist
+`ccSphere`/`ccHObject`-gebunden (qCC_db, kein CC-freier Logik-Kern wie `PlaneFitter`/
+`RegionGrower`) -- dieselbe seit T26 etablierte Begruendung fuer den Testverzicht gilt
+unveraendert fuer T27.
+
+**Build/Test/Install:** `cmake --build ... --parallel` gruen (kein Fehler, nur eine
+vorbestehende, unveraenderte MOC-Warnung zu `Q_INTERFACES`). `SeededPlanePluginTests`:
+12/12 gruen (unveraendert). `qPlaneRelationsTests`: 58/58 gruen (unveraendert, kein
+Regressions-Hinweis). `cmake --install` gruen. Stale-DLL-Check:
+`CloudCompare-install/CloudCompare/plugins/` enthaelt weiterhin ausschliesslich
+`qSemiAutoRecon.dll` (frisch installiert 2026-07-13).
+
+**Notiz fuer T28:** Farbmodus-Enum vorbereitet fuer T28. `SeedSphereColorMode` liegt in
+`SeedVisualizationManager.h` mit Kommentar, dass T28 nur Werte ergaenzt; die ComboBox-Row-
+Index-zu-Enum-Zuordnung (`sphereColorMode()`/`onSphereColorModeIndexChanged()`,
+`SeededPlaneDialog.cpp`) muesste beim Hinzufuegen weiterer Werte auf ein datengetriebenes
+Mapping (statt der jetzigen `index == 1 ? Uniform : RmsQuality`-Kurzform) umgestellt werden,
+sowie die Roadmap-Vorgabe "Gruppe / RMS / einfarbig / aus" gegen die Kugel-pro-Seed- (nicht
+Kugel-pro-Gruppe-)Architektur abgeglichen werden -- aktuell faerbt eine Gruppe (T24) mehrere
+Kugeln gleich, weil alle Members denselben RMS-Wert bekommen, nicht weil der Manager Gruppen
+kennt.
+
+### Manuelle Pruefung (T27)
+
+Vorher: installierte qCC-Instanz mit diesem Stand starten (frisch installiert 2026-07-13),
+Reiter 1 ("Seeded Planes") oeffnen, eine Wolke selektieren.
+
+1. Mehrere Seeds mit unterschiedlicher Fit-Qualitaet setzen/fitten (z. B. einen sehr sauberen
+   und einen verrauschten/schraeg sitzenden Seed). Erwartet: Kugeln zeigen die bekannten
+   RMS-Farben (gruen/gelb/rot je nach RMS/NDT-Verhaeltnis), ComboBox "Sphere color mode" steht
+   auf "Fit quality (RMS)" -- unveraendertes T26-Default-Verhalten. Fehlschlag = Kugeln bleiben
+   weiss/einfarbig ohne Moduswechsel, oder die ComboBox fehlt/steht falsch.
+2. ComboBox auf "Uniform" umschalten. Erwartet: ALLE vorhandenen Kugeln werden SOFORT
+   einheitlich weiss/neutral, ohne dass ein neuer Fit noetig ist. Fehlschlag = Kugeln behalten
+   ihre RMS-Farbe, oder nur ein Teil der Kugeln aendert sich.
+3. Zurueck auf "Fit quality (RMS)" umschalten. Erwartet: die RMS-Farben kehren korrekt
+   zurueck -- auch fuer Seeds, die waehrend der "Uniform"-Phase erneut gefittet wurden (z. B.
+   per "Refit All"). Fehlschlag = eine Kugel bleibt weiss, oder zeigt eine falsche/vertauschte
+   RMS-Farbe.
+4. Bei aktivem "Uniform"-Modus einen NEUEN Seed setzen und fitten. Erwartet: die neue Kugel
+   erscheint direkt uniform/weiss, ohne kurz RMS-gefaerbt aufzublitzen. Fehlschlag = die neue
+   Kugel zeigt kurzzeitig oder dauerhaft eine RMS-Farbe.
+
 ## Naechster Schritt
 
-**B28 ist umgesetzt -- die manuelle Pruefliste "Manuelle Pruefung (B28)" oben ist der
-naechste Nutzer-Schritt.** Danach gemaess `docs/prompts/README.md`: P06 (T27), P07-P09
-(E1a-c).
+**T27 ist umgesetzt -- die manuelle Pruefliste "Manuelle Pruefung (T27)" oben ist zusaetzlich
+zu "Manuelle Pruefung (B28)" der naechste Nutzer-Schritt.** Danach gemaess
+`docs/prompts/README.md`: P07-P09 (E1a-c).
 
 **STOPP wie im Auftrag verlangt.** V70-Befund oben geliefert; Planungsebene (Johannes) entscheidet
 den Zuschnitt, bevor die "Umsetzung (Default-Zuschnitt)"-Schritte 1-5 aus dem E1-Auftrag beginnen.

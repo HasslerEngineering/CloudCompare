@@ -18,6 +18,7 @@ SeedVisualizationManager::SeedVisualizationManager(ccMainAppInterface* app)
 	: m_app(app)
 	, m_root(nullptr)
 	, m_markersVisible(true)
+	, m_colorMode(SeedSphereColorMode::RmsQuality)
 {
 }
 
@@ -36,6 +37,7 @@ void SeedVisualizationManager::clear()
 	m_root = nullptr;
 	m_markersBySeed.clear();
 	m_colorMarkersBySeed.clear();
+	m_lastRmsColorBySeed.clear();
 }
 
 namespace
@@ -87,6 +89,11 @@ bool SeedVisualizationManager::setSeedColorMarker(ccPointCloud* cloud, int seedI
 		return false;
 	}
 
+	// T27: cache the caller-computed RMS color regardless of the active mode, so a later
+	// switch back to RmsQuality restores it exactly -- including for seeds (re-)fitted while
+	// Uniform was active (spec point 3).
+	m_lastRmsColorBySeed[seedId] = color;
+
 	auto it = m_colorMarkersBySeed.find(seedId);
 	ccSphere* sphere = (it != m_colorMarkersBySeed.end()) ? it->second : nullptr;
 
@@ -102,7 +109,7 @@ bool SeedVisualizationManager::setSeedColorMarker(ccPointCloud* cloud, int seedI
 	ccGLMatrix transform;
 	transform.setTranslation(worldPosition);
 	sphere->setGLTransformation(transform);
-	sphere->setTempColor(color, true);
+	applyColorModeToSphere(sphere, color);
 
 	if (cloud->getDisplay())
 	{
@@ -149,6 +156,10 @@ void SeedVisualizationManager::removeSeedMarker(int seedId)
 			m_app->removeFromDB(sphere, true);
 		}
 	}
+
+	// T27: drop the cached RMS color too, otherwise a future seed re-using this id (SeedManager
+	// never re-numbers, so this is only a defensive cleanup) could briefly restore a stale color.
+	m_lastRmsColorBySeed.erase(seedId);
 }
 
 void SeedVisualizationManager::setMarkersVisible(bool visible)
@@ -164,6 +175,69 @@ void SeedVisualizationManager::setMarkersVisible(bool visible)
 bool SeedVisualizationManager::markersVisible() const
 {
 	return m_markersVisible;
+}
+
+void SeedVisualizationManager::setColorMode(SeedSphereColorMode mode)
+{
+	if (m_colorMode == mode)
+	{
+		return;
+	}
+
+	m_colorMode = mode;
+
+	// T27 spec point 4: takes effect immediately on every EXISTING sphere, no geometry rebuild --
+	// each cached RMS color is looked up again so RmsQuality mode restores the exact color, not
+	// just "some" color.
+	bool anyDisplay = false;
+	for (auto& entry : m_colorMarkersBySeed)
+	{
+		ccSphere* sphere = entry.second;
+		if (!sphere)
+		{
+			continue;
+		}
+
+		auto rmsIt = m_lastRmsColorBySeed.find(entry.first);
+		const ccColor::Rgb rmsColor = (rmsIt != m_lastRmsColorBySeed.end()) ? rmsIt->second : ccColor::whiteRGB;
+		applyColorModeToSphere(sphere, rmsColor);
+
+		if (sphere->getDisplay())
+		{
+			anyDisplay = true;
+		}
+	}
+
+	if (anyDisplay && m_root)
+	{
+		m_root->redrawDisplay();
+	}
+}
+
+SeedSphereColorMode SeedVisualizationManager::colorMode() const
+{
+	return m_colorMode;
+}
+
+void SeedVisualizationManager::applyColorModeToSphere(ccSphere* sphere, const ccColor::Rgb& rmsColor) const
+{
+	if (!sphere)
+	{
+		return;
+	}
+
+	switch (m_colorMode)
+	{
+	case SeedSphereColorMode::Uniform:
+		// T27: neutral pre-T26 sphere color -- see the SeedSphereColorMode::Uniform doc comment
+		// in the header for the ccDrawableObject default-temp-color evidence.
+		sphere->setTempColor(ccColor::white, true);
+		break;
+	case SeedSphereColorMode::RmsQuality:
+	default:
+		sphere->setTempColor(rmsColor, true);
+		break;
+	}
 }
 
 bool SeedVisualizationManager::ensureRoot()

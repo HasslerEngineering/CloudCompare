@@ -7,6 +7,7 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QCloseEvent>
+#include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QHeaderView>
 #include <QKeyEvent>
@@ -52,6 +53,7 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 	, m_maxSeedOffsetSpinBox(new QDoubleSpinBox(this))
 	, m_rmsColorGreenFactorSpinBox(new QDoubleSpinBox(this))
 	, m_rmsColorRedFactorSpinBox(new QDoubleSpinBox(this))
+	, m_sphereColorModeComboBox(new QComboBox(this))
 	, m_seedTable(new QTableWidget(this))
 	, m_captureToggleShortcut(new QShortcut(QKeySequence(Qt::Key_Space), this))
 	, m_idleStatusMessage(tr("Ready."))
@@ -148,6 +150,15 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 	m_rmsColorRedFactorSpinBox->setToolTip(tr("Seed color marker is red once RMS / Max. Normal Distance reaches this factor "
 		"(yellow in between the green and red factor)."));
 
+	// T27: exactly two entries -- RmsQuality (T26 default/current behavior) and Uniform. Row
+	// index order matches SeedSphereColorMode declaration order; T28 only appends further rows
+	// (see onSphereColorModeIndexChanged()), no renumbering of these two.
+	m_sphereColorModeComboBox->addItem(tr("Fit quality (RMS)"));
+	m_sphereColorModeComboBox->addItem(tr("Uniform"));
+	m_sphereColorModeComboBox->setCurrentIndex(0);
+	m_sphereColorModeComboBox->setToolTip(tr("How seed color marker spheres are colored: by fit quality (RMS, green/yellow/red) "
+		"or a single uniform neutral color."));
+
 	m_dwellAnalysisLabel->setWordWrap(true);
 	m_lastUsedNormalDistanceLabel->setWordWrap(true);
 	m_lastUsedNormalDistanceLabel->setText(tr("Last used normal distance: -"));
@@ -174,6 +185,7 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 	controlsLayout->addRow(tr("Max. Seed Offset"), m_maxSeedOffsetSpinBox);
 	controlsLayout->addRow(tr("RMS Color: Green <="), m_rmsColorGreenFactorSpinBox);
 	controlsLayout->addRow(tr("RMS Color: Red >="), m_rmsColorRedFactorSpinBox);
+	controlsLayout->addRow(tr("Sphere color mode"), m_sphereColorModeComboBox);
 	controlsLayout->addRow(QString(), m_lastUsedNormalDistanceLabel);
 
 	auto* buttonLayout = new QGridLayout();
@@ -211,6 +223,7 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 	connect(m_keepResultsButton, &QPushButton::clicked, this, &SeededPlaneDialog::keepResultsRequested);
 	connect(m_undoButton, &QPushButton::clicked, this, &SeededPlaneDialog::undoRequested);
 	connect(m_showMarkersCheckBox, &QCheckBox::toggled, this, &SeededPlaneDialog::showMarkersToggled);
+	connect(m_sphereColorModeComboBox, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &SeededPlaneDialog::onSphereColorModeIndexChanged);
 	connect(m_seedRadiusSpinBox, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, &SeededPlaneDialog::seedRadiusChanged);
 	connect(m_seedTable, &QTableWidget::itemSelectionChanged, this, &SeededPlaneDialog::updateRemoveButtonState);
 	connect(m_detailsToggleButton, &QToolButton::toggled, this, &SeededPlaneDialog::setDetailsExpanded);
@@ -341,6 +354,13 @@ double SeededPlaneDialog::rmsColorRedFactor() const
 	return m_rmsColorRedFactorSpinBox->value();
 }
 
+SeedSphereColorMode SeededPlaneDialog::sphereColorMode() const
+{
+	// T27: row index order matches SeedSphereColorMode declaration order (see the combo box
+	// setup in the constructor and onSphereColorModeIndexChanged() below).
+	return m_sphereColorModeComboBox->currentIndex() == 1 ? SeedSphereColorMode::Uniform : SeedSphereColorMode::RmsQuality;
+}
+
 void SeededPlaneDialog::setLastUsedNormalDistance(double distance)
 {
 	m_lastUsedNormalDistanceLabel->setText(distance > 0.0
@@ -410,6 +430,13 @@ void SeededPlaneDialog::onRemoveSeedClicked()
 void SeededPlaneDialog::updateRemoveButtonState()
 {
 	m_removeSeedButton->setEnabled(m_seedTable->currentRow() >= 0);
+}
+
+void SeededPlaneDialog::onSphereColorModeIndexChanged(int index)
+{
+	// T27: only two rows exist today (see constructor); T28 appends further rows/modes here
+	// without needing to touch this index-to-enum mapping's shape for the first two.
+	emit sphereColorModeChanged(index == 1 ? SeedSphereColorMode::Uniform : SeedSphereColorMode::RmsQuality);
 }
 
 void SeededPlaneDialog::onSpaceShortcutActivated()
