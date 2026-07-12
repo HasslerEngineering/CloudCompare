@@ -498,11 +498,16 @@ private:
 	void updateUndoButtonState();
 	//! R11h: same idea as updateUndoButtonState(), for the Redo button/m_redoStack.
 	void updateRedoButtonState();
+public:
 	//! R10h/V26/R15-derived: before an entity is actually removed (by undo, supersede, edge
 	//! refresh, or any future caller), purges every plugin-visible holder that refers to that
 	//! entity or one of its descendants -- hide bookkeeping, current gesture state, and any
 	//! selection/highlight state the plugin can actively clear. MUST be called before EVERY
 	//! plugin-initiated entity removal; new holders introduced later must register here first.
+	//! B31: public (was private) -- since the plugin merge the invariant above is effectively
+	//! plugin-WIDE, and the one sanctioned external caller is the qSemiAutoReconPlugin wrapper,
+	//! which forwards SeededPlanePlugin's own pre-removal announcements here (coupling lives in
+	//! the wrapper only; this class itself stays source-agnostic). Unknown entities are a no-op.
 	struct TrackedStatePurgeResult
 	{
 		bool selectionCleared = false;
@@ -511,6 +516,8 @@ private:
 		bool gestureAborted = false;
 	};
 	TrackedStatePurgeResult purgeEntityFromTrackedState(unsigned entityUid, ccHObject* entity);
+
+private:
 	//! R11f/V32/B20: whether `entity` is still a live member of the DB tree (found under
 	//! `m_app->dbRootObject()` by pointer AND UniqueID) -- `m_anchorEntity` remains a raw
 	//! pointer with no lifetime tracking beyond `purgeEntityFromTrackedState()` (which only

@@ -20,6 +20,11 @@ qSemiAutoReconPlugin::qSemiAutoReconPlugin(QObject* parent)
 	, m_seededPlanesEverEmbedded(false)
 	, m_trimRelationsEverEmbedded(false)
 {
+	// B31: wired here in the constructor (both controllers exist from this point on, and the
+	// signal cannot fire before setMainAppInterface() anyway -- every emit site requires m_app).
+	// See onSeededPlaneEntityAboutToBeRemoved()'s doc comment for the coupling rationale.
+	connect(m_seededPlanes, &SeededPlanePlugin::entityAboutToBeRemovedFromDB,
+	        this, &qSemiAutoReconPlugin::onSeededPlaneEntityAboutToBeRemoved);
 }
 
 qSemiAutoReconPlugin::~qSemiAutoReconPlugin() = default;
@@ -140,6 +145,25 @@ void qSemiAutoReconPlugin::onLeavingSeededPlanesTab()
 void qSemiAutoReconPlugin::onLeavingTrimRelationsTab()
 {
 	m_planeRelations->abortActiveGestureForTabSwitch();
+}
+
+void qSemiAutoReconPlugin::onSeededPlaneEntityAboutToBeRemoved(ccHObject* entity)
+{
+	if (!entity || !m_planeRelations)
+	{
+		return;
+	}
+
+	// B31: purge per node (entity itself plus every descendant, depth-first). Although parts of
+	// purgeEntityFromTrackedState() are already descendant-aware (isSelfOrDescendantOf on anchors/
+	// hide bookkeeping), its selection cleanup is entity-exact -- a selected CHILD of the removed
+	// subtree would be missed by a root-only purge. Purging never removes children, so iterating
+	// while recursing is safe.
+	m_planeRelations->purgeEntityFromTrackedState(entity->getUniqueID(), entity);
+	for (unsigned i = 0; i < entity->getChildrenNumber(); ++i)
+	{
+		onSeededPlaneEntityAboutToBeRemoved(entity->getChild(i));
+	}
 }
 
 void qSemiAutoReconPlugin::onDialogAboutToClose()

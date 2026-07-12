@@ -1214,6 +1214,9 @@ void SeededPlanePlugin::clearPlaneResults()
 {
 	if (m_planeResultsRoot && m_app)
 	{
+		// B31: announce the removal BEFORE it happens (root only -- the receiver recurses,
+		// see the signal's doc comment) so the wrapper can purge cross-tab tracked state.
+		emit entityAboutToBeRemovedFromDB(m_planeResultsRoot);
 		m_app->removeFromDB(m_planeResultsRoot, true);
 	}
 
@@ -1232,6 +1235,8 @@ void SeededPlanePlugin::removePlaneResult(int seedId)
 
 	if (m_app)
 	{
+		// B31: see clearPlaneResults() -- same pre-removal announcement, single entity here.
+		emit entityAboutToBeRemovedFromDB(planeIt->second);
 		m_app->removeFromDB(planeIt->second, true);
 	}
 	m_planeEntitiesBySeed.erase(planeIt);
@@ -1252,6 +1257,8 @@ void SeededPlanePlugin::removeGroupPlaneResult(int groupId)
 
 	if (m_app)
 	{
+		// B31: see clearPlaneResults() -- same pre-removal announcement, single entity here.
+		emit entityAboutToBeRemovedFromDB(planeIt->second);
 		m_app->removeFromDB(planeIt->second, true);
 	}
 	m_planeEntitiesByGroup.erase(planeIt);

@@ -29,11 +29,13 @@ fort, dort war B29 der letzte):
   s. Abschnitt "B30 erledigt" unten.**
 - **B31 (aus E):** Ein Undo in Reiter 1 (waehrend/nach Seed Capture) hat eine Flaeche
   entfernt und die letzte Trimmung aus Reiter 2 rueckgaengig gemacht (kein Absturz).
-  **ANALYSIERT 2026-07-12 (P02-Session), STOPP vor Design-Entscheidung -- s. Abschnitt
-  "B31: Cross-Tab-Undo-Analyse" unten.** Bestaetigt: `SeededPlanePlugin::clearPlaneResults()`
-  (aufgerufen aus `undo()`/`clearSeeds()`/`removeSeed()`) entfernt Ergebnis-Entities OHNE
+  **ANALYSIERT + UMGESETZT 2026-07-12 (P02-Session; Option 1 nach Freigabe der
+  Planungsebene) -- s. Abschnitte "B31: Cross-Tab-Undo-Analyse" und "B31 umgesetzt" unten.**
+  Bestaetigt war: `SeededPlanePlugin::clearPlaneResults()` (aufgerufen aus
+  `undo()`/`clearSeeds()`/`removeSeed()`) entfernte Ergebnis-Entities OHNE
   `qPlaneRelations::purgeEntityFromTrackedState()`, mit echtem Use-after-free-Risiko
   (nicht nur kosmetisch). Ctrl+Z-Shortcut-Leck-Hypothese widerlegt (Code-Verifikation).
+  Fix: Signal `entityAboutToBeRemovedFromDB` + Wrapper-Weiterleitung an den Purge.
 - **B32 (aus C):** Eckpunkt-Marker erscheinen wieder auf bereits entfernten
   (Schnitt-)Linien, die die Ebene schneiden; Auto-Schnittkantenlinien stehen ueber die
   Flaechen hinaus. **Nutzerentscheidung:** Die Auto-Schnittlinien gehoeren komplett raus --
@@ -211,25 +213,85 @@ Controller direkt zu koppeln (entspricht der bestehenden Wrapper-Architektur). O
 das Speichersicherheitsproblem zwar auch, verschiebt aber eine neue Art von Aufraeum-Schuld
 (verwaiste DB-Eintraege) ins Produkt; Option 3 behebt das eigentliche Risiko gar nicht.
 
-### Manuelle Pruefung (B31) -- erst nach Umsetzung einer der Optionen relevant
+## B31 umgesetzt (2026-07-12, nach Freigabe durch die Planungsebene)
 
-1. Reiter 1: Wolke laden, Seed setzen, Fit -- OHNE "Keep Results" zu druecken.
-2. Reiter 2 oeffnen: die erzeugte Flaeche + eine zweite Flaeche/Wolke trimmen (Pick & Trim).
-3. Zurueck zu Reiter 1, Undo (Button) -- ggf. mehrfach.
-4. Erwartet (nach Fix): KEINE Wirkung auf Reiter-2-Ergebnisse (Trim-Facet bleibt bestehen,
-   Supersession-Zustand bleibt konsistent, keine Konsolen-Warnungen/Asserts). Reiter-2-Undo
-   (Ctrl+Z bei aktivem Reiter 2) funktioniert unveraendert.
-5. Gegenprobe aus M2-P3: Ctrl+Z bei aktivem Reiter 1/3 -> keine Wirkung auf Reiter-2-Zustand
-   (bereits vor diesem Fix erfuellt, s. H2-Widerlegung oben -- als Regressionscheck erneut
-   pruefen).
-6. Fehlschlag-Kriterium: Reiter-2-Trim-Facet verschwindet oder Supersession wird aufgehoben
-   nach einem reinen Reiter-1-Undo/Clear-Seeds-Vorgang; oder ein Crash/Assert beim naechsten
-   Reiter-2-Vorgang nach einem solchen Reiter-1-Undo (Hinweis auf den oben beschriebenen
-   Use-after-free-Pfad).
+**Entscheidung: Option 1 (Planungsebene 2026-07-12).** Begruendung der Planungsebene: Sie
+erzwingt nur die BESTEHENDE Invariante ("purgeEntityFromTrackedState() vor jeder
+plugin-initiierten Entity-Entfernung") auf Ebene des fusionierten Plugins, haelt beide
+Controller voneinander entkoppelt (Kopplung ausschliesslich im Wrapper, der ohnehin beide
+besitzt) und aendert kein Nutzerverhalten. Option 2 haette den Reiter-1-Undo eingeschraenkt,
+Option 3 ein bekanntes UAF-Risiko offen gelassen.
 
-**Build-Status dieser Session:** Kein Code geaendert (STOPP-Punkt, reine Analyse) --
-Build/Test/Install daher nicht erneut ausgefuehrt; letzter bekannter gruener Stand ist der aus
-der B30-Session (s. oben, 2026-07-12).
+**Umsetzung:**
+- **Signal (Sender, bleibt qPlaneRelations-unwissend):**
+  `SeededPlanePlugin::entityAboutToBeRemovedFromDB(ccHObject*)`
+  (`SeededPlanes/include/SeededPlanePlugin.h:75`, signals-Abschnitt mit Doku-Kommentar).
+  Emittiert unmittelbar VOR jedem plugin-initiierten `removeFromDB()`:
+  `clearPlaneResults()` (`SeededPlanePlugin.cpp:1219`, ganzer Results-Root),
+  `removePlaneResult()` (`:1239`, einzelnes Seed-Ergebnis),
+  `removeGroupPlaneResult()` (`:1261`, Gruppen-Ergebnis).
+- **Wahl der Rekursionsseite: Empfaenger.** Beim Teilbaum (`m_planeResultsRoot`) wird nur der
+  Wurzelknoten emittiert; der Wrapper-Slot rekursiert selbst ueber alle Nachfahren. Gruende
+  (im Signal-Doku-Kommentar festgehalten): (a) die drei Emit-Stellen bleiben Einzeiler statt
+  Schleifen-Duplikate, (b) `purgeEntityFromTrackedState()` ist zwar fuer Anchor-/
+  Hide-Buchfuehrung bereits descendant-aware (`isSelfOrDescendantOf`), die
+  Selektions-Bereinigung (`entity->isSelected()`) aber nur entity-genau -- der Empfaenger
+  muss also ohnehin je Knoten purgen.
+- **Wrapper (einziger Kopplungsort):** `qSemiAutoReconPlugin::onSeededPlaneEntityAboutToBeRemoved()`
+  (`include/qSemiAutoReconPlugin.h:63`, `src/qSemiAutoReconPlugin.cpp:150-167`) ruft
+  `m_planeRelations->purgeEntityFromTrackedState(uid, node)` fuer die Entity und rekursiv
+  jeden Nachfahren auf (Purge entfernt nie Kinder, Iteration waehrend Rekursion daher
+  sicher). Verbunden im Wrapper-Konstruktor (`qSemiAutoReconPlugin.cpp:23-27`; beide
+  Controller existieren dort, und das Signal kann vor `setMainAppInterface()` ohnehin nicht
+  feuern -- jede Emit-Stelle setzt `m_app` voraus).
+- **Sichtbarkeit:** `qPlaneRelations::purgeEntityFromTrackedState()` +
+  `TrackedStatePurgeResult` von private auf public verschoben
+  (`TrimRelations/include/qPlaneRelations.h:501-520`, minimal-invasive
+  `public:`/`private:`-Klammer an Ort und Stelle, mit B31-Kommentar: einziger sanktionierter
+  externer Aufrufer ist der Wrapper; qPlaneRelations bleibt quellenagnostisch, Purge auf
+  unbekannte Entities ist ein No-Op).
+- **Marker-Entities** (ccSphere/cc2DLabel via `SeedVisualizationManager`) bewusst NICHT
+  geroutet: nie planar-pickbar, kein Cross-Tab-Konsument kann Zustand auf ihnen halten
+  (im Signal-Doku-Kommentar dokumentiert).
+- **Keine Symmetrie-Erweiterung noetig** (TrimRelations -> SeededPlane): Reiter 1 trackt
+  keine fremden Entities -- `m_planeEntitiesBySeed`/`ByGroup`/`m_planeResultsRoot` halten
+  ausschliesslich selbst erzeugte Objekte, die Reiter 2 nie loescht (`supersedeSource()`
+  loescht nur eigene Trim-Facets, Originale werden nur versteckt).
+- **Inventur-Gegenpruefung:** Alle Loeschpfade (`undo()` via
+  `restoreVisualsFromSeedState()` :1392, `clearSeeds()` :1197, `removeSeed()` :1297/:1327 via
+  `removeGroupPlaneResult()`/`removePlaneResult()`, `setActiveCloud()` :256,
+  `finalizeAndClose()` :439, Re-Fit-Ersatz in `fitSeedUnit()` :1111/:1115) laufen
+  ausschliesslich ueber die drei instrumentierten Methoden; kein weiteres
+  `removeFromDB` in `SeededPlanePlugin.cpp`.
+
+**Build-Nachweis (2026-07-12, nach Umsetzung):** `cmake --build ... --config Release
+--parallel` gruen (nur die zwei vorbestehenden AutoMoc-Q_INTERFACES-Warnings, by design seit
+M1), `SeededPlanePluginTests.exe` 12/12 gruen, `qPlaneRelationsTests.exe` 58/58 gruen,
+`cmake --install` erfolgreich, Stale-DLL-Check ok (nur `qSemiAutoRecon.dll` frisch 20:06 +
+`QCORE_IO_PLUGIN.dll` im Install-Plugins-Verzeichnis).
+
+### Manuelle Pruefung (B31)
+
+1. **Kern-Repro (ohne Keep Results):** Reiter 1: Wolke laden, Seed setzen, Fit -- OHNE
+   "Keep Results". Reiter 2: diese Ebene + zweite Flaeche trimmen (Pick & Trim). Zurueck zu
+   Reiter 1: Undo (Button) bzw. alternativ Clear Seeds.
+   Erwartet: Reiter-2-Trim-Facet und Supersession-Zustand unberuehrt; KEIN Crash bei der
+   naechsten Reiter-2-Aktion (Pick & Trim oder Ctrl+Z-Undo). Hinweis: Die Quell-`ccPlane`
+   verschwindet dabei weiterhin aus der DB (sie gehoert Reiter 1 und war nicht gekeept --
+   beabsichtigtes Reiter-1-Verhalten); entscheidend ist, dass Reiter 2 davon sauber
+   entkoppelt bleibt.
+2. **Gegenprobe MIT Keep Results:** Wie 1., aber vor dem Reiter-2-Trim "Keep Results"
+   druecken. Erwartet: Verhalten wie bisher -- Reiter-1-Undo/Clear Seeds ruehrt die gekeepte
+   Flaeche und die Reiter-2-Ergebnisse gar nicht an.
+3. **Regressions-Smoke Reiter 1:** Seed setzen, fitten, Remove Seed (Tabellen-Button), Undo
+   -- alles funktioniert unveraendert (Marker/Ergebnis-Ebenen erscheinen/verschwinden wie
+   vor dem Fix).
+4. **Gegenprobe aus M2-P3:** Ctrl+Z bei aktivem Reiter 1/3 -> keine Wirkung auf
+   Reiter-2-Zustand (war schon vor dem Fix korrekt, s. H2-Widerlegung -- Regressionscheck).
+5. **Fehlschlag-Kriterien:** Reiter-2-Trim-Facet verschwindet/Supersession aufgehoben nach
+   reinem Reiter-1-Undo/Clear-Seeds (Schritt 1); Crash/Assert bei nachfolgender
+   Reiter-2-Aktion; ODER neues Fehlverhalten in Schritt 2/3 (Regression durch die
+   Signal-Weiterleitung).
 
 **Roadmap:** `docs/Roadmap.md` (von Johannes, 2026-07-11) definiert Serien S/X/G/Z/K und
 Phasen. Planungsstand 2026-07-12: Sonnet-5-Umsetzungsprompts in `docs/prompts/` (P01-P09,

@@ -53,6 +53,14 @@ private slots:
 	//! same dialogClosed()/aboutToCloseWhileActive() -> finalizeAndClose()/
 	//! onDialogClosingWhileActive() teardown chains the pre-merge plugins relied on, unmodified.
 	void onDialogAboutToClose();
+	//! B31: forwarded from SeededPlanePlugin::entityAboutToBeRemovedFromDB() -- purges the
+	//! announced entity AND (recursively) every descendant from qPlaneRelations' tracked state
+	//! (gesture anchors, hide bookkeeping, selection/highlight) BEFORE the actual removeFromDB()
+	//! happens. This is the ONE place the two tab controllers are coupled (via their owner);
+	//! SeededPlanePlugin stays qPlaneRelations-ignorant, qPlaneRelations stays source-agnostic.
+	//! Recursion lives here (receiver side) rather than at the three emit sites -- see the
+	//! signal's doc comment in SeededPlanePlugin.h. Purge on unknown entities is a no-op.
+	void onSeededPlaneEntityAboutToBeRemoved(ccHObject* entity);
 
 private:
 	void ensureDialog();

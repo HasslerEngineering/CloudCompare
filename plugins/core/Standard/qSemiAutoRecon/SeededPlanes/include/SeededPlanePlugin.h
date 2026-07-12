@@ -61,6 +61,19 @@ public:
 	//! dialog). No-op if no capture is in progress.
 	void abortActiveGestureForTabSwitch();
 
+signals:
+	//! B31: emitted immediately BEFORE this controller removes `entity` from the DB
+	//! (clearPlaneResults()/removePlaneResult()/removeGroupPlaneResult() -- i.e. every
+	//! plugin-initiated `removeFromDB()` on a fit-result entity, reached via undo(),
+	//! clearSeeds(), removeSeed() and re-fit replacement). For a subtree removal
+	//! (m_planeResultsRoot) only the ROOT node is emitted -- recursing over descendants is
+	//! deliberately the RECEIVER's job (qSemiAutoReconPlugin), so the three emit sites here
+	//! stay one-liners and this class stays ignorant of what the receiver tracks per node.
+	//! Seed MARKER removals (ccSphere/cc2DLabel via SeedVisualizationManager) are deliberately
+	//! NOT routed through this signal: markers are never planar-pickable, so no cross-tab
+	//! consumer can hold state on them (B31 analysis, docs/session-handoff.md).
+	void entityAboutToBeRemovedFromDB(ccHObject* entity);
+
 private:
 	void ensureDialog();
 	void setActiveCloud(ccPointCloud* cloud);
