@@ -257,6 +257,21 @@ void SeededPlanePlugin::setActiveCloud(ccPointCloud* cloud)
 
 	if (m_selectedCloud)
 	{
+		// B28: after a project load, a previously kept results root can already be sitting as a
+		// direct child of the newly selected cloud (re-attached under a fresh runtime UID -- see
+		// AGENTS.md V82). Adopt it instead of silently letting the next fit create a duplicate.
+		// m_planeEntitiesBySeed/ByGroup are intentionally left empty: the adopted root's existing
+		// planes have no seed to associate with here (seeds are not persisted/reloaded), so they
+		// stay untracked "kept" results exactly like a fresh keepResults() would leave them --
+		// only NEW fits populate those maps, same as the fresh-project path below.
+		m_planeResultsRoot = findExistingResultsRoot(m_selectedCloud);
+		if (m_planeResultsRoot)
+		{
+			ccLog::Print(QString("[SeededPlanePlugin] Adopted existing results root '%1' under '%2'.")
+				.arg(m_planeResultsRoot->getName())
+				.arg(m_selectedCloud->getName()));
+		}
+
 		ccLog::Print(QString("[SeededPlanePlugin] Active cloud set to '%1'.").arg(m_selectedCloud->getName()));
 	}
 
@@ -1592,6 +1607,28 @@ void SeededPlanePlugin::applyResultsRootMetadata(ccHObject* root, bool kept /*= 
 	}
 
 	root->setMetaData(metadata, true);
+}
+
+ccHObject* SeededPlanePlugin::findExistingResultsRoot(ccPointCloud* cloud) const
+{
+	if (!cloud)
+	{
+		return nullptr;
+	}
+
+	// B28: scoped to DIRECT children only -- a results root is always attached directly under
+	// its source cloud (see the two creation sites, ~:1139/1533), never nested deeper. Adopting
+	// the first match keeps this a cheap, unambiguous O(children) scan instead of a DB-wide walk.
+	for (unsigned i = 0; i < cloud->getChildrenNumber(); ++i)
+	{
+		ccHObject* child = cloud->getChild(i);
+		if (child && child->getMetaData(kMetaCollectionType).toString() == QStringLiteral("SeededPlaneResults"))
+		{
+			return child;
+		}
+	}
+
+	return nullptr;
 }
 
 void SeededPlanePlugin::applyPlaneMetadata(ccPlane* planeEntity, const SeedRegion& seed, const FittedPlane& plane) const

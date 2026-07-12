@@ -1261,11 +1261,109 @@ Vorher: installierte qCC-Instanz mit diesem Stand starten (frisch installiert 20
    Lauf ueberleben), Corner-Punkte konsistent zum Kantenbestand. Fehlschlag = verwaiste
    Entities im DB-Tree oder Crash.
 
+## B28 erledigt (2026-07-13, P05-Session): doppelter Results-Root nach Projekt-Laden
+
+**Ist-Mechanik (Ursache):** `SeededPlanePlugin::setActiveCloud(cloud)`
+(`SeededPlanePlugin.cpp:237-283`) wird bei JEDER Aktivierung des Dialogs aufgerufen
+(`activateForEmbedding()` :184), auch dann, wenn die selektierte Wolke bereits einen
+zuvor gekeepten Results-Root als direktes Kind traegt (Projekt-Laden-Fall). Die Methode
+setzte `m_planeResultsRoot` ueber `clearPlaneResults()` (:256) bedingungslos auf `nullptr`,
+ohne zu pruefen, ob unter `cloud` schon ein Root haengt. Die beiden Fit-Stellen
+(`fitSeedUnit()` :1135-1141, `refitAllSeeds()`-Pfad :1529-1534) legen bei
+`if (!m_planeResultsRoot)` daraufhin IMMER einen neuen `ccHObject("SeededPlane Results")`
+an -- der geladene, jetzt "verwaiste" Root bleibt als zweiter, plugin-unbekannter Knoten im
+DB-Tree stehen. Grund, warum die Wiedererkennung ueberhaupt fehlschlaegt: V82
+(`ccObject::fromFile()` vergibt neue Runtime-UIDs, `libs/qCC_db/src/ccObject.cpp`) -- selbst
+wenn der Code eine alte UID/einen alten Zeiger gemerkt haette, waere der Vergleich nach dem
+Laden nutzlos.
+
+**Fix:** neue Methode `SeededPlanePlugin::findExistingResultsRoot(ccPointCloud* cloud)`
+(`SeededPlanePlugin.cpp` nach `applyResultsRootMetadata()`, Header-Deklaration
+`SeededPlanePlugin.h`). Scannt NUR die direkten Kinder von `cloud` (kein DB-weiter Scan --
+ein Results-Root haengt laut den beiden Erzeugungsstellen immer direkt unter seiner
+Quellwolke, nie tiefer verschachtelt) nach dem bereits vorhandenen, .bin-persistenten
+Metadaten-Marker `kMetaCollectionType == "SeededPlaneResults"` (von
+`applyResultsRootMetadata()` seit T15 ohnehin geschrieben -- kein neuer Key noetig).
+`setActiveCloud()` ruft die Methode direkt nach `clearPlaneResults()` auf und adoptiert den
+ersten Treffer in `m_planeResultsRoot`, statt threre auf `nullptr` zu belassen; die
+Fit-Stellen greifen dank des bestehenden `if (!m_planeResultsRoot)`-Gates unveraendert
+weiter neue Ergebnisse in den adoptierten Root ein. `m_planeEntitiesBySeed`/`ByGroup` bleiben
+beim Adoptieren bewusst leer (die Seeds selbst werden nicht persistiert/neu geladen -- die
+adoptierten Planes sind daher exakt so "untracked kept" wie nach einem frischen
+`keepResults()`-Aufruf; nur neue Fits ab diesem Punkt populieren die Maps).
+
+**Randfaelle (dokumentiert, laut P05 nur dokumentieren):**
+- **Mehrere geladene Projekte mit je einem Results-Root unter derselben Wolke:** adoptiert
+  wird der ERSTE Treffer in Kind-Reihenfolge (`getChild(0..n)`), alle weiteren bleiben
+  unangetastet im Baum stehen (kein automatisches Zusammenfuehren/Loeschen). Deckt sich mit
+  dem in P05 vorgegebenen Verhalten.
+- **Root vom Nutzer umbenannt/verschoben:** Umbenennen ist unschaedlich (Erkennung laeuft
+  ausschliesslich ueber Metadaten, nicht den Namen). Verschieben aus der Quellwolke heraus
+  (neuer Elternknoten) macht den Root fuer `findExistingResultsRoot()` unsichtbar (Scan ist
+  bewusst auf direkte Kinder beschraenkt) -- Konsequenz: das Plugin legt beim naechsten Fit
+  einen NEUEN Root unter der Wolke an; der verschobene Alt-Root bleibt unangetastet stehen
+  (kein Duplikat-Risiko fuer die Wolke selbst, aber zwei "SeededPlane Results"-Baeume im
+  Projekt -- akzeptiert, kein UI-Vorgang dafuer vorgesehen).
+- **Root vor dem naechsten Fit vom Nutzer geloescht:** kein neuer Schutz eingefuehrt (laut
+  Auftrag nicht zu loesen, nur nicht zu verschlimmern -- Statusanalyse 2.2 bestaetigt: es
+  gibt strukturell KEINEN Hook auf externe/qCC-seitige Loeschungen fuer Reiter 1, weder vor
+  noch nach diesem Fix). `m_planeResultsRoot` haelt nach der Adoption denselben rohen
+  `ccHObject*` wie nach einem plugin-eigenen `new`/`keepResults()`-Zyklus -- identische
+  Lifetime-Disziplin, kein neues Risiko. Der geloeschte Zeiger wird beim naechsten Fit nicht
+  dereferenziert, BEVOR ein neuer Root angelegt wird: `if (!m_planeResultsRoot)` greift nur,
+  wenn das Feld tatsaechlich `nullptr` ist -- nach einer externen Loeschung waere es weiterhin
+  ein (jetzt dangling) Nicht-Null-Zeiger. Das ist derselbe vorbestehende Zustand wie bei
+  `m_captureWindow`/`m_selectedCloud` (Statusanalyse 2.2), keine Regression durch diesen Fix.
+  Praktisch bleibt der akzeptierte Fallback aus dem gespeicherten Feedback gueltig: Geste
+  abbrechen/Dialog neu oeffnen (setzt `m_selectedCloud` erneut, `findExistingResultsRoot()`
+  liefert dann korrekt `nullptr`, da der geloeschte Knoten kein Kind mehr ist -- kein Crash,
+  neuer Root entsteht wie beim Gegenprobe-Fall).
+
+**Reiter-2-Befund (nur Doku, kein Mitfixen):** `qPlaneRelations` hat diese Fehlerklasse
+NICHT. `qPlaneRelations::findExistingResultsRoot(ccHObject* parent)`
+(`qPlaneRelations.cpp:1680-1697`) existiert bereits, exakt nach demselben Muster
+(Metadaten-Marker `kMetaCollectionType == "RelationResults"`, Scan der direkten Kinder von
+`commonParent`) und wird bei jeder Trim-/Corner-/Edge-Operation aufgerufen, BEVOR ein neuer
+Root angelegt wird (Aufrufstellen u. a. `qPlaneRelations.cpp:970, 2304, 2897, 4232, 4660`).
+Reiter 2 loest die V82-Konsequenz also bereits korrekt -- B28 war ausschliesslich ein Reiter-
+1-Luecke (die Adoptionslogik fehlte nur in `SeededPlanePlugin::setActiveCloud()`, nicht als
+Konzept im Projekt).
+
+**Build/Test/Install:** `cmake --build ... --parallel` gruen (kein Fehler,
+`qSemiAutoRecon.dll` neu verlinkt). `SeededPlanePluginTests`: 12/12 gruen.
+`qPlaneRelationsTests`: 58/58 gruen (unveraendert, keine Regression). `cmake --install`
+gruen. Stale-DLL-Check: `CloudCompare-install/CloudCompare/plugins/` enthaelt weiterhin nur
+`qSemiAutoRecon.dll`. Kein neuer Unit-Test ergaenzt: `findExistingResultsRoot()` ist reine
+`ccHObject`-Kind-Traversierung (qCC_db-gebunden, kein CC-freier Logik-Kern wie
+`PlaneFitter`/`RegionGrower`) -- exakt dieselbe Begruendung, mit der das bereits bestehende
+Pendant `qPlaneRelations::findExistingResultsRoot()` ebenfalls keinen dedizierten Unit-Test
+hat.
+
+### Manuelle Pruefung (B28)
+
+Vorher: installierte qCC-Instanz mit diesem Stand starten (frisch installiert 2026-07-13).
+
+1. Reiter 1: Seeds setzen, fitten, Keep Results. Projekt als .bin speichern.
+2. qCC neu starten, Projekt laden, Plugin oeffnen (Wolke selektieren, Tab aktivieren), neuen
+   Seed setzen, fitten, Keep Results.
+3. Erwartet: GENAU EIN "SeededPlane Results (kept #N)"-Knoten unter der Wolke im DB-Tree;
+   die neuen Ergebnisse liegen als zusaetzliche Kinder darin, kein zweiter
+   "SeededPlane Results"-Knoten irgendwo im Baum. Konsole zeigt beim Oeffnen die Zeile
+   "Adopted existing results root '...' under '...'.". Fehlschlag = zwei Results-Roots unter
+   derselben Wolke, oder die Log-Zeile fehlt trotz vorhandenem Alt-Root.
+4. Gegenprobe: frisches Projekt ohne geladenen Root, Seed fitten. Erwartet: Root wird wie
+   bisher neu angelegt (keine "Adopted..."-Zeile, da kein Alt-Root existiert). Fehlschlag =
+   kein Root entsteht oder eine falsche Adoptions-Meldung erscheint.
+5. Randfall: nach Schritt 2 (adoptierter Root vorhanden) den Results-Root manuell im DB-Tree
+   loeschen, DANACH einen weiteren Seed fitten. Erwartet: ein NEUER Root entsteht (Name
+   wieder "SeededPlane Results", nicht "(kept #N)"), kein Absturz. Fehlschlag = Crash oder
+   Zugriffsverletzung beim Fit nach der manuellen Loeschung.
+
 ## Naechster Schritt
 
-**R18 ist umgesetzt (Option a) -- die manuelle Pruefliste "Manuelle Pruefung (R18)" oben ist
-der naechste Nutzer-Schritt.** Danach gemaess `docs/prompts/README.md`: P05 (B28), P06 (T27),
-P07-P09 (E1a-c).
+**B28 ist umgesetzt -- die manuelle Pruefliste "Manuelle Pruefung (B28)" oben ist der
+naechste Nutzer-Schritt.** Danach gemaess `docs/prompts/README.md`: P06 (T27), P07-P09
+(E1a-c).
 
 **STOPP wie im Auftrag verlangt.** V70-Befund oben geliefert; Planungsebene (Johannes) entscheidet
 den Zuschnitt, bevor die "Umsetzung (Default-Zuschnitt)"-Schritte 1-5 aus dem E1-Auftrag beginnen.

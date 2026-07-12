@@ -136,6 +136,19 @@ private:
 	void applyResultsRootMetadata(ccHObject* root, bool kept = false, int keptIndex = 0) const;
 	void applyPlaneMetadata(ccPlane* planeEntity, const SeedRegion& seed, const FittedPlane& plane) const;
 	ccPlane* createPlaneEntity(const SeedRegion& seed, const FittedPlane& plane) const;
+	//! B28: after a .bin load, ccObject::fromFile() assigns brand-new runtime UniqueIDs (the
+	//! saved UID only survives in an internal old->new remap table, see AGENTS.md V82) -- any
+	//! previously kept "SeededPlane Results" root reachable as a direct child of `cloud` can
+	//! therefore NOT be re-found by pointer or UID. Recognition instead uses the persistent
+	//! kMetaCollectionType=="SeededPlaneResults" metadata marker (survives the roundtrip via
+	//! QVariantMap serialization, already written by applyResultsRootMetadata()). Scoped to
+	//! DIRECT children of `cloud` only (mirrors the sole attachment point used when a root is
+	//! first created, SeededPlanePlugin.cpp ~:1139/1533) -- deliberately narrower than
+	//! qPlaneRelations::collectObstructingClouds()'s whole-DB scan, so this can never adopt an
+	//! unrelated scene's results root. Returns the FIRST match (see session-handoff.md B28 for
+	//! the multi-root edge case), or nullptr if none exists (caller falls back to creating a
+	//! new root, unchanged behavior).
+	ccHObject* findExistingResultsRoot(ccPointCloud* cloud) const;
 
 private:
 	QAction* m_action;
