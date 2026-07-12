@@ -302,6 +302,20 @@ da `ccOctree : public QObject, public CCCoreLib::DgmOctree`), ohne dass RegionGr
 - Für mehrere Schlüssel in einem Rutsch ist `setMetaData(QVariantMap, true)` der richtige
   Weg: existierende Schlüssel werden überschrieben, andere bleiben unangetastet.
 
+### Tab-Embedding-Fakt (aus B31/P02, 2026-07-12)
+
+- `SeededPlaneDialog`/`PlaneRelationsDialog` sind als `QDialog(parent, Qt::Tool)` konstruiert,
+  werden aber NIE top-level `show()`n -- `qSemiAutoReconPlugin::doAction()` haengt sie per
+  `QTabWidget::insertTab()` in die aeussere `SemiAutoReconDialog` ein. Sobald ein Widget so
+  reparentiert wird, verwirft Qt dessen `Qt::Window`/`Qt::Tool`-Flags (die
+  flag-lose `setParent(QWidget*)`-Ueberladung, die `QStackedLayout`/`QTabWidget` intern nutzt);
+  `isVisible()` folgt danach zuverlaessig den normalen Tab-Seiten-Regeln (nicht-aktive Tab-Seite
+  = `false`), auch schon vor dem ersten `show()` der aeusseren Dialoghuelle. Ein
+  `isVisible()`-Guard fuer ein Ctrl+Z-`QShortcut(..., Qt::ApplicationShortcut)` auf so einem
+  eingebetteten Dialog ist also robust -- solange niemand nachtraeglich `setParent()`/
+  `setWindowFlags()`/`exec()`/`open()` auf der eingebetteten Instanz aufruft (keiner dieser
+  Aufrufe kommt im Plugin-Code vor, Stand B31).
+
 ### Delete-/Lifetime-Fakt für qPlaneRelations (aus R15, 2026-07-07)
 
 - `qPlaneRelations::purgeEntityFromTrackedState(...)` ist die **verbindliche zentrale

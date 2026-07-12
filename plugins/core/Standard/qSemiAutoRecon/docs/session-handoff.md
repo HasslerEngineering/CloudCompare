@@ -29,11 +29,11 @@ fort, dort war B29 der letzte):
   s. Abschnitt "B30 erledigt" unten.**
 - **B31 (aus E):** Ein Undo in Reiter 1 (waehrend/nach Seed Capture) hat eine Flaeche
   entfernt und die letzte Trimmung aus Reiter 2 rueckgaengig gemacht (kein Absturz).
-  Heisse Spur: `SeededPlanePlugin::undo()` entfernt Ergebnis-Entities OHNE
-  `qPlaneRelations::purgeEntityFromTrackedState()` -- die verbindliche Lifetime-Invariante
-  (AGENTS.md "Delete-/Lifetime-Fakt") gilt seit dem Merge controller-uebergreifend, ist
-  aber nur innerhalb von Reiter 2 verdrahtet. Alternativ-Hypothese: Ctrl+Z-Shortcut-Leck
-  trotz `isVisible()`-Guard. -> Untersuchungs-+Fix-Task, Prompt P02.
+  **ANALYSIERT 2026-07-12 (P02-Session), STOPP vor Design-Entscheidung -- s. Abschnitt
+  "B31: Cross-Tab-Undo-Analyse" unten.** Bestaetigt: `SeededPlanePlugin::clearPlaneResults()`
+  (aufgerufen aus `undo()`/`clearSeeds()`/`removeSeed()`) entfernt Ergebnis-Entities OHNE
+  `qPlaneRelations::purgeEntityFromTrackedState()`, mit echtem Use-after-free-Risiko
+  (nicht nur kosmetisch). Ctrl+Z-Shortcut-Leck-Hypothese widerlegt (Code-Verifikation).
 - **B32 (aus C):** Eckpunkt-Marker erscheinen wieder auf bereits entfernten
   (Schnitt-)Linien, die die Ebene schneiden; Auto-Schnittkantenlinien stehen ueber die
   Flaechen hinaus. **Nutzerentscheidung:** Die Auto-Schnittlinien gehoeren komplett raus --
@@ -98,6 +98,138 @@ keine stale Alt-DLLs).
    Tab-Wechsel-Meldung, weder Konsole noch Statuszeile; Capture endet).
 6. Fehlschlag-Kriterien: keine Konsolen-Zeile bei Schritt 3 ODER leere/alte Statuszeile bei
    Schritt 4 ODER Tab-Wechsel-Meldung im ESC-Pfad (Schritt 5).
+
+## B31: Cross-Tab-Undo-Analyse (2026-07-12, P02-Session) -- STOPP vor Design-Entscheidung
+
+**Ergebnis der Code-Verifikation: H1 bestaetigt, H2 widerlegt.**
+
+**H2 (Ctrl+Z-Shortcut-Leck) widerlegt:**
+- `SeededPlaneDialog` hat KEINEN Ctrl+Z-`QShortcut` -- nur `Qt::Key_Space`
+  (`SeededPlaneDialog.cpp:56`, `m_captureToggleShortcut`) und den Undo-BUTTON
+  (`SeededPlaneDialog.cpp:212`). Stand der urspruenglichen Verdachtsformulierung damit
+  verifiziert.
+- `PlaneRelationsDialog::onUndoShortcutActivated()` (`PlaneRelationsDialog.cpp:348-365`)
+  hat bereits einen korrekten `isVisible()`-Guard.
+- Beide `PlaneRelationsDialog`/`SeededPlaneDialog` sind als `QDialog(parent, Qt::Tool)`
+  konstruiert, werden aber NIE top-level `show()`n -- `qSemiAutoReconPlugin::doAction()`
+  (`qSemiAutoReconPlugin.cpp:94-106`) haengt sie stattdessen per
+  `QTabWidget::insertTab()` in die aeussere `SemiAutoReconDialog` ein
+  (`SemiAutoReconDialog.cpp:73`, `:94`). Kein Aufruf von `setParent()`/`setWindowFlags()`/
+  `exec()`/`open()` auf den eingebetteten Dialogen irgendwo im Plugin-Code (grep-verifiziert)
+  -- ihre `Qt::Tool`-Flags werden beim `insertTab()`-Reparenting verworfen, `isVisible()`
+  folgt danach den normalen Tab-Seiten-Regeln (nicht-aktive Tab-Seite = `false`, auch vor dem
+  ersten `show()` der aeusseren Dialoghuelle). Kein Fenster, in dem der Guard umgangen wird.
+  Die Undo-Buttons/Shortcuts von Reiter 1 und Reiter 2 sind zudem physisch getrennte Qt-Objekte
+  mit getrennter Signal-Verdrahtung (`SeededPlaneDialog::undoRequested` ->
+  `SeededPlanePlugin::undo`, `PlaneRelationsDialog::undoRequested` ->
+  `qPlaneRelations::onUndoRequested`, `SeededPlanePlugin.cpp:230` bzw.
+  `qPlaneRelations.cpp:884`) -- keine Kreuzverbindung moeglich.
+
+**H1 (struktureller Merge-Effekt) bestaetigt, mit einer Korrektur der im Prompt vermuteten
+Ablauf-Reihenfolge:**
+- `SeededPlanePlugin::clearPlaneResults()` (`SeededPlanePlugin.cpp:1213-1223`) ruft
+  unbedingt `m_app->removeFromDB(m_planeResultsRoot, true)` (autoDelete) auf jedes NICHT
+  gekeepte SeededPlane-Ergebnis (`ccPlane`) -- ohne jemals
+  `qPlaneRelations::purgeEntityFromTrackedState()` zu durchlaufen. Aufgerufen aus:
+  `undo()` -> `restoreVisualsFromSeedState()` -> `clearPlaneResults()`
+  (`SeededPlanePlugin.cpp:1381-1385`), direkt aus `clearSeeds()` (:1197) sowie indirekt aus
+  `removeSeed()` ueber `removePlaneResult()`/`removeGroupPlaneResult()` (:1225-1263, dort
+  einzelne Kind-Entities statt des ganzen Root, gleiches Problem).
+- **Wichtig: Der Effekt tritt GERADE OHNE "Keep Results" auf, nicht danach.** Nach
+  `keepResults()` (:1329-1350) wird `m_planeResultsRoot` auf `nullptr` gesetzt und die
+  Kind-Map geleert -- ein spaeteres `undo()`/`clearSeeds()` hat dann gar keinen eigenen Root
+  mehr zu loeschen und kann das gekeepte Ergebnis nicht mehr treffen. Der tatsaechliche Repro-
+  Ablauf ist daher:
+  1. Reiter 1: Seed setzen, Fit (erzeugt `ccPlane` unter `m_planeResultsRoot`,
+     `SeededPlanePlugin.cpp:1522-1535`) -- OHNE "Keep Results" zu druecken.
+  2. Reiter 2: dieselbe `ccPlane` als Pick&Trim-Quelle verwenden. Da es ein `ccPlane` ist
+     (kein `CC_TYPES::FACET` mit `TrimSourceUniqueID`), nimmt `supersedeSource()`
+     (`qPlaneRelations.cpp:1215-1277`) den "Original"-Zweig: die Flaeche wird nur versteckt
+     (`setVisible(false)` + Metadata `PlaneRelations.Superseded=true`), NIE geloescht --
+     bleibt als lebendes DB-Objekt unter `m_planeResultsRoot` haengen. Der neue Trim-Facet
+     traegt sie in seiner `PlaneRelations.TrimSourceChain`-Lineage.
+  3. Zurueck zu Reiter 1, Undo (oder Clear Seeds). `clearPlaneResults()` loescht
+     `m_planeResultsRoot` samt der jetzt versteckten, aber weiterhin lebenden `ccPlane` --
+     physisch aus der DB entfernt, OHNE `purgeEntityFromTrackedState()`. Der Trim-Facet aus
+     Reiter 2 verliert seine Quelle; dem Nutzer erscheint das wie "eine Flaeche entfernt und
+     die Trimmung rueckgaengig gemacht".
+- **Risiko ist NICHT auf den UI-Effekt begrenzt:** `purgeEntityFromTrackedState()`
+  (`qPlaneRelations.cpp:1864ff`) raeumt genau die rohzeiger-/UID-gestuetzten Zustaende auf,
+  die diesen Loeschpfad umgeht -- `m_anchorEntity`/`m_hasAnchor` (aktive Pick&Trim-Geste),
+  `m_cornerAnchors` (Close-Corner-Slots), `m_hiddenPlanesPreviousVisibility`/
+  `m_hiddenCloudsPreviousVisibility`, Selektion/Highlight. Ohne den Purge bleiben diese auf
+  eine per `removeFromDB(..., true)` bereits `delete`te Adresse zeigen -- dieselbe
+  Fehlerklasse Use-after-free wie B20/B27 (AGENTS.md "Delete-/Lifetime-Fakt"), nicht nur ein
+  kosmetischer Cross-Tab-Effekt. Dass die Abnahme "kein Absturz" berichtete, ist reines
+  Zufalls-/Timing-Ergebnis (kein aktiver Anchor zum Zeitpunkt des Tests), kein Beleg gegen
+  das Risiko.
+- **Zusatz-Check (P02 Punkt 4):** `clearSeeds()` und `removeSeed()`/
+  `removeGroupPlaneResult()` haben identisch das Problem -- alle drei Pfade loeschen
+  SeededPlane-`ccPlane`-Ergebnis-Entities aus der DB, ohne `qPlaneRelations` je zu
+  benachrichtigen.
+
+**Warum kein rein lokaler Fix in `SeededPlanePlugin::undo()` (P02-Ausnahme greift nicht):**
+Der Bug ist kein fehlerhafter lokaler Snapshot/Restore-Zustand (der Undo-Stack tut exakt,
+was er soll: den eigenen `SeedManager`-Zustand wiederherstellen); das Problem ist
+struktureller Natur -- `SeededPlanePlugin` hat schlicht keine Kenntnis von
+`qPlaneRelations`' getrackten Rohzeigern/Metadaten und kann daher nicht selbst entscheiden,
+ob eine seiner Entities anderswo in Gebrauch ist. Das erfordert die im Prompt skizzierte
+neue, kleine Querverbindung -- eine Design-Entscheidung, kein lokaler Bugfix.
+
+**STOPP-Punkt gemaess P02. Optionen:**
+
+1. **Wrapper-Weiterleitung (Kandidat aus P02):** `qSemiAutoReconPlugin` reicht jede
+   Entity-Entfernung, die `SeededPlanePlugin` durchfuehrt (`clearPlaneResults()`,
+   `removePlaneResult()`, `removeGroupPlaneResult()`), an
+   `m_planeRelations->purgeEntityFromTrackedState()` weiter, BEVOR die eigentliche
+   `removeFromDB()` erfolgt. Erfordert: (a) ein neues Signal/einen Callback von
+   `SeededPlanePlugin` Richtung Wrapper vor jedem Entity-Entfernen (z. B.
+   `entityAboutToBeRemoved(unsigned uid, ccHObject* entity)`), (b) `qPlaneRelations::
+   purgeEntityFromTrackedState()` von `private`/aktuellem Zugriffslevel auf einen vom
+   Wrapper aufrufbaren Level (bereits so genutzt, `qSemiAutoReconPlugin` kennt
+   `m_planeRelations` schon als Objekt). Kopplung bleibt auf den Wrapper beschraenkt, beide
+   Controller bleiben direkt voneinander entkoppelt -- entspricht der bestehenden
+   Architekturregel (AGENTS.md "Kopplung nur im Wrapper"). Sauberste Loesung, aber echter
+   Implementierungsaufwand (neuer Signalpfad, Testabdeckung fuer beide Richtungen).
+2. **SeededPlane-Undo loescht gekeepte/fremdgenutzte Ergebnisse gar nicht mehr:** Anstatt
+   Entities zu loeschen, die potenziell anderswo referenziert sind, koennte
+   `SeededPlanePlugin` grundsaetzlich nur noch verstecken/entkoppeln statt zu loeschen (oder
+   Loeschung nur zulassen, wenn kein `PlaneRelations.Superseded`-Metadatum gesetzt ist --
+   womit `SeededPlanePlugin` uebrigens indirekt doch von `qPlaneRelations`-Metadaten-
+   Konventionen wissen muesste, also auch keine echte Entkopplung). Vermeidet das
+   Use-after-free-Risiko strukturell, aendert aber sichtbares Verhalten (Undo/Clear Seeds
+   raeumt dann nicht mehr vollstaendig auf -- verwaiste, versteckte Flaechen sammeln sich in
+   der DB an, bis der Nutzer sie manuell entfernt).
+3. **Dokumentierte Einschraenkung ohne Codefix:** Nutzer-Workflow-Regel dokumentieren
+   ("Keep Results druecken, BEVOR eine Flaeche in Reiter 2 verwendet wird") und im UI/Handoff
+   festhalten. Kein Code-Risiko behoben (Use-after-free-Potenzial bleibt live liegen), nur
+   das haeufigste Ausloese-Szenario entschaerft, sofern Nutzer die Regel befolgen.
+
+**Empfehlung:** Option 1 (Wrapper-Weiterleitung). Sie behebt sowohl den kosmetischen
+Cross-Tab-Effekt als auch das zugrunde liegende Use-after-free-Risiko, ohne die beiden
+Controller direkt zu koppeln (entspricht der bestehenden Wrapper-Architektur). Option 2 loest
+das Speichersicherheitsproblem zwar auch, verschiebt aber eine neue Art von Aufraeum-Schuld
+(verwaiste DB-Eintraege) ins Produkt; Option 3 behebt das eigentliche Risiko gar nicht.
+
+### Manuelle Pruefung (B31) -- erst nach Umsetzung einer der Optionen relevant
+
+1. Reiter 1: Wolke laden, Seed setzen, Fit -- OHNE "Keep Results" zu druecken.
+2. Reiter 2 oeffnen: die erzeugte Flaeche + eine zweite Flaeche/Wolke trimmen (Pick & Trim).
+3. Zurueck zu Reiter 1, Undo (Button) -- ggf. mehrfach.
+4. Erwartet (nach Fix): KEINE Wirkung auf Reiter-2-Ergebnisse (Trim-Facet bleibt bestehen,
+   Supersession-Zustand bleibt konsistent, keine Konsolen-Warnungen/Asserts). Reiter-2-Undo
+   (Ctrl+Z bei aktivem Reiter 2) funktioniert unveraendert.
+5. Gegenprobe aus M2-P3: Ctrl+Z bei aktivem Reiter 1/3 -> keine Wirkung auf Reiter-2-Zustand
+   (bereits vor diesem Fix erfuellt, s. H2-Widerlegung oben -- als Regressionscheck erneut
+   pruefen).
+6. Fehlschlag-Kriterium: Reiter-2-Trim-Facet verschwindet oder Supersession wird aufgehoben
+   nach einem reinen Reiter-1-Undo/Clear-Seeds-Vorgang; oder ein Crash/Assert beim naechsten
+   Reiter-2-Vorgang nach einem solchen Reiter-1-Undo (Hinweis auf den oben beschriebenen
+   Use-after-free-Pfad).
+
+**Build-Status dieser Session:** Kein Code geaendert (STOPP-Punkt, reine Analyse) --
+Build/Test/Install daher nicht erneut ausgefuehrt; letzter bekannter gruener Stand ist der aus
+der B30-Session (s. oben, 2026-07-12).
 
 **Roadmap:** `docs/Roadmap.md` (von Johannes, 2026-07-11) definiert Serien S/X/G/Z/K und
 Phasen. Planungsstand 2026-07-12: Sonnet-5-Umsetzungsprompts in `docs/prompts/` (P01-P09,
