@@ -1,23 +1,5 @@
 # Session-Handoff: qSemiAutoRecon (kompakt)
 
-## PAUSE-MARKER (2026-07-12, ~20:45 — Orchestrierung auf Nutzerwunsch pausiert, Token-Limit)
-
-**R18-Umsetzung (Option a) ist WIP, unterbrochen mitten in der Implementierung.** Stand des
-WIP-Commits: Szene-/Export-Umbau in `TrimRelations/qPlaneRelations.h/.cpp` begonnen
-(~190 Zeilen Diff), NICHT gebaut, NICHT getestet — der Umsetzungs-Agent war zuletzt bei
-einem Null-Safety-Check fuer `findInteractiveGroup(nullptr)` (der Export-Pfad kann jetzt
-`root == nullptr` liefern). Freigegebene Entscheidung: Option (a) — keine Auto-Kanten-/
-Corner-Entities mehr in der Szene, DXF-Export berechnet EDGES/CORNERS zum Exportzeitpunkt
-live aus der RelationEngine, Close-Corner-Punkte bleiben als Gesten-Ergebnis (Details:
-R18-Abschnitt unten, Analyse-Commit `4957fa53`).
-
-**Wiedereinstieg:** Umsetzungs-Session mit dem R18-Abschnitt dieses Handoffs + dem WIP-Diff
-dieses Commits fortsetzen (Option-a-Freigabepunkte: Szene-Teil, Close-Corner-Provenienz,
-Live-Export, projectPlan-Invarianten, Tests, Build/Install, Pruefliste, finale Commits).
-Danach ausstehend: P05 (B28), P06 (T27), P07-P09 (E1a-c) gemaess `docs/prompts/README.md`.
-Manuelle Prueflisten fuer bereits Erledigtes (B30, B31, R17) stehen in den jeweiligen
-Abschnitten unten und koennen waehrend der Pause abgearbeitet werden.
-
 Repo-Regeln/Build-Recipe: `AGENTS.md` (Repo-Root). Fachliche Wahrheit/Backlog: `projectPlan.md`
 (dieses Verzeichnis). Vorgaenger-Doku (eingefroren): `projectPlan.md`/`session-handoff.md` im
 Repo-Root (SeededPlanePlugin) und `plugins/core/Standard/qPlaneRelations/projectPlan.md`/
@@ -60,9 +42,9 @@ fort, dort war B29 der letzte):
   die Umrandung der verschnittenen Facets leistet dasselbe und ist offensichtlich weniger
   fehleranfaellig. -> Design-/Fix-Task R18, Prompt P04 (mit Impact-V-Schritt: DXF/CSV,
   Kantenpflege R11m, Undo). **V-SCHRITT DURCHGEFUEHRT 2026-07-12 (P04-Session), STOPP-Bedingung
-  ERFUELLT (DXF-Export konsumiert die Auto-Entities) -- keine Codeaenderung; Befund +
-  Wurzelursache + Optionen (a)/(b)/(c) mit Empfehlung (a) im Abschnitt "R18 (P04) V-Schritt"
-  unten. Entscheidung der Planungsebene offen.**
+  ERFUELLT (DXF-Export konsumiert die Auto-Entities) -- Befund + Wurzelursache + Optionen im
+  Abschnitt "R18 (P04) V-Schritt" unten. Option (a) am 2026-07-12 freigegeben und am
+  2026-07-13 UMGESETZT -- s. Abschnitt "R18 umgesetzt (Option a)" unten.**
 - **R17 (aus D, UX):** Facets/getrimmte Flaechen sollen im DB-Tree ZUGEKLAPPT erscheinen --
   die untergeordneten Elemente (Kontur/Mesh-Kinder) sind fuer den Nutzer nie
   auswahlrelevant. Kandidat: `ccMainAppInterface::addToDB()`s `autoExpandDBTree`-Parameter.
@@ -1167,15 +1149,123 @@ sind von allen Optionen unberuehrt (reine Mathematik-Tests auf `RelationEngine`/
 `computeCornerPoints`, `tests/test_relation_engine.cpp`; `test_dxf_csv_builder.cpp` testet nur
 `buildFacetCsv`).
 
-**Manuelle Pruefung (R18): entfaellt in dieser Session** -- STOPP-Ausgang, keine Codeaenderung,
-nichts zu pruefen. Die P04-Pruefliste (5 Punkte inkl. Bestandsszenen-Test und DXF-Gegenprobe)
-wird von der Umsetzungssession nach der Optionsentscheidung geliefert.
+*(Historischer STOPP-Stand: die Pruefliste wurde von der Umsetzung geliefert, s. naechster
+Abschnitt. Entscheidung der Planungsebene vom 2026-07-12: Option (a) freigegeben -- einzige
+Option, die die Nutzerintention (keine Auto-Linien/Marker in der Szene) vollstaendig umsetzt,
+OHNE den R13-abgenommenen DXF-Export-Umfang zu veraendern.)*
+
+## R18 umgesetzt (Option a, 2026-07-13)
+
+Alle Zeilenangaben: `TrimRelations/src/qPlaneRelations.cpp` bzw. `TrimRelations/include/
+qPlaneRelations.h` auf diesem Stand.
+
+### Szene (Compute Relations)
+
+- `computeAndBuildResults()` erzeugt keine Auto-Kanten-Entities mehr: der Tabellen-Loop zaehlt
+  `hasEdge`-Relations nur noch (`edgeCount`), statt `createEdgeEntity()` aufzurufen
+  (.cpp:2964-3001); die Inline-Corner-Erzeugung ist ersetzt durch einen Aufruf der
+  Gesten-Corner-Stage NACH `attachResultsRoot()` (.cpp:3019-3026) -- damit loescht ein
+  Compute-Relations-Lauf die Close-Corner-Punkte nicht mehr ersatzlos (der Auto-Sweep entfernt
+  sie weiterhin im Block, die Stage baut sie sofort aus den interaktiven Kanten neu).
+- Bestandsszenen-Bereinigung: der bestehende Auto-Blockersatz entfernt Alt-"IntersectionEdge"-
+  und Alt-Corner-Entities beim naechsten Lauf, jetzt MIT `purgeEntityFromTrackedState()`
+  (.cpp:2912-2918); ebenso die Corner-Ersetzung in der Stage (.cpp:2817-2819).
+- Statuszeile/Konsole: Wortlaut "N entities, M pairs, K edges, C corners." UNVERAENDERT --
+  die Zahlen beschreiben jetzt BERECHNETE Geometrie (Klassifikation), was das Glossar bereits
+  deckt ("Relation ... optionally with a computed edge"); Kommentar .cpp:2964-2970.
+
+### Close-Corner-Punkte (gewaehlter Weg, Begruendung)
+
+**Gewaehlt: Corner-Stage auf interaktive Kanten beschraenken** (`rebuildCornersFromExistingEdges()`
+liest NUR noch `findInteractiveGroup(root)`, .cpp:2793-2800; Signatur non-const wegen Purge,
+.h:158-166, .cpp:2779). NICHT gewaehlt: neue Provenienz-Markierung `Source=interactive` fuer
+Gesten-Corner. Begruendung: (1) Eine interactive-Markierung haette die Corner aus dem
+"deterministisch ersetzbar"-Pool genommen -- dann braeuchten sie eigene Pflege-/Undo-/
+Stale-Louesungen (genau die B32-Fehlerklasse, nur verschoben); (2) der Undo-Pfad
+(.cpp "clear every auto corner under the root") und die Ersetzungsmaschinerie funktionieren
+unveraendert weiter; (3) B32 ist so by construction unmoeglich: ein Corner-Marker entsteht
+ausschliesslich aus im Baum LEBENDEN interaktiven Kanten (2-von-3-Gate,
+`RelationEngine.cpp:545-559`), und jede corner-veraendernde Aktion ersetzt den ganzen Pool.
+Close Corner erzeugt 2-3 interaktive Kanten je Geste -- sein Punkt besteht das Gate also immer.
+
+### DXF-Export (verlustfrei, live)
+
+- `onExportDxfRequested()`: EDGES-Teil 1 = Gesten-Kanten weiterhin aus ihren DB-Entities
+  (Filter jetzt NUR "InteractiveEdge", beide Ablageorte gescannt, .cpp:2306-2343); EDGES-Teil 2
+  + CORNERS = live gerechnet mit EXAKT der Klassifikations-Pipeline aus
+  `computeAndBuildResults()` (excludePairs aus aufgeloesten interaktiven Kanten,
+  `computeRelations()` + kombinierter `computeCornerPoints()`-Schritt inkl. Kantenverlaengerung,
+  .cpp:2345-2410). Namensschemata identisch zu den frueheren Entities ("Edge A ∩ B",
+  "Corner A ∩ B ∩ C").
+- **Aequivalenz-Nachweis:** (1) Pipeline-Identitaet -- dieselben Engine-Aufrufe mit denselben
+  Parametern (`m_dialog->relationParams()`) und derselben excludePairs-/Combined-Logik, die
+  vor R18 die Entities erzeugte, deren Geometrie der Export las; (2) Koordinaten -- die
+  frueheren Auto-Entities trugen keinen Global Shift (`createEdgeEntity()`/
+  `createCornerEntity()` setzten keinen), ihr `toGlobal3d()` war also die Identitaet; das
+  direkte Schreiben der live-Werte ist numerisch identisch (Kommentar .cpp:2350-2352);
+  (3) Inhalt nach frischem Compute-Relations-Lauf damit deckungsgleich, bei veralteter Szene
+  KORREKTER als vorher (nie mehr stale). Bewusste Abweichungen: Alt-"IntersectionEdge"-
+  Entities aus Bestandsszenen werden nicht mehr exportiert (stale by definition), und der
+  Export verlangt keinen vorherigen Compute-Relations-Lauf mehr (root == nullptr zulaessig,
+  `findInteractiveGroup(nullptr)` ist null-sicher, .cpp:1721-1726).
+- CSV unveraendert (facet-basiert, kein Beruehrungspunkt).
+
+### Sonstiges
+
+- `createEdgeEntity()`: Default `interactive = false` entfernt (Parameter jetzt pflicht,
+  .h:194-199, .cpp:1000-1001) -- jeder kuenftige Auto-Entity-Aufruf waere eine bewusste
+  Entscheidung. Beide Bestandsaufrufer uebergeben bereits explizit `true`.
+- Undo-Randfall (dokumentiert, kein Code): Undo einer PRE-R18-Geste, die eine Auto-Kante
+  ersetzt hatte, stellt diese via Snapshot wieder her -- der naechste Compute-Relations-Lauf
+  raeumt sie deterministisch ab (Bestandsszenen-Semantik).
+- Tests: 58 Engine-Tests unveraendert gruen -- KEINE Testanpassung noetig, da sie
+  ausschliesslich `RelationEngine`-Mathematik pruefen (Entity-Erzeugung war nie abgedeckt).
+  Kein neuer CC-freier Baustein entstanden: die Live-Export-Berechnung ist reine
+  Wiederverwendung bereits getesteter Engine-Aufrufe plus qCC_db-/Qt-Glue (Namen, DB-Lesen)
+  -- fuer Glue existiert keine CC-freie Testinfrastruktur (bewusste Abgrenzung, s.
+  DxfCsvBuilder-Header-Kommentar).
+- Build/Test/Install-Nachweis (2026-07-13): `cmake --build ... --parallel` gruen
+  (`qSemiAutoRecon.dll`, beide Test-Exes, `CloudCompare.exe`), `SeededPlanePluginTests` 12/12,
+  `qPlaneRelationsTests` 58/58, `cmake --install` deployt `qSemiAutoRecon.dll`;
+  Stale-DLL-Check: Install-`plugins/` enthaelt nur `qSemiAutoRecon.dll` (kein
+  `SeededPlanePlugin.dll`/`qPlaneRelations.dll`).
+
+### Manuelle Pruefung (R18)
+
+Vorher: installierte qCC-Instanz mit diesem Stand starten (frisch installiert 2026-07-13).
+
+1. **Keine Auto-Entities:** Szene mit >=3 sich schneidenden Flaechen, alle selektieren,
+   Compute Relations. Erwartet: KEINE freistehenden Schnittlinien und KEINE Eckpunkt-Marker
+   erscheinen; Ergebnistabelle und Statuszeile ("N entities, M pairs, K edges, C corners.")
+   zeigen weiterhin plausible Zahlen (edges/corners koennen > 0 sein, obwohl nichts gezeichnet
+   wird -- das ist die berechnete Klassifikation). Fehlschlag = Linien/Marker erscheinen doch,
+   oder Tabelle/Statuszeile leer/falsch.
+2. **Gesten unveraendert:** Pick & Trim (zwei Flaechen) und Close Corner (drei Flaechen)
+   ausfuehren. Erwartet: Trim-Facets, interaktive Kanten UND der Close-Corner-Eckpunkt
+   erscheinen wie bisher; danach ein Compute-Relations-Lauf laesst den Close-Corner-Punkt und
+   die interaktiven Kanten STEHEN. Fehlschlag = Corner-Punkt fehlt nach der Geste oder
+   verschwindet durch Compute Relations ersatzlos.
+3. **Bestandsszenen-Bereinigung (B32-Nachweis):** Alte Szene mit vorhandenen Auto-Kanten +
+   Markern laden (oder Stand vor diesem Build verwenden), Quellen selektieren, Compute
+   Relations. Erwartet: Alt-Kanten UND Alt-Marker verschwinden vollstaendig, keine stale
+   Marker auf entfernten Linien mehr, kein Crash (Purge-Disziplin). Fehlschlag = Altbestand
+   ueberlebt oder Absturz beim Sweep.
+4. **DXF-Gegenprobe (Aequivalenz):** In einer Szene mit frischem Compute-Relations-Lauf (vor
+   diesem Build) einen DXF-Export ziehen und mit einem Export dieses Builds vergleichen
+   (gleiche Selektion/Parameter). Erwartet: EDGES-/CORNERS-Layer inhaltlich aequivalent
+   (gleiche Linien/Punkte, Namen "Edge/Corner ... ∩ ..."), OUTLINES/CSV identisch; zusaetzlich
+   funktioniert der Export jetzt auch OHNE vorherigen Compute-Relations-Lauf. Fehlschlag =
+   leere/fehlende EDGES- oder CORNERS-Layer bei Flaechen, die sich real schneiden.
+5. **Undo/Redo nach Umbau:** Trim ausfuehren, Ctrl+Z, Ctrl+Y, danach Compute Relations.
+   Erwartet: keine Geister-Entities (insb. keine wiederauferstandenen Auto-Kanten, die den
+   Lauf ueberleben), Corner-Punkte konsistent zum Kantenbestand. Fehlschlag = verwaiste
+   Entities im DB-Tree oder Crash.
 
 ## Naechster Schritt
 
-**NEU (R18/P04, 2026-07-12): STOPP-Entscheidung offen.** Johannes/Planungsebene waehlt Option
-(a)/(b)/(c) aus dem R18-Abschnitt oben (Empfehlung: (a)); danach neue Umsetzungssession fuer
-P04 mit dem gewaehlten Zuschnitt.
+**R18 ist umgesetzt (Option a) -- die manuelle Pruefliste "Manuelle Pruefung (R18)" oben ist
+der naechste Nutzer-Schritt.** Danach gemaess `docs/prompts/README.md`: P05 (B28), P06 (T27),
+P07-P09 (E1a-c).
 
 **STOPP wie im Auftrag verlangt.** V70-Befund oben geliefert; Planungsebene (Johannes) entscheidet
 den Zuschnitt, bevor die "Umsetzung (Default-Zuschnitt)"-Schritte 1-5 aus dem E1-Auftrag beginnen.

@@ -135,16 +135,35 @@ Details zur V60-Machbarkeitsanalyse (Dialog-Basisklassen, Reparenting-Nachweis,
 Symbol-Kollisions-Pruefung) und zur V61-Wechselwirkungsanalyse (Tab-Wechsel-Guard fuer beide
 Interaktionsmechanismen) in `session-handoff.md`.
 
-## Verbindliche Invarianten -- Trim & Relations (aus qPlaneRelations, unveraendert gueltig)
+## Verbindliche Invarianten -- Trim & Relations
 
 Konsolidiert aus dem FROZEN `qPlaneRelations/projectPlan.md` (M2-Doku-Konsolidierung, s.
-AGENTS.md-Hinweis) -- reiner Ort-, kein Inhaltswechsel; Details/Herleitung bleiben im alten Dok.
+AGENTS.md-Hinweis); seit R18 (2026-07-12/13) an die Nutzerentscheidung "Auto-Schnittlinien
+komplett raus" angepasst -- Details/Herleitung im alten Dok bzw. `session-handoff.md` (R18).
 
 - Results-Roots sind nach gemeinsamem Vorfahren der aktuellen Quellen gescoped. Kein Lauf darf
   fremde Szene-/Wolken-Roots ersetzen.
 - Kantenidentitaet laeuft ueber Source-UniqueIDs plus Provenienz/Lineage, nicht ueber Namen.
-- Interaktive Kanten werden von Compute Relations nicht ersetzt; Auto-Kanten/-Ecken duerfen
-  deterministisch ersetzt werden.
+- **R18 (Nutzerentscheidung 2026-07-12, Option a):** Compute Relations erzeugt KEINE
+  Auto-Schnittkanten-Entities ("IntersectionEdge") und keine Auto-Corner-Marker mehr -- die
+  getrimmten Facet-Konturen uebernehmen die visuelle Funktion. Die Paar-KLASSIFIKATION
+  (Tabelle/Statuszeile) bleibt; deren edge-/corner-Zahlen beschreiben BERECHNETE Geometrie,
+  keine Entities. Vorhandene `Source=auto`-Entities aus Bestandsszenen werden beim naechsten
+  Compute-Relations-Lauf deterministisch entfernt (Blockersatz, jetzt mit
+  `purgeEntityFromTrackedState()`-Disziplin). Interaktive Kanten werden von Compute Relations
+  weiterhin nicht ersetzt.
+- **Corner-Marker sind seit R18 ausschliesslich Gesten-Ergebnis:** die Corner-Stage
+  (`rebuildCornersFromExistingEdges()`, genutzt von Close Corner, Update Corners und seit R18
+  auch Compute Relations) liest NUR noch interaktive Kanten als Input -- kein Corner-Marker
+  ohne lebende interaktive Kanten, die ihn begruenden (B32 by construction unmoeglich). Marker
+  bleiben `Source=auto` getaggt (Semantik: "deterministisch ersetzbar", nicht "von Compute
+  Relations erzeugt").
+- **DXF-Export (R13/R18):** EDGES-/CORNERS-Layer werden zum Exportzeitpunkt LIVE aus der
+  RelationEngine berechnet (identische Pipeline wie die Klassifikation: excludePairs fuer
+  interaktiv abgedeckte Paare, kombinierter Corner-Schritt); Gesten-Kanten weiterhin aus ihren
+  DB-Entities ("InteractiveEdge"); OUTLINES/CSV unveraendert facet-basiert. Alt-
+  "IntersectionEdge"-Entities werden bewusst NICHT exportiert (stale by definition). Ein
+  vorheriger Compute-Relations-Lauf ist fuer den Export keine Voraussetzung mehr.
 - Superseded Originalquellen bleiben erhalten und werden ausgeblendet. Plugin-eigene
   Zwischen-Facets duerfen geloescht werden, wenn Provenienz und Undo-Snapshots erhalten bleiben.
 - Getrimmte Facets tragen `TrimSourceChain` und `PlaneRelations.TrimConstraints`. Beim
