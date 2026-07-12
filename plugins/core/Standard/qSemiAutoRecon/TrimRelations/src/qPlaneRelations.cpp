@@ -998,7 +998,7 @@ void qPlaneRelations::onUpdateCornersRequested()
 }
 
 ccPolyline* qPlaneRelations::createEdgeEntity(const PlaneRelation& relation, ccHObject* entityA,
-                                              ccHObject* entityB, bool interactive /*=false*/) const
+                                              ccHObject* entityB, bool interactive) const
 {
 	const QString nameA = entityA->getName();
 	const QString nameB = entityB->getName();
@@ -2298,19 +2298,18 @@ void qPlaneRelations::onExportDxfRequested()
 		sourceEntities.push_back(item.entity);
 	}
 	ccHObject* commonParent = findCommonAncestor(sourceEntities);
+	// R18: the results root is only needed for the gesture (interactive) edge entities now --
+	// the auto EDGES/CORNERS content is recomputed live below, so a missing root (no Compute
+	// Relations run in this scope yet) no longer blocks the export.
 	ccHObject* root = findExistingResultsRoot(commonParent);
-	if (!root)
-	{
-		const QString msg = tr("Export DXF: no results found for this selection -- run Compute Relations first.");
-		m_dialog->setStatusMessage(msg);
-		logToConsole(msg);
-		return;
-	}
 
-	// --- edges: auto ones are direct children of `root`, interactive ones live in its
-	// Interactive subgroup (same layout onUpdateCornersRequested()'s collectResolvedEdgeRelations()
-	// reads) -- R13/V50c: coordinates converted to true global/world space via toGlobal3d(),
-	// same convention DxfFilter.cpp uses.
+	// --- edges, part 1 (gesture edges, entity-based): the DB is their source of truth --
+	// user gestures created them and undo/edge maintenance keep them current. Both locations
+	// are scanned (Interactive subgroup + root's direct children, the latter only as
+	// maintainAffectedEdges()'s defensive re-attach fallback), filtered to "InteractiveEdge" --
+	// auto "IntersectionEdge" entities no longer exist since R18, and legacy ones in a pre-R18
+	// scene are deliberately NOT exported (stale by definition; part 2 recomputes the truth).
+	// R13/V50c: coordinates converted via toGlobal3d(), same convention DxfFilter.cpp uses.
 	std::vector<DxfCsvBuilder::ExportEdge> edges;
 	auto collectEdgesFrom = [&edges](ccHObject* group) {
 		if (!group)
@@ -2324,8 +2323,7 @@ void qPlaneRelations::onExportDxfRequested()
 			{
 				continue;
 			}
-			const QString type = child->getMetaData(kMetaType).toString();
-			if (type != QStringLiteral("IntersectionEdge") && type != QStringLiteral("InteractiveEdge"))
+			if (child->getMetaData(kMetaType).toString() != QStringLiteral("InteractiveEdge"))
 			{
 				continue;
 			}
@@ -2344,23 +2342,68 @@ void qPlaneRelations::onExportDxfRequested()
 	collectEdgesFrom(root);
 	collectEdgesFrom(findInteractiveGroup(root));
 
-	// --- corners: direct children of `root`, tagged CornerPoint (single-point clouds). ---
-	std::vector<DxfCsvBuilder::ExportCorner> corners;
-	for (unsigned i = 0; i < root->getChildrenNumber(); ++i)
+	// --- edges, part 2 + corners (live-computed, R18): exactly the pipeline
+	// computeAndBuildResults() runs for its classification -- exclude pairs already covered
+	// by an interactive edge, combine auto + resolved interactive relations for the corner
+	// step (which may extend the auto edges toward accepted corners, R5/R6/R9h). Equivalent
+	// to the pre-R18 entity content right after a fresh Compute Relations run, but never
+	// stale. Coordinates: the pre-R18 auto edge/corner entities never carried a Global Shift
+	// (createEdgeEntity()/createCornerEntity() set none, so their toGlobal3d() was the
+	// identity) -- writing the live-computed coordinates directly is numerically identical.
+	const RelationParams exportParams = m_dialog->relationParams();
+	std::vector<PlanarSurface> surfaces;
+	surfaces.reserve(collected.size());
+	for (const PlanarEntityAdapter::CollectedEntity& item : collected)
 	{
-		ccHObject* child = root->getChild(i);
-		if (!child || child->getMetaData(kMetaType).toString() != QStringLiteral("CornerPoint"))
+		surfaces.push_back(item.surface);
+	}
+	const std::unordered_map<unsigned, unsigned> supersessionRedirects =
+	    PlanarEntityAdapter::collectSupersessionRedirects(m_app->getSelectedEntities());
+	std::vector<PlaneRelation> manualRelations;
+	collectResolvedEdgeRelations(findInteractiveGroup(root), collected, supersessionRedirects, manualRelations, nullptr);
+	std::vector<std::pair<int, int>> excludePairs;
+	excludePairs.reserve(manualRelations.size());
+	for (const PlaneRelation& manual : manualRelations)
+	{
+		excludePairs.emplace_back(manual.indexA, manual.indexB);
+	}
+	std::vector<PlaneRelation> combined = RelationEngine::computeRelations(surfaces, exportParams, excludePairs);
+	const size_t autoRelationCount = combined.size();
+	combined.insert(combined.end(), manualRelations.begin(), manualRelations.end());
+	const std::vector<CornerPoint> cornerData = RelationEngine::computeCornerPoints(surfaces, combined, exportParams);
+
+	for (size_t r = 0; r < autoRelationCount; ++r)
+	{
+		const PlaneRelation& relation = combined[r];
+		if (!relation.hasEdge)
 		{
 			continue;
 		}
-		ccPointCloud* cloud = dynamic_cast<ccPointCloud*>(child);
-		if (!cloud || cloud->size() < 1)
-		{
-			continue;
-		}
+		DxfCsvBuilder::ExportEdge e;
+		// Same name scheme the auto edge entities used (createEdgeEntity()).
+		e.name = QString("Edge %1 ∩ %2")
+		             .arg(collected[relation.indexA].entity->getName(),
+		                  collected[relation.indexB].entity->getName())
+		             .toStdString();
+		e.start = relation.edgeStart;
+		e.end = relation.edgeEnd;
+		edges.push_back(std::move(e));
+	}
+
+	// --- corners: live-computed (see part 2 above) -- the CornerPoint marker entities in the
+	// scene are gesture results only since R18 and no longer the export source.
+	std::vector<DxfCsvBuilder::ExportCorner> corners;
+	corners.reserve(cornerData.size());
+	for (const CornerPoint& corner : cornerData)
+	{
 		DxfCsvBuilder::ExportCorner c;
-		c.name = cloud->getName().toStdString();
-		c.position = cloud->toGlobal3d(*cloud->getPoint(0));
+		// Same name scheme the corner marker entities use (createCornerEntity()).
+		c.name = QString("Corner %1 ∩ %2 ∩ %3")
+		             .arg(collected[corner.indexA].entity->getName(),
+		                  collected[corner.indexB].entity->getName(),
+		                  collected[corner.indexC].entity->getName())
+		             .toStdString();
+		c.position = corner.position;
 		corners.push_back(std::move(c));
 	}
 
@@ -2733,7 +2776,7 @@ int qPlaneRelations::rebuildCornersFromExistingEdges(ccHObject* root,
                                                      const std::vector<PlanarEntityAdapter::CollectedEntity>& collected,
                                                      const std::unordered_map<unsigned, unsigned>& supersessionRedirects,
                                                      const RelationParams& params,
-                                                     QStringList* skippedEdgeNames) const
+                                                     QStringList* skippedEdgeNames) // R18: non-const (purge discipline)
 {
 	if (!root || !m_app)
 	{
@@ -2747,12 +2790,13 @@ int qPlaneRelations::rebuildCornersFromExistingEdges(ccHObject* root,
 		surfaces.push_back(item.surface);
 	}
 
-	// B7: ALL edges under this root are corner input, regardless of Source -- root's own
-	// direct children (auto edges; the Interactive subfolder itself is a plain group, not a
-	// ccPolyline, so collectResolvedEdgeRelations() skips it here) plus the Interactive
-	// subfolder's own children.
+	// R18 (replaces B7's "ALL edges under this root, regardless of Source"): corner input is
+	// the Interactive subfolder's gesture edges ONLY. Auto intersection-edge entities are no
+	// longer created (user decision 2026-07-12, option a), and legacy ones still present in a
+	// pre-R18 scene must not resurrect corner markers on stale geometry (B32) -- they are
+	// swept by the next Compute Relations run and never read here. Result: no corner marker
+	// can exist without live interactive edges backing it (B32 impossible by construction).
 	std::vector<PlaneRelation> relations;
-	collectResolvedEdgeRelations(root, collected, supersessionRedirects, relations, skippedEdgeNames);
 	collectResolvedEdgeRelations(findInteractiveGroup(root), collected, supersessionRedirects, relations, skippedEdgeNames);
 
 	const std::vector<CornerPoint> corners = RelationEngine::computeCornerPoints(surfaces, relations, params);
@@ -2770,6 +2814,9 @@ int qPlaneRelations::rebuildCornersFromExistingEdges(ccHObject* root,
 	}
 	for (ccHObject* child : oldCorners)
 	{
+		// R18: purge discipline (AGENTS.md delete-/lifetime fact), same as every other
+		// plugin-initiated removal path.
+		purgeEntityFromTrackedState(child->getUniqueID(), child);
 		m_app->removeFromDB(child, true);
 	}
 
@@ -2862,6 +2909,11 @@ void qPlaneRelations::computeAndBuildResults(const RelationParams& params)
 		}
 		for (ccHObject* child : autoChildren)
 		{
+			// R18: purge discipline (AGENTS.md delete-/lifetime fact) added to this sweep --
+			// it now doubles as the deterministic legacy cleanup for pre-R18 scenes (old auto
+			// "IntersectionEdge"/"CornerPoint" entities), so it must clear tracked state like
+			// every other plugin-initiated removal path.
+			purgeEntityFromTrackedState(child->getUniqueID(), child);
 			m_app->removeFromDB(child, true);
 		}
 	}
@@ -2909,6 +2961,13 @@ void qPlaneRelations::computeAndBuildResults(const RelationParams& params)
 	const std::vector<CornerPoint> corners = RelationEngine::computeCornerPoints(surfaces, combined, params);
 	relations.assign(combined.begin(), combined.begin() + static_cast<long>(autoRelationCount));
 
+	// R18 (user decision 2026-07-12, option a): Compute Relations no longer creates auto
+	// intersection-edge entities or auto corner markers -- trimmed facet contours carry the
+	// visual role, and the DXF export recomputes edge/corner geometry live at export time
+	// (onExportDxfRequested()). The pairwise CLASSIFICATION below (table rows, status line)
+	// is untouched; the status line's edge/corner counts now describe COMPUTED geometry, not
+	// created entities (glossary: a Relation is a classification "optionally with a computed
+	// edge" -- wording therefore unchanged).
 	int edgeCount = 0;
 	std::vector<RelationTableRow> tableRows;
 	tableRows.reserve(relations.size());
@@ -2929,33 +2988,13 @@ void qPlaneRelations::computeAndBuildResults(const RelationParams& params)
 		row.orthogonal = relation.orthogonal;
 		tableRows.push_back(row);
 
-		if (!relation.hasEdge)
+		if (relation.hasEdge)
 		{
-			continue;
-		}
-
-		ccPolyline* edge = createEdgeEntity(relation, entityA, entityB);
-		if (edge)
-		{
-			root->addChild(edge);
 			++edgeCount;
 		}
 	}
 
-	int cornerCount = 0;
-	for (const CornerPoint& corner : corners)
-	{
-		const QString nameA = collected[corner.indexA].entity->getName();
-		const QString nameB = collected[corner.indexB].entity->getName();
-		const QString nameC = collected[corner.indexC].entity->getName();
-
-		ccPointCloud* cornerEntity = createCornerEntity(corner, nameA, nameB, nameC);
-		if (cornerEntity)
-		{
-			root->addChild(cornerEntity);
-			++cornerCount;
-		}
-	}
+	const int cornerCount = static_cast<int>(corners.size());
 
 	if (m_dialog)
 	{
@@ -2976,6 +3015,15 @@ void qPlaneRelations::computeAndBuildResults(const RelationParams& params)
 		attachResultsRoot(root, commonParent);
 	}
 	m_resultsRoot = root;
+
+	// R18: corner MARKERS are exclusively gesture-derived now. The auto sweep above removed
+	// every existing "auto" corner entity (including pre-R18 legacy ones); rebuild the pool
+	// from the Interactive subfolder's gesture edges via the same corner stage Close Corner/
+	// Update Corners use -- so a Compute Relations run no longer wipes out a Close Corner
+	// gesture's visible corner point. Runs AFTER attachResultsRoot() so a fresh root is
+	// already part of the DB tree. Return value deliberately unused: the status line below
+	// reports the COMPUTED corner count (classification), not the marker entity count.
+	rebuildCornersFromExistingEdges(root, collected, supersessionRedirects, params, nullptr);
 
 	// R9k/B9: unconditional -- the isNewRoot branch above already redraws via
 	// attachResultsRoot()'s addToDB(autoRedraw=true default), but every subsequent run on the

@@ -1,5 +1,23 @@
 # Session-Handoff: qSemiAutoRecon (kompakt)
 
+## PAUSE-MARKER (2026-07-12, ~20:45 — Orchestrierung auf Nutzerwunsch pausiert, Token-Limit)
+
+**R18-Umsetzung (Option a) ist WIP, unterbrochen mitten in der Implementierung.** Stand des
+WIP-Commits: Szene-/Export-Umbau in `TrimRelations/qPlaneRelations.h/.cpp` begonnen
+(~190 Zeilen Diff), NICHT gebaut, NICHT getestet — der Umsetzungs-Agent war zuletzt bei
+einem Null-Safety-Check fuer `findInteractiveGroup(nullptr)` (der Export-Pfad kann jetzt
+`root == nullptr` liefern). Freigegebene Entscheidung: Option (a) — keine Auto-Kanten-/
+Corner-Entities mehr in der Szene, DXF-Export berechnet EDGES/CORNERS zum Exportzeitpunkt
+live aus der RelationEngine, Close-Corner-Punkte bleiben als Gesten-Ergebnis (Details:
+R18-Abschnitt unten, Analyse-Commit `4957fa53`).
+
+**Wiedereinstieg:** Umsetzungs-Session mit dem R18-Abschnitt dieses Handoffs + dem WIP-Diff
+dieses Commits fortsetzen (Option-a-Freigabepunkte: Szene-Teil, Close-Corner-Provenienz,
+Live-Export, projectPlan-Invarianten, Tests, Build/Install, Pruefliste, finale Commits).
+Danach ausstehend: P05 (B28), P06 (T27), P07-P09 (E1a-c) gemaess `docs/prompts/README.md`.
+Manuelle Prueflisten fuer bereits Erledigtes (B30, B31, R17) stehen in den jeweiligen
+Abschnitten unten und koennen waehrend der Pause abgearbeitet werden.
+
 Repo-Regeln/Build-Recipe: `AGENTS.md` (Repo-Root). Fachliche Wahrheit/Backlog: `projectPlan.md`
 (dieses Verzeichnis). Vorgaenger-Doku (eingefroren): `projectPlan.md`/`session-handoff.md` im
 Repo-Root (SeededPlanePlugin) und `plugins/core/Standard/qPlaneRelations/projectPlan.md`/

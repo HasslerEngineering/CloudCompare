@@ -148,24 +148,30 @@ private:
 	void configureB27Trace();
 	void traceB27(const QString& message);
 
-	//! Collects the current selection, runs the RelationEngine and (re-)builds the
-	//! "Plane Relations" results (Replace-Semantik: the previous run's "auto" entities are
-	//! replaced; interactive edges are read as additional corner-detection input, see R9h).
+	//! Collects the current selection, runs the RelationEngine and rebuilds the "Plane
+	//! Relations" results. R18 (user decision 2026-07-12, option a): builds NO auto
+	//! intersection-edge entities and no auto corner markers anymore -- only the pairwise
+	//! classification (table/status line) plus the gesture-derived corner stage (see
+	//! rebuildCornersFromExistingEdges()). The previous run's -- or a pre-R18 scene's --
+	//! "auto" entities are still deterministically swept (Replace-Semantik, now with
+	//! purgeEntityFromTrackedState() discipline).
 	void computeAndBuildResults(const RelationParams& params);
-	//! R9h: "Update Corners" button implementation -- resolves ALL of `root`'s existing edges
-	//! (its own direct auto edges plus its Interactive subfolder's edges, via
-	//! collectResolvedEdgeRelations()) against `collected`, runs computeCornerPoints() on that
-	//! set, and replaces only the "auto" corner-point entities under `root`. Never creates or
-	//! mutates an edge. Returns the new corner count.
+	//! R9h: "Update Corners" button implementation, also the corner stage of Close Corner and
+	//! (since R18) Compute Relations. R18: resolves ONLY the Interactive subfolder's gesture
+	//! edges (no longer root's direct auto edges -- those entities are gone; legacy ones must
+	//! not resurrect corners on stale geometry, B32) against `collected`, runs
+	//! computeCornerPoints() on that set, and replaces only the "auto" corner-point entities
+	//! under `root`. Never creates or mutates an edge. Returns the new corner count.
 	int rebuildCornersFromExistingEdges(ccHObject* root, const std::vector<PlanarEntityAdapter::CollectedEntity>& collected,
 	                                    const std::unordered_map<unsigned, unsigned>& supersessionRedirects,
-	                                    const RelationParams& params, QStringList* skippedEdgeNames) const;
+	                                    const RelationParams& params, QStringList* skippedEdgeNames);
 	//! R9h: resolves every `ccPolyline` child of `group` into a corner-detection-ready
 	//! PlaneRelation (via resolveEdgeRelation()), appending to `outRelations`. Unresolvable
 	//! edges are skipped and (if `skippedEdgeNames` is non-null) recorded by name for a status
-	//! hint. Shared by rebuildCornersFromExistingEdges() (Update Corners) and
+	//! hint. Shared by rebuildCornersFromExistingEdges() (corner stage),
 	//! computeAndBuildResults() (reads back the Interactive subfolder only, to build the
-	//! exclude-pairs set and feed the corner step -- see R9h).
+	//! exclude-pairs set and feed the corner step -- see R9h) and, since R18,
+	//! onExportDxfRequested() (same resolution for the live-computed EDGES/CORNERS content).
 	void collectResolvedEdgeRelations(ccHObject* group, const std::vector<PlanarEntityAdapter::CollectedEntity>& collected,
 	                                  const std::unordered_map<unsigned, unsigned>& supersessionRedirects,
 	                                  std::vector<PlaneRelation>& outRelations, QStringList* skippedEdgeNames) const;
@@ -185,8 +191,12 @@ private:
 	//! R9h: read-only counterpart to findOrCreateInteractiveGroup() -- returns nullptr instead
 	//! of creating the subfolder if it doesn't exist yet.
 	ccHObject* findInteractiveGroup(ccHObject* root) const;
+	//! R18: only ever called with interactive=true nowadays (gesture edges) -- Compute
+	//! Relations no longer creates auto "IntersectionEdge" entities (user decision
+	//! 2026-07-12, option a). The parameter is kept explicit (no default) so any future
+	//! auto-entity call site is a deliberate decision.
 	ccPolyline* createEdgeEntity(const PlaneRelation& relation, ccHObject* entityA,
-	                             ccHObject* entityB, bool interactive = false) const;
+	                             ccHObject* entityB, bool interactive) const;
 	ccPointCloud* createCornerEntity(const CornerPoint& corner, const QString& nameA,
 	                                 const QString& nameB, const QString& nameC) const;
 
