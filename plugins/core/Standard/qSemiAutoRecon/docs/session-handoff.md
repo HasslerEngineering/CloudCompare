@@ -41,7 +41,10 @@ fort, dort war B29 der letzte):
   Flaechen hinaus. **Nutzerentscheidung:** Die Auto-Schnittlinien gehoeren komplett raus --
   die Umrandung der verschnittenen Facets leistet dasselbe und ist offensichtlich weniger
   fehleranfaellig. -> Design-/Fix-Task R18, Prompt P04 (mit Impact-V-Schritt: DXF/CSV,
-  Kantenpflege R11m, Undo).
+  Kantenpflege R11m, Undo). **V-SCHRITT DURCHGEFUEHRT 2026-07-12 (P04-Session), STOPP-Bedingung
+  ERFUELLT (DXF-Export konsumiert die Auto-Entities) -- keine Codeaenderung; Befund +
+  Wurzelursache + Optionen (a)/(b)/(c) mit Empfehlung (a) im Abschnitt "R18 (P04) V-Schritt"
+  unten. Entscheidung der Planungsebene offen.**
 - **R17 (aus D, UX):** Facets/getrimmte Flaechen sollen im DB-Tree ZUGEKLAPPT erscheinen --
   die untergeordneten Elemente (Kontur/Mesh-Kinder) sind fuer den Nutzer nie
   auswahlrelevant. Kandidat: `ccMainAppInterface::addToDB()`s `autoExpandDBTree`-Parameter.
@@ -994,7 +997,167 @@ Empfehlung: volle Neuberechnung (SF komplett auf NaN zuruecksetzen, dann nur die
 ausgewaehlten Facets neu befuellen) fuer Vorhersagbarkeit, aber das ist eine Zuschnittsfrage, keine
 V70-Tatsachenfrage.
 
+## R18 (P04) V-Schritt -- STOPP: DXF-Export konsumiert die Auto-Kanten-/Corner-Entities (2026-07-12)
+
+**Ergebnis vorab: Die STOPP-Bedingung aus P04 ist ERFUELLT.** Der DXF-Export liest die
+Auto-Schnittkanten-Polylines und die Corner-Marker-Entities direkt aus dem DB-Baum als
+Datenquelle -- eine ersatzlose Entfernung der Entity-Erzeugung wuerde den EDGES-Layer um alle
+Auto-Kanten und den CORNERS-Layer um ALLE Punkte leeren (Corner-Marker sind zu 100 %
+`Source=auto`, s. Abgrenzungs-Befund unten). KEINE Codeaenderung in dieser Session; Optionen +
+Empfehlung unten, Entscheidung liegt bei der Planungsebene. Alle Zeilenangaben beziehen sich auf
+`TrimRelations/src/qPlaneRelations.cpp`, sofern nicht anders genannt.
+
+### 1. Lebenszyklus-Karte der Auto-Kanten und Auto-Corner-Marker
+
+**Erzeugung (Compute Relations):** `computeAndBuildResults()` (:2804) baut je intersecting-Paar
+mit `relation.hasEdge` eine `ccPolyline` via `createEdgeEntity(relation, A, B)` (:2937; Funktion
+:1000-1051) -- Metadaten `kMetaType="IntersectionEdge"`, `kMetaSource="auto"` (:1030/:1043),
+als DIREKTES Kind des Results-Roots (:2940). Corner-Marker analog via `createCornerEntity()`
+(:2952; Funktion :1053-1086) -- Ein-Punkt-`ccPointCloud`, `kMetaType="CornerPoint"`,
+`kMetaSource="auto"` (:1082), ebenfalls direktes Root-Kind (:2955).
+
+**Ersetzung (die "deterministisch ersetzbar"-Invariante):** Jeder Compute-Relations-Lauf
+entfernt VOR dem Neuaufbau alle direkten Root-Kinder mit `kMetaSource=="auto"` (:2854-2866,
+`removeFromDB(child, true)` -- Achtung: dort aktuell OHNE `purgeEntityFromTrackedState()`-Aufruf,
+im Gegensatz zu allen Gesten-/Undo-Pfaden). Das ist die bestehende Ersetzungs-Maschinerie, die
+P04 fuer die Bestandsszenen-Bereinigung vorsieht.
+
+**Corner-Stage (geteilt!):** `rebuildCornersFromExistingEdges()` (:2732-2802) liest ALLE Kanten
+unter dem Root (Auto-Kanten als direkte Kinder + Interactive-Untergruppe, :2754-2756), berechnet
+Corner via `RelationEngine::computeCornerPoints()` und ersetzt dann NUR die
+`CornerPoint`+`auto`-Entities (:2760-2774). Aufrufer: (a) "Update Corners"-Button
+(`onUpdateCornersRequested()` :943-998, Aufruf :987), (b) **Close Corner selbst** (:4284).
+
+**Kantenpflege (R11m):** `maintainAffectedEdges()` (:2574-2730) filtert explizit auf
+`kSourceInteractive` (:2605-2608) -- die R11m-Pflege fasst Auto-Kanten NIE an. Auto-Kanten
+werden nach ihrer Erzeugung von keinem Gesten-/Pflege-Pfad aktualisiert; nur der naechste
+Compute-Relations-Lauf ersetzt sie im Block.
+
+**Gesten-Ersetzung einer Auto-Kante:** `findExistingEdgeForPair()` (:1369-1416) sucht ERST die
+direkten Root-Kinder (= Auto-Kanten, :1411), dann die Interactive-Gruppe (:1415). Ein Pick &
+Trim/Close Corner auf ein Paar mit vorhandener Auto-Kante snapshottet und ERSETZT diese also
+durch eine interaktive Kante (`createOrUpdatePairEdge()` :1520-1533, mit Purge :1528).
+
+### 2. Abgrenzung Gesten-Entities -- ein unerwarteter Befund
+
+- **Interaktive Kanten** (Pick & Trim/Close Corner): `createEdgeEntity(..., interactive=true)`
+  (:1577), `kMetaType="InteractiveEdge"`, `kMetaSource="interactive"`, liegen in der
+  Interactive-Untergruppe (`findInteractiveGroup()` :1721). Bleiben laut Auftrag unangetastet.
+- **Trim-Facets**: `createTrimmedFacetEntity()` (:1088-1213), `kMetaSource="interactive"`
+  (:1180). Unangetastet.
+- **ABER: Close-Corner-Eckpunkte sind KEINE eigene Entity-Klasse.** Close Corner erzeugt seinen
+  sichtbaren Eckpunkt ueber DIESELBE Auto-Corner-Stage (`rebuildCornersFromExistingEdges()`
+  :4284; Kommentar :4276-4278 woertlich: "Source='auto', deterministically replaceable, no
+  hand-placed special corner entity"). Es gibt im Bestand also KEINE Provenienz-Trennung
+  zwischen "Compute-Relations-Corner" und "Close-Corner-Corner" -- beide sind
+  `CornerPoint`+`auto` im selben Pool, und jeder Compute-Relations-Lauf loescht heute schon
+  BEIDE (:2854-2866) und baut sie aus der kombinierten Kantenmenge neu (:2907-2958).
+  **Konsequenz fuer R18:** "Auto-Marker entfallen, Close-Corner-Punkte bleiben" ist mit der
+  heutigen Entity-Buchfuehrung nicht direkt ausdrueckbar -- die Umsetzung muss entweder die
+  Corner-Stage auf "nur aus interaktiven Kanten gerechnete Corner" umstellen (funktioniert, da
+  Close Corner selbst 2-3 interaktive Kanten je Geste erzeugt und `computeCornerPoints()`s
+  Gate 2 nur 2 von 3 Kanten verlangt, `RelationEngine.cpp:545-559`) oder eine neue
+  Provenienz-Markierung einfuehren. Das ist Teil der Optionsentscheidung unten.
+
+### 3. Konsumenten-Analyse
+
+- **DXF-Export (KRITISCH -- STOPP-Ausloeser):** `onExportDxfRequested()` (:2267-2456) sammelt
+  Kanten aus den Baum-Entities: `collectEdgesFrom(root)` + `collectEdgesFrom(Interactive)`
+  (:2314-2345) akzeptiert `kMetaType` "IntersectionEdge" UND "InteractiveEdge" (:2327-2331) --
+  die Auto-Kanten speisen den EDGES-Layer direkt. Corner werden als `CornerPoint`-Entities
+  eingesammelt (:2347-2365) und speisen den CORNERS-Layer -- und da Corner-Marker zu 100 %
+  `auto` sind, waere der CORNERS-Layer nach ersatzloser Entfernung IMMER leer.
+  `DxfExporter::WriteDxf()` (`DxfExporter.cpp:39-206`) schreibt genau diese drei Layer EDGES/
+  CORNERS/OUTLINES (:154-184). Es gibt KEINE Dialog-Checkbox, die Kanten/Corner vom Export
+  ausnimmt (nur Facet-Outlines und CSV sind optional, `PlaneRelationsDialog.h:89/:91`).
+- **CSV-Export (unkritisch):** `DxfCsvBuilder::buildFacetCsv()` ist rein facet-basiert
+  (`DxfCsvBuilder.h:42`, Aufruf :2438 mit live aus Facet-Konturen gebauten `PlanarSurface`s,
+  :2373-2404) -- haengt NICHT an Kanten-/Corner-Entities.
+- **Undo/Redo:** Auto-Kanten landen in Undo-Snapshots, wenn eine Geste sie ersetzt
+  (`buildEdgeSnapshot` in `createOrUpdatePairEdge()` :1522-1526); Undo stellt sie via
+  `restoreDeletedEdge()` (:1602) wieder her (:2076-2079, Redo :2178). Der Undo-Pfad loescht
+  zudem alle `auto`-Corner unter dem Corner-Root (:2098-2119, MIT Purge :2115) -- Prinzip im
+  Kommentar :2094-2095: "a stale corner is worse than a temporarily missing one".
+- **Relations-Tabelle/Statuszeile:** speist sich aus `tableRows`/Zaehlern im
+  Compute-Relations-Lauf selbst (:2913-2930, :2991-3003), NICHT aus den Entities -- die
+  Klassifikation bleibt von einer Entity-Entfernung unberuehrt.
+- **`purgeEntityFromTrackedState()`:** Gesten-/Pflege-/Undo-Pfade rufen ihn vor jeder
+  Entfernung (:1528, :2115, :2227, :2243, :2688); die Auto-Ersetzung in
+  `computeAndBuildResults()` (:2865) und die Corner-Ersetzung in
+  `rebuildCornersFromExistingEdges()` (:2773) rufen ihn heute NICHT -- bei der Umsetzung
+  nachzuziehen (P04 Punkt 3), unabhaengig von der Optionswahl.
+- **Corner-Berechnung:** haengt an den berechneten KANTENDATEN (`PlaneRelation`-Vektor), nicht
+  an den Entities -- `computeAndBuildResults()` rechnet live (:2899-2910);
+  `rebuildCornersFromExistingEdges()` liest dagegen die Kanten-ENTITIES als Input (:2754-2756),
+  waere also von einer Entfernung der Auto-Kanten betroffen (Corner nur noch aus interaktiven
+  Kanten, s. Abgrenzungs-Befund).
+
+### 4. B32-Wurzelursache (stale Eckpunkt-Marker)
+
+Corner-Marker sind eigenstaendige Ein-Punkt-`ccPointCloud`s OHNE jede Lineage-/UID-Kopplung an
+die Kanten, die sie begruendet haben: `createCornerEntity()` speichert nur die drei
+Quell-NAMEN (:1077-1079, `kMetaSourceA/B/C` als Strings) -- keine Kanten-UIDs, keine
+Quell-UIDs. Entfernt/ersetzt werden sie ausschliesslich im Block durch (a) den naechsten
+Compute-Relations-Lauf (:2854-2866), (b) eine Corner-Stage (:2760-2774) oder (c) Undo
+(:2098-2119). Zwei Manifestationen:
+
+1. **Ueberleben:** Verschwindet eine Auto-Kante auf anderem Weg (Nutzer loescht die Polyline im
+   DB-Tree; Geste ersetzt sie), passiert mit den zugehoerigen Markern NICHTS -- kein Hook, keine
+   Kopplung. Der Marker steht stale im Baum, bis irgendein Blockersatz laeuft.
+2. **Wiedererscheinen:** Jede Corner-Stage rechnet die Corner aus der aktuellen Geometrie bzw.
+   den noch vorhandenen Kanten-Entities neu, und `computeCornerPoints()`s Gate 2 verlangt nur
+   2 von 3 Paar-Kanten (`RelationEngine.cpp:545-559`) -- ein Corner, dessen "dritte" Linie der
+   Nutzer entfernt hat, wird also legitim NEU erzeugt (Compute Relations rechnet die geloeschte
+   Paar-Relation sogar komplett neu aus der Flaechengeometrie, :2899). Genau das beobachtete
+   "Marker erscheinen wieder auf bereits entfernten Linien".
+
+Die B32-Fehlerklasse verschwindet mit R18 automatisch, WENN die Compute-Relations-Marker
+entfallen -- fuer die verbleibenden (Close-Corner-)Corner haengt das Verhalten von der
+Optionswahl ab.
+
+### STOPP-Begruendung und Optionen (Entscheidung Planungsebene)
+
+P04-STOPP-Bedingung woertlich erfuellt: der DXF-Export braucht die Auto-Kanten-Entities (und
+die ausschliesslich auto-getaggten Corner-Marker) als Datenquelle; ersatzlose Entfernung
+verloere Exportinhalte (EDGES-Layer nur noch Gesten-Kanten, CORNERS-Layer dauerhaft leer).
+
+1. **Option (a) -- Kantendaten intern behalten, Export rechnet live (EMPFOHLEN):**
+   Compute Relations erzeugt keine Entities/Anzeige mehr; `onExportDxfRequested()` rechnet die
+   Kanten-/Corner-Daten zum Exportzeitpunkt frisch aus der aktuellen Selektion
+   (`RelationEngine::computeRelations()` + `computeCornerPoints()`, dieselben Aufrufe wie
+   :2899/:2909 -- die Engine-Mathematik bleibt ohnehin). Export verliert NICHTS und wird sogar
+   korrekter (nie mehr stale Entities im DXF, dieselbe Fehlerklasse wie B32 auch im Export
+   beseitigt). Close-Corner-Punkte: Corner-Stage auf interaktive Kanten beschraenken (Gate 2
+   traegt das, s. Abgrenzung) -- Marker aus Gesten bleiben sichtbar. Aufwand: mittel; beruehrt
+   `computeAndBuildResults()`, `onExportDxfRequested()`, `rebuildCornersFromExistingEdges()`.
+2. **Option (b) -- Export auf Facet-Konturen umstellen:** EDGES-/CORNERS-Layer entfallen bzw.
+   schrumpfen auf Gesten-Inhalte; OUTLINES/CSV bleiben. Einfachster Code, aber stille
+   Formataenderung des R13-abgenommenen Exports -- Inhalte gehen wirklich verloren (genau das,
+   wovor die STOPP-Bedingung schuetzt). Nur vertretbar, wenn Johannes den EDGES-/CORNERS-Layer
+   explizit aufgibt.
+3. **Option (c) -- Auto-Kanten nur ausblenden statt entfernen:** Entities + Maschinerie leben
+   weiter (unsichtbar), Export unveraendert. Widerspricht der Nutzerentscheidung im Kern ("die
+   Umrandung ... ist offensichtlich weniger fehleranfaellig") -- die fehleranfaellige
+   Buchfuehrung (B32-Quelle) bliebe vollstaendig bestehen. Nicht empfohlen.
+
+**Empfehlung: Option (a).** Sie erfuellt die Nutzerentscheidung (keine Auto-Entities in der
+Szene), erhaelt den DXF-Export verlustfrei UND beseitigt die stale-Entity-Fehlerklasse auch im
+Export. Zusaetzlich noetig (unabhaengig von der Option): Purge-Disziplin an den beiden
+Blockersatz-Stellen (:2865, :2773) nachziehen; `projectPlan.md`-Invarianten ("Auto-Kanten/-Ecken
+duerfen deterministisch ersetzt werden") an das gewaehlte Design anpassen. Die 58 Engine-Tests
+sind von allen Optionen unberuehrt (reine Mathematik-Tests auf `RelationEngine`/
+`computeCornerPoints`, `tests/test_relation_engine.cpp`; `test_dxf_csv_builder.cpp` testet nur
+`buildFacetCsv`).
+
+**Manuelle Pruefung (R18): entfaellt in dieser Session** -- STOPP-Ausgang, keine Codeaenderung,
+nichts zu pruefen. Die P04-Pruefliste (5 Punkte inkl. Bestandsszenen-Test und DXF-Gegenprobe)
+wird von der Umsetzungssession nach der Optionsentscheidung geliefert.
+
 ## Naechster Schritt
+
+**NEU (R18/P04, 2026-07-12): STOPP-Entscheidung offen.** Johannes/Planungsebene waehlt Option
+(a)/(b)/(c) aus dem R18-Abschnitt oben (Empfehlung: (a)); danach neue Umsetzungssession fuer
+P04 mit dem gewaehlten Zuschnitt.
 
 **STOPP wie im Auftrag verlangt.** V70-Befund oben geliefert; Planungsebene (Johannes) entscheidet
 den Zuschnitt, bevor die "Umsetzung (Default-Zuschnitt)"-Schritte 1-5 aus dem E1-Auftrag beginnen.
