@@ -8,7 +8,51 @@ Repo-Root (SeededPlanePlugin) und `plugins/core/Standard/qPlaneRelations/project
 Branch: `feature/merged-plugin`. Sicherheitsnetz: Git-Tag `pre-merge-r12-stable` (letzter stabiler
 Zwei-Plugin-Stand vor diesem Merge).
 
-## Aktueller Stand (2026-07-11, M3)
+## Aktueller Stand (2026-07-12, kombinierte manuelle Abnahme + Roadmap-Planung)
+
+**Johannes hat die kombinierte Abnahme (Bloecke A-F aus `acceptanceChecklist-2026-07-11.md`,
+deckt M1-P1-P4, M2-P1-P4 und M3-P1-P2 ab) durchgefuehrt. Ergebnis: A, B, D, F bestanden;
+C und E mit Befunden (unten). Die drei offenen Abnahmelisten gelten damit als abgearbeitet;
+Gesamturteil des Nutzers: "Insgesamt super Ergebnis!".**
+
+Neue Befunde/Tasks aus der Abnahme (B-Nummern setzen die FROZEN-qPlaneRelations-Zaehlung
+fort, dort war B29 der letzte):
+
+- **B30 (aus E):** Tab-Wechsel bei aktivem Seed Capture beendet den Modus korrekt, zeigt
+  aber KEINE Statuszeile "Seed capture stopped (switched tab)." (das TrimRelations-Pendant
+  funktioniert). Verdacht (Code-Analyse 2026-07-12): `SeededPlanePlugin::
+  abortActiveGestureForTabSwitch()` (`SeededPlanePlugin.cpp:191`) setzt die Meldung VOR
+  `stopSeedCapture()`, dessen abschliessendes `refreshDialog()` (`SeededPlanePlugin.cpp:376`)
+  sie wieder ueberschreibt -- `qPlaneRelations::abortActiveGestureForTabSwitch()`
+  (`qPlaneRelations.cpp:911`) macht es bewusst in der umgekehrten, korrekten Reihenfolge.
+  -> Fix-Task, Prompt P01.
+- **B31 (aus E):** Ein Undo in Reiter 1 (waehrend/nach Seed Capture) hat eine Flaeche
+  entfernt und die letzte Trimmung aus Reiter 2 rueckgaengig gemacht (kein Absturz).
+  Heisse Spur: `SeededPlanePlugin::undo()` entfernt Ergebnis-Entities OHNE
+  `qPlaneRelations::purgeEntityFromTrackedState()` -- die verbindliche Lifetime-Invariante
+  (AGENTS.md "Delete-/Lifetime-Fakt") gilt seit dem Merge controller-uebergreifend, ist
+  aber nur innerhalb von Reiter 2 verdrahtet. Alternativ-Hypothese: Ctrl+Z-Shortcut-Leck
+  trotz `isVisible()`-Guard. -> Untersuchungs-+Fix-Task, Prompt P02.
+- **B32 (aus C):** Eckpunkt-Marker erscheinen wieder auf bereits entfernten
+  (Schnitt-)Linien, die die Ebene schneiden; Auto-Schnittkantenlinien stehen ueber die
+  Flaechen hinaus. **Nutzerentscheidung:** Die Auto-Schnittlinien gehoeren komplett raus --
+  die Umrandung der verschnittenen Facets leistet dasselbe und ist offensichtlich weniger
+  fehleranfaellig. -> Design-/Fix-Task R18, Prompt P04 (mit Impact-V-Schritt: DXF/CSV,
+  Kantenpflege R11m, Undo).
+- **R17 (aus D, UX):** Facets/getrimmte Flaechen sollen im DB-Tree ZUGEKLAPPT erscheinen --
+  die untergeordneten Elemente (Kontur/Mesh-Kinder) sind fuer den Nutzer nie
+  auswahlrelevant. Kandidat: `ccMainAppInterface::addToDB()`s `autoExpandDBTree`-Parameter.
+  -> UX-Task, Prompt P03.
+
+**Roadmap:** `docs/Roadmap.md` (von Johannes, 2026-07-11) definiert Serien S/X/G/Z/K und
+Phasen. Planungsstand 2026-07-12: Sonnet-5-Umsetzungsprompts in `docs/prompts/` (P01-P09,
+Reihenfolge/Abhaengigkeiten in `docs/prompts/README.md`). Nicht promptbar mangels
+Repo-Spec bzw. offener D-Entscheidungen: R16 (keine Spec im Repo!), S1/S2 (brauchen
+R13-SolidWorks-Empirie), T28 (D12/D13 offen), X/G/K-Serien (eigene Plugins, D-Fragen).
+E1-NaN-Entscheidung ist gefallen (volle Neuberechnung je Lauf, s. Roadmap Phase 1.5) und
+wird mit P08 im projectPlan verankert.
+
+## Vorheriger Stand (2026-07-11, M3)
 
 **M3 Teile 1-3 implementiert, je eigener Commit (Strings/Kommentare/Aufraeumen strikt
 getrennt, wie im Auftrag verlangt). Teil 4 (Umbenennungen) zurueckgestellt -- kein

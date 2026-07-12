@@ -1,0 +1,59 @@
+# Sonnet-5-Umsetzungsprompts (Stand 2026-07-12)
+
+Jede Datei `P0x-*.md` ist ein eigenstaendiger Auftrag fuer eine Umsetzungs-Session
+(Modell: Sonnet 5). Erstellt von der Planungsebene nach der kombinierten manuellen
+Abnahme vom 2026-07-12 (Befunde B30/B31/B32, R17) und `docs/Roadmap.md`.
+
+## Gemeinsame Regeln (gelten fuer JEDEN Prompt, dort nicht wiederholt)
+
+1. **Zuerst lesen:** `AGENTS.md` (Repo-Root, inkl. Build-Recipe), `docs/projectPlan.md`,
+   `docs/session-handoff.md` Abschnitt "Aktueller Stand (2026-07-12...)" sowie die im
+   Prompt genannten Detailabschnitte. Arbeitsregeln aus AGENTS.md gelten uneingeschraenkt
+   (insb. Regel 7: keine Aenderungen an `libs/`/`qCC/`; Regel 8: Doku-Fakten verifizieren
+   statt anzweifeln; Regel 9: Kontextbudget).
+2. **Build-Nachweis:** Nach der Aenderung `cmake --build ... --parallel` gruen,
+   `SeededPlanePluginTests` (12) und `qPlaneRelationsTests` (58, ggf. plus neue) gruen,
+   `cmake --install`. Stale-DLL-Check laut AGENTS.md.
+3. **Selbst testen, was testbar ist:** Engine-/Logik-Aenderungen bekommen Unit-Tests in
+   der bestehenden Test-Infrastruktur. UI-/Interaktionsverhalten ist NICHT automatisiert
+   testbar -- dafuer gilt Punkt 4.
+4. **Nutzer-Testbeschreibung ist Pflicht-Deliverable:** Am Ende jeder Session einen
+   praezisen, abhakbaren Abschnitt "Manuelle Pruefung (P-Liste)" ins
+   `session-handoff.md` schreiben: WAS in qCC zu tun ist, WAS zu sehen sein muss,
+   WAS ein Fehlschlag bedeuten wuerde. Kurz, konkret, keine Prosa.
+5. **Handoff pflegen:** `session-handoff.md` um einen Eintrag zum Task ergaenzen
+   (erledigt/Befunde/offene Punkte). Neue API-Erkenntnisse zusaetzlich in AGENTS.md.
+6. **Commit am Session-Ende (Pflicht):** mindestens ein Commit, Message-Format
+   `<TaskNr>: <was und warum>` (z. B. `B30: ...`). Bei einem STOPP-Ausgang (s. u.)
+   wird der Analysestand/die Doku committet -- niemals ohne Commit enden.
+7. **STOPP-Konvention:** Wenn ein Prompt einen STOPP-Punkt definiert und dessen
+   Bedingung eintritt, KEINE eigenmaechtige Design-Entscheidung: Befund + nummerierte
+   Optionen + Empfehlung ins Handoff, Doku committen, Session beenden.
+8. **Kein Scope-Creep.** Ideen ins Handoff, nicht in den Code.
+
+## Reihenfolge und Abhaengigkeiten
+
+| # | Datei | Task | Abhaengig von | Art |
+|---|---|---|---|---|
+| P01 | `P01-b30-tabswitch-statusmessage.md` | B30: fehlende Statuszeile Tab-Wechsel Reiter 1 | -- | Bugfix, klein |
+| P02 | `P02-b31-crosstab-undo.md` | B31: Undo Reiter 1 beeinflusst Reiter 2 | -- | Untersuchung + Fix |
+| P03 | `P03-r17-dbtree-collapse.md` | R17: Facets im DB-Tree zugeklappt | -- | UX, klein |
+| P04 | `P04-r18-autoedges-entfernen.md` | R18/B32: Auto-Schnittlinien raus, stale Corner-Marker | P02 empfohlen (Undo-Pfade) | Design-Aenderung + V-Schritt |
+| P05 | `P05-b28-doppelter-resultsroot.md` | B28: doppelter Results-Root nach Projekt-Laden | -- | Bugfix (V82-basiert) |
+| P06 | `P06-t27-seedkugel-farbmodus.md` | T27: Seed-Kugel-Einfaerbung abschaltbar | -- | Feature, klein (Lueckenfueller) |
+| P07 | `P07-e1a-engine-punkt-in-kontur.md` | E1a: `isPointInsideConvexPolygon()` + Tests | -- | Engine + Tests |
+| P08 | `P08-e1b-scoping-scalarfield.md` | E1b: Re-Scoping + Deviation-SF | P07 | Kern-Feature |
+| P09 | `P09-e1c-evaluation-ui.md` | E1c: Evaluation-Reiter UI, Kennzahlen, CSV | P08 | UI-Feature |
+
+Empfohlene Ausfuehrung: P01 -> P02 -> P03 -> P04 -> P05 -> P06 -> P07 -> P08 -> P09,
+strikt sequentiell im selben Working Tree (Build muss nach jedem Prompt gruen sein).
+
+## Bewusst NICHT promptbar (Stand 2026-07-12)
+
+- **R16 Bohrungsmarker:** Roadmap referenziert eine Spec ("wie spezifiziert"), die im
+  Repo NICHT existiert -- vor einem Prompt muss die Spec von der Planungsebene
+  nachgeliefert werden.
+- **S1/S2:** brauchen laut Roadmap die R13-SolidWorks-Abnahme-Empirie (Toleranz-Defaults).
+- **T28:** offene Entscheidungen D12/D13.
+- **X-/G-/K-Serien:** eigene Plugins, offene D-Entscheidungen, eigener Doku-Satz noetig.
+- **Upstream-RFC:** Nutzer-Task (GitHub Discussion), kein Code.
