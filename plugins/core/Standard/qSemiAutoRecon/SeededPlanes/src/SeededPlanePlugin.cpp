@@ -195,11 +195,21 @@ void SeededPlanePlugin::abortActiveGestureForTabSwitch()
 		return;
 	}
 
+	const QString message = tr("Seed capture stopped (switched tab).");
 	if (m_dialog)
 	{
-		m_dialog->setIdleStatusMessage(tr("Seed capture stopped (switched tab)."));
+		// Buffered via m_idleStatusMessage (startsWith-guard in setIdleStatusMessage());
+		// stopSeedCapture()'s final refreshDialog() -> setCaptureMode(false) then writes it
+		// into the status label, so it IS shown when the user returns to this tab.
+		m_dialog->setIdleStatusMessage(message);
 	}
 	stopSeedCapture();
+
+	// B30: the status label lives on the tab page the user just LEFT (hidden by the tab
+	// switch), so the label alone is invisible at the moment it matters. Additionally log
+	// to the CC console, mirroring qPlaneRelations::abortActiveGestureForTabSwitch() --
+	// a forced mid-gesture abort is action-relevant enough for the console.
+	ccLog::Print(QString("[SeededPlanePlugin] %1").arg(message));
 }
 
 void SeededPlanePlugin::ensureDialog()

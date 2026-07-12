@@ -25,7 +25,8 @@ fort, dort war B29 der letzte):
   `stopSeedCapture()`, dessen abschliessendes `refreshDialog()` (`SeededPlanePlugin.cpp:376`)
   sie wieder ueberschreibt -- `qPlaneRelations::abortActiveGestureForTabSwitch()`
   (`qPlaneRelations.cpp:911`) macht es bewusst in der umgekehrten, korrekten Reihenfolge.
-  -> Fix-Task, Prompt P01.
+  -> Fix-Task, Prompt P01. **ERLEDIGT 2026-07-12 (P01-Session), Diagnose korrigiert --
+  s. Abschnitt "B30 erledigt" unten.**
 - **B31 (aus E):** Ein Undo in Reiter 1 (waehrend/nach Seed Capture) hat eine Flaeche
   entfernt und die letzte Trimmung aus Reiter 2 rueckgaengig gemacht (kein Absturz).
   Heisse Spur: `SeededPlanePlugin::undo()` entfernt Ergebnis-Entities OHNE
@@ -43,6 +44,60 @@ fort, dort war B29 der letzte):
   die untergeordneten Elemente (Kontur/Mesh-Kinder) sind fuer den Nutzer nie
   auswahlrelevant. Kandidat: `ccMainAppInterface::addToDB()`s `autoExpandDBTree`-Parameter.
   -> UX-Task, Prompt P03.
+
+## B30 erledigt (2026-07-12, P01-Session)
+
+**Diagnose-Korrektur:** Die urspruengliche Reihenfolge-Hypothese aus P01/dem B30-Eintrag oben
+("Meldung wird VOR `stopSeedCapture()` gesetzt und von dessen `refreshDialog()` ueberschrieben")
+ist durch Code-Analyse WIDERLEGT: `SeededPlaneDialog::setIdleStatusMessage()`
+(`SeededPlaneDialog.cpp:244-251`) puffert die Meldung in `m_idleStatusMessage` (der
+startsWith-Guard laesst das Label waehrend aktiver Capture bewusst unangetastet), und
+`stopSeedCapture()` -> `refreshDialog()` -> `setCaptureMode(false)`
+(`SeededPlaneDialog.cpp:236-242`) schreibt genau diesen gepufferten Text ins Label. Die
+Statuszeile wird also korrekt gesetzt -- die bestehende Reihenfolge war NICHT der Bug.
+
+**Tatsaechliche Ursache:** Das `m_statusLabel` liegt im Reiter-1-Widget; nach dem Tab-Wechsel
+ist diese Tab-Seite unsichtbar. Die Meldung steht zwar in der Statuszeile, aber der Nutzer
+schaut in dem Moment auf Reiter 2/3 und kann sie nicht sehen. Das TrimRelations-Pendant
+(`qPlaneRelations::abortActiveGestureForTabSwitch()`, `qPlaneRelations.cpp:911-932`) loggt
+deshalb bewusst ZUSAETZLICH in die CC-Konsole (`logToConsole()`) -- daher war dessen Meldung
+in der Abnahme sichtbar, die von Reiter 1 nicht.
+
+**Fix (Minimalfix, Spiegelung des TrimRelations-Praezedenzfalls):**
+`SeededPlanePlugin::abortActiveGestureForTabSwitch()`
+(`SeededPlanes/src/SeededPlanePlugin.cpp:191-213`) behaelt die bestehende
+`setIdleStatusMessage()`-Logik (damit die Meldung beim Rueckwechsel auf Reiter 1 in der
+Statuszeile steht) und loggt die Meldung zusaetzlich per
+`ccLog::Print("[SeededPlanePlugin] ...")` in die CC-Konsole. Keine Aenderung an
+`refreshDialog()`/der Statuszeilen-Mechanik.
+
+**P01-Auftrag Punkt 3 (weitere `stopSeedCapture()`-Aufrufer mit eigener Meldung, nur
+dokumentieren):** Kein weiterer Aufrufer setzt eine eigene Statuszeilen-Meldung um
+`stopSeedCapture()` herum -- `handleEscape()` (:392), `finalizeAndClose()` (:406),
+`setActiveCloud()` (:234), `toggleSeedCapture()` (:282), `aboutToClose`-Lambda (:339),
+`clearSeeds()` (:1183) und `undo()` (:1363) rufen es ohne begleitendes
+`setIdleStatusMessage()` auf. Die drei `setIdleStatusMessage()`-Aufrufe an anderer Stelle
+(:522, :814, :872) stehen nicht in Verbindung mit `stopSeedCapture()`. Vom
+Ueberschreib-Muster ist (nach der widerlegten Hypothese ohnehin) niemand betroffen; das
+"unsichtbare Tab-Seite"-Problem betrifft konstruktionsbedingt nur den Tab-Wechsel-Pfad.
+
+**Build-Nachweis (2026-07-12):** `cmake --build ... --config Release --parallel` gruen,
+`SeededPlanePluginTests.exe` 12/12 gruen, `qPlaneRelationsTests.exe` 58/58 gruen,
+`cmake --install` erfolgreich (nur `qSemiAutoRecon.dll` im Install-Plugins-Verzeichnis,
+keine stale Alt-DLLs).
+
+### Manuelle Pruefung (B30)
+
+1. Wolke laden, Reiter 1 ("Seeded Planes"), Seed Capture starten (Button oder Space).
+2. Auf Reiter 2 oder 3 wechseln.
+3. Erwartet: CC-Konsole zeigt `[SeededPlanePlugin] Seed capture stopped (switched tab).`;
+   Capture ist beendet; GL-Fenster dreht normal.
+4. Zurueck auf Reiter 1 wechseln. Erwartet: Statuszeile im Reiter-1-Dialogbereich zeigt
+   "Seed capture stopped (switched tab).".
+5. Gegenprobe: ESC waehrend Capture -> bisheriges Verhalten unveraendert (keine
+   Tab-Wechsel-Meldung, weder Konsole noch Statuszeile; Capture endet).
+6. Fehlschlag-Kriterien: keine Konsolen-Zeile bei Schritt 3 ODER leere/alte Statuszeile bei
+   Schritt 4 ODER Tab-Wechsel-Meldung im ESC-Pfad (Schritt 5).
 
 **Roadmap:** `docs/Roadmap.md` (von Johannes, 2026-07-11) definiert Serien S/X/G/Z/K und
 Phasen. Planungsstand 2026-07-12: Sonnet-5-Umsetzungsprompts in `docs/prompts/` (P01-P09,
