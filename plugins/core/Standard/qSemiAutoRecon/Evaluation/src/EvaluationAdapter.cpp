@@ -263,6 +263,14 @@ namespace EvaluationAdapter
 			// outcome.sourceCloud is set to whichever cloud contributed the FIRST in-scope point
 			// (informational only -- a facet's evaluation can in principle span multiple source
 			// clouds, but P08 does not need a multi-cloud outcome type; see doc comment).
+			//
+			// E2: if this point already got a value from an EARLIER facet in this same call
+			// (overlapping scopes, e.g. an interior corner where two selected facets' contours both
+			// cover the point), only overwrite it when EvaluationEngine::shouldReplaceDeviation()
+			// says the new facet is the nearer one (min-|d| rule) -- not unconditionally, which
+			// would make the LAST selected facet win regardless of actual distance. The per-run
+			// NaN-reset above (unchanged E1b rule) is what makes "first facet to touch this point
+			// this run" observable as NaN here.
 			for (const EvaluationPointResult& pointResult : result.pointResults)
 			{
 				const std::pair<ccPointCloud*, unsigned>& origin = candidateOrigins[pointResult.candidateId];
@@ -272,7 +280,11 @@ namespace EvaluationAdapter
 				{
 					continue;
 				}
-				sf->setValue(origin.second, static_cast<ScalarType>(pointResult.signedDistance));
+				const double existingValue = static_cast<double>(sf->getValue(origin.second));
+				if (EvaluationEngine::shouldReplaceDeviation(existingValue, pointResult.signedDistance))
+				{
+					sf->setValue(origin.second, static_cast<ScalarType>(pointResult.signedDistance));
+				}
 				touchedThisCall.insert(cloud);
 				if (!outcome.sourceCloud)
 				{

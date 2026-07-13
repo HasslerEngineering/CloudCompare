@@ -87,6 +87,21 @@ struct EvaluationResult
 
 namespace EvaluationEngine
 {
+	//! E2: the per-point SF aggregation decision when a candidate point falls inside more than one
+	//! selected facet's scope (overlapping contours, e.g. an interior corner). `oldValue` is the
+	//! value already written to this point's scalar field in the CURRENT run (NAN_VALUE if this is
+	//! the first facet to touch the point this run -- see EvaluationAdapter's per-run NaN-reset,
+	//! unchanged by E2), `newValue` is the signed distance just computed for another facet whose
+	//! scope also contains this point. Returns true iff `newValue` should REPLACE `oldValue` --
+	//! i.e. iff `oldValue` is NaN (nothing written yet) or `|newValue| < |oldValue|` (the new facet
+	//! is strictly closer). Ties (`|newValue| == |oldValue|`) deliberately keep the OLD value (first
+	//! writer wins on an exact tie) -- irrelevant for correctness (both distances are equally
+	//! "nearest"), but makes the function's result a pure, order-independent function of the VALUE
+	//! SET seen so far, not of "did an exact tie occur" (see EvaluationEngineTests' order-invariance
+	//! case, which only requires equal-or-closer never regresses, not tie-breaking behaviour).
+	//! Pure/CC-free by design (only <cmath>), independently unit-testable -- see P17.
+	bool shouldReplaceDeviation(double oldValue, double newValue);
+
 	//! Pipeline steps (c)+(e) of P08: for each candidate point, tests membership (lateral contour
 	//! test via RelationEngine::isPointInsideConvexPolygon(), which itself re-derives the plane
 	//! from `facetBoundary` via Newell's method -- see RelationEngine.h/E1a) and, if inside,

@@ -3136,3 +3136,121 @@ Reiter 2 (Trim & Relations) aktivieren.
    an seiner urspruenglichen Position stehen (keine automatische Entfernung/Nachfuehrung, keine
    Fehlermeldung, kein Crash) -- das ist die in P10 dokumentierte bekannte Grenze, kein Fehler.
    Fehlschlag: Crash, oder eine unerwartete automatische Aenderung/Entfernung des Markers.
+
+## E2 umgesetzt (2026-07-13, P17-Session): SASR_Deviation-SF aggregiert je Punkt den betragskleinsten Abstand (naechste Flaeche)
+
+**Auftrag erfuellt wie in P17 spezifiziert.** Ist-Zustand verifiziert: `EvaluationAdapter::
+evaluateSelectedFacets()` schrieb das `SASR_Deviation`-SF vor diesem Task tatsaechlich
+bedingungslos (`sf->setValue(...)` ohne Vergleich mit dem bereits vorhandenen Wert) -- ueberlappten
+zwei selektierter Facets' Scopes (Punkt liegt in beiden Konturen + unter beiden Max-distance-Gates),
+gewann der zuletzt in der Facet-Liste verarbeitete Facet, unabhaengig vom tatsaechlichen Abstand.
+
+### Aggregationsregel (Umsetzungsort)
+
+Neue, unabhaengig testbare Funktion `EvaluationEngine::shouldReplaceDeviation(oldValue, newValue)`
+im CC-/Qt-freien Kern:
+- `Evaluation/include/EvaluationEngine.h:88-101` (Deklaration + Doc-Kommentar).
+- `Evaluation/src/EvaluationEngine.cpp:14-27` (Implementierung).
+
+Entscheidung: `true` (ersetzen), wenn `oldValue` NaN ist (noch kein Schreiber in diesem Lauf --
+macht den E1b-NaN-Reset direkt beobachtbar) ODER `|newValue| < |oldValue|` (die neue Facet ist
+strikt naeher). Bei exaktem Betrags-Gleichstand bleibt der ALTE Wert stehen (dokumentierter,
+fuer die Korrektheit irrelevanter Tie-Break -- beide Distanzen sind gleich nah).
+
+`EvaluationAdapter::evaluateSelectedFacets()`s Schreib-Schleife (`Evaluation/src/
+EvaluationAdapter.cpp:262-288`) liest jetzt vor jedem Schreiben per `sf->getValue(origin.second)`
+den aktuell im SF stehenden Wert, ruft `EvaluationEngine::shouldReplaceDeviation()` auf und schreibt
+nur bei `true`. Der volle NaN-Reset je Lauf UND Wolke (E1b-Regel, `EvaluationAdapter.cpp:190-202`)
+ist UNVERAENDERT -- er ist genau die Voraussetzung dafuer, dass `shouldReplaceDeviation()`s
+NaN-Zweig "erster Schreiber dieses Laufs" korrekt erkennt.
+
+### Kennzahlen-Konsistenz-Entscheidung (dokumentiert wie in P17 verlangt)
+
+**Facet-Kennzahlen (RMS/Mean/Max/Count) bleiben unveraendert je Facet ueber DESSEN vollen Scope
+berechnet** -- `EvaluationEngine::evaluateFacet()` selbst ist von E2 NICHT angefasst, sie liefert
+weiterhin die vollstaendigen Metriken ueber alle in-scope-Punkte EINES Facets, unabhaengig davon, ob
+ein Punkt auch im Scope eines anderen selektierten Facets liegt. Nur die SF-SCHREIBSCHLEIFE im
+Adapter aggregiert das Minimum. Begruendung (Planungsempfehlung, jetzt verbindlich in
+`projectPlan.md` "Evaluation-Reiter: fachlicher Rahmen" verankert): Kennzahlen beantworten "wie gut
+passt DIESES Facet zur Wolke" (muss also DESSEN vollen Scope sehen, auch ueberlappende Punkte
+mehrfach zaehlen), das SF beantwortet "wie weit ist dieser PUNKT von der naechsten Flaeche" (darf
+also je Punkt nur einen Wert zeigen). Ein Punkt im Ueberlappbereich zaehlt somit weiterhin zu BEIDEN
+Facets' Kennzahlen-Zeilen, auch wenn das SF an dieser Stelle nur den naeheren der beiden Werte
+zeigt -- kein Widerspruch, sondern zwei unterschiedliche Fragen mit je eigener konsistenter
+Aggregation.
+
+### Tooltip-Praezisierung (P17 Punkt 4)
+
+`EvaluationDialog`s "Compute distances"-Button (`Evaluation/src/EvaluationDialog.cpp`, Konstruktor)
+hat jetzt einen `setToolTip()`-Text, der die SF-Semantik benennt: "signed distance to the nearest
+selected facet" plus die Ueberlapp-Erklaerung (kleinster Betrag gewinnt). Keine UI-Struktur-
+Aenderung (gleicher Button, gleiches SF, gleiche Tabellenspalten) -- nur der erklaerende Text ist
+neu, wie im Auftrag vorgesehen ("keine UI-Aenderung noetig").
+
+### Tests (`Evaluation/tests/test_evaluation_engine.cpp`, 7 neue Faelle, Nr. 9-15)
+
+9. `EvaluationEngine_ShouldReplaceDeviation_NanOld_AlwaysReplaces` -- NaN-Sentinel (E1b-Reset) wird
+   immer ersetzt, unabhaengig von Vorzeichen/Betrag des neuen Werts.
+10. `EvaluationEngine_ShouldReplaceDeviation_CloserNewValue_Replaces` -- ein betragsmaessig
+    naeherer neuer Wert ersetzt den alten (der eigentliche P17-Bugfix-Fall).
+11. `EvaluationEngine_ShouldReplaceDeviation_FartherNewValue_KeepsOld` -- ein betragsmaessig
+    weiter entfernter neuer Wert ersetzt NICHT (Reihenfolge-Invarianz-Voraussetzung).
+12. `EvaluationEngine_ShouldReplaceDeviation_NegativeCloserThanPositive_SignPreserved` --
+    Vorzeichen-Erhalt: ein naeherer negativer Wert schlaegt einen weiter entfernten positiven Wert
+    (symmetrische Skala um 0 bleibt korrekt, P17 Punkt 1 explizit).
+13. `EvaluationEngine_ShouldReplaceDeviation_ExactTie_KeepsOld` -- dokumentierter Tie-Break bei
+    exaktem Betrags-Gleichstand (alter Wert bleibt).
+14. `EvaluationEngine_TwoOverlappingFacets_MinAbsoluteWins_OrderIndependent` -- voller Pipeline-Fall:
+    zwei paralelle, ueberlappende Facets (z=0 und z=1), ein gemeinsamer Punkt; simuliert die
+    Adapter-Aggregation in BEIDEN Verarbeitungsreihenfolgen (A-dann-B und B-dann-A) -- identisches
+    Endergebnis in beiden Faellen (naeheres Facet A, +0.4, gewinnt in beiden Reihenfolgen).
+15. `EvaluationEngine_SingleFacetScope_UnchangedFromE1` -- Einzel-Facet-Scope (kein Ueberlapp):
+    Verhalten unveraendert gegenueber E1 (der einzige Schreiber dieses Laufs schreibt immer,
+    ueber den NaN-Reset-Zweig von `shouldReplaceDeviation()`).
+
+**Testzahlen:** `EvaluationEngineTests.exe` **15/15** (8 bestehende E1b-Faelle unveraendert gruen +
+7 neue E2-Faelle). `SeededPlanePluginTests.exe` **27/27** unveraendert. `qPlaneRelationsTests.exe`
+**82/82** unveraendert.
+
+### Build-/Test-/Install-Nachweis (2026-07-13)
+
+- `cmake --build CloudCompare-build --config Release --parallel` -- gruen, keine neuen Fehler/
+  Warnungen (nur die vorbestehenden AutoMoc-`Q_INTERFACES`-Warnungen, unveraendert seit M1).
+- `EvaluationEngineTests.exe`: **15/15** (neu: Faelle 9-15).
+- `SeededPlanePluginTests.exe`: **27/27**.
+- `qPlaneRelationsTests.exe`: **82/82**.
+- Vor `cmake --install` per `tasklist` geprueft: **keine laufende `CloudCompare.exe`** -- Install
+  durchgefuehrt.
+- `cmake --install CloudCompare-build --config Release` -- gruen. Stale-DLL-Check:
+  `CloudCompare-install/CloudCompare/plugins/` enthaelt genau `qSemiAutoRecon.dll` (frisch) +
+  `QCORE_IO_PLUGIN.dll`, keine `SeededPlanePlugin.dll`/`qPlaneRelations.dll`-Reste.
+
+### Manuelle Pruefung (E2)
+
+Vorher: installierte qCC-Instanz mit diesem Stand starten (`CloudCompare-install/CloudCompare/
+CloudCompare.exe`), eine Szene mit zwei benachbarten/schneidenden Facets (z. B. eine Innenecke,
+deren Scopes ueberlappen) laden, Reiter 3 (Evaluation) aktivieren.
+
+1. **Ueberlapp-Aggregation:** beide Facets der Innenecke selektieren, "Compute distances" klicken --
+   Punkte im Ueberlappbereich zeigen den Abstand zur JEWEILS naeheren Flaeche (kein Springen/
+   Umschlagen auf die zuletzt selektierte Flaeche). Fehlschlag: Punkte im Ueberlapp zeigen
+   durchgehend den Abstand zu nur EINER der beiden Flaechen (der zuletzt verarbeiteten), auch dort,
+   wo die andere Flaeche erkennbar naeher ist.
+2. **Reihenfolge-Invarianz:** Facet-Selektionsreihenfolge umkehren (zuerst die andere Flaeche
+   anklicken), erneut "Compute distances" klicken -- das SF-Farbbild ist IDENTISCH zu Schritt 1.
+   Fehlschlag: unterschiedliches Bild je nach Selektionsreihenfolge.
+3. **Kennzahlen-Tabelle unveraendert je Facet:** Kennzahlen-Tabelle (Reiter 3, "Show metrics...")
+   pruefen -- beide Facet-Zeilen zeigen weiterhin plausible RMS/Mean/Max/Count-Werte ueber IHREN
+   JEWEILS vollen Scope (nicht reduziert durch die SF-Aggregation). Fehlschlag: Kennzahlen einer
+   Zeile wirken kuenstlich reduziert (z. B. Count niedriger als die Anzahl der tatsaechlich im
+   Scope liegenden Punkte).
+4. **Einzel-Facet-Lauf unveraendert:** nur EIN Facet selektieren (kein Ueberlapp moeglich),
+   "Compute distances" klicken -- Verhalten identisch zu E1 (keine sichtbare Aenderung). Fehlschlag:
+   irgendeine Abweichung gegenueber dem vorherigen (E1-)Verhalten bei einem einzelnen Facet.
+
+### Naechster Schritt
+
+**E2 ist umgesetzt, E1+E2 des Evaluation-Reiters damit abgeschlossen.** Kein bekannter offener
+Punkt aus P17. Naechster Schritt gemaess `docs/prompts/README.md`: keine weitere Datei in der
+Prompt-Tabelle nach P17 vorgesehen (Stand `README.md`) -- ggf. Upstream-RFC-Vorbereitung oder neue
+Prompts nach weiterem Nutzer-Feedback.

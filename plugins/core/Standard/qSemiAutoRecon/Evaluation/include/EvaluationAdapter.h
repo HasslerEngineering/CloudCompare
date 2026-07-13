@@ -63,6 +63,15 @@ namespace EvaluationAdapter
 	//!     in-scope point's signed distance, then computeMinAndMax() + setSymmetricalScale(true) +
 	//!     setCurrentDisplayedScalarField() + showSF(true) are applied (V70c / qM3C2Process.cpp
 	//!     precedent) exactly once per touched cloud at the end of the call.
+	//!     **E2:** a point whose scope overlaps more than one selected facet (e.g. an interior
+	//!     corner) gets the SIGNED distance to whichever of those facets is actually nearest
+	//!     (smallest absolute value), not whichever facet happened to be processed last --
+	//!     EvaluationEngine::shouldReplaceDeviation() decides this per point as each facet is
+	//!     written (order-independent result). The per-facet METRICS (RMS/mean/max/count
+	//!     returned below) are unaffected by this and keep covering each facet's own FULL scope
+	//!     -- a point in an overlap still counts toward every one of its facets' metrics, only
+	//!     the SF DISPLAY aggregates the minimum (see projectPlan.md "Evaluation-Reiter:
+	//!     fachlicher Rahmen").
 	//! (e) Returns one FacetEvaluationOutcome per input facet, in the same order as `facets`
 	//!     (including facets with metrics.count == 0 -- "no point in scope" is a valid, reported
 	//!     outcome, not an omission).

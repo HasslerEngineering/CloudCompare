@@ -135,6 +135,18 @@ additive Akkumulation ueber mehrere Laeufe hinweg). Begruendung: Vorhersagbarkei
 haengt nur von der aktuellen Auswahl ab, nie von der Lauf-Historie), s. Herleitung in
 `session-handoff.md` "E1 V70" (Offene Design-Frage).
 
+**Aggregations-Entscheidung SF vs. Kennzahlen (E2, verbindlich):** Ueberlappen sich die Scopes
+zweier selektierter Facets (ein Punkt liegt innerhalb der Kontur UND unter dem Max-distance-Gate
+BEIDER Facets, z. B. an einer Innenecke), zeigt das `SASR_Deviation`-SF je Punkt den
+VORZEICHENBEHAFTETEN Abstand zur NAECHSTEN dieser Facets (betragskleinster Wert,
+`EvaluationEngine::shouldReplaceDeviation()`) -- nicht mehr den Abstand zum zuletzt verarbeiteten
+Facet. Die Facet-KENNZAHLEN (RMS/Mittelwert/Max/Count je Facet) bleiben davon unberuehrt und werden
+weiterhin je Facet ueber DESSEN vollen Scope berechnet -- ein Punkt im Ueberlappbereich zaehlt also
+weiterhin zu den Kennzahlen JEDES seiner Facets. Begruendung: Kennzahlen beantworten "wie gut passt
+DIESES Facet zur Wolke", das SF beantwortet "wie weit ist dieser PUNKT von der naechsten Flaeche" --
+zwei verschiedene Fragen mit unterschiedlicher, jeweils in sich konsistenter Aggregation. s.
+`session-handoff.md` "E2 umgesetzt".
+
 ## Architektur (Stand nach E1c, E1 abgeschlossen)
 
 ```text

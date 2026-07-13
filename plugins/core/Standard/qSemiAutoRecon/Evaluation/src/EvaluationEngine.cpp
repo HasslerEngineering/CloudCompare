@@ -11,6 +11,22 @@
 
 namespace EvaluationEngine
 {
+	bool shouldReplaceDeviation(double oldValue, double newValue)
+	{
+		// NaN-safe: std::isnan(oldValue) covers "nothing written yet this run" (EvaluationAdapter's
+		// per-run NaN-reset, E1b, unchanged by E2) without relying on NaN's own comparison semantics
+		// (oldValue < newValue etc. would silently be false for NaN operands either way, but an
+		// explicit isnan() check makes the "first writer" case a named branch rather than an
+		// accidental fallthrough). newValue is never expected to be NaN (callers only pass an
+		// already-computed signedDistance), but guarding only oldValue keeps the contract minimal
+		// and matches what E2 actually needs (see EvaluationEngineTests).
+		if (std::isnan(oldValue))
+		{
+			return true;
+		}
+		return std::fabs(newValue) < std::fabs(oldValue);
+	}
+
 	EvaluationResult evaluateFacet(const CCVector3d& facetNormal, double facetD,
 	                               const std::vector<CCVector3d>& facetBoundary,
 	                               const std::vector<EvaluationCandidatePoint>& candidates,

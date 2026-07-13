@@ -51,6 +51,9 @@ EvaluationDialog::EvaluationDialog(QWidget* parent)
 	, m_maxDistanceSpin(makeDistanceSpinBox(this, 0.05))
 	, m_warnRmsSpin(makeDistanceSpinBox(this, 0.01))
 	, m_computeButton(new QPushButton(tr("Compute distances"), this))
+	// E2: precise the SASR_Deviation SF's per-point meaning now that overlapping facet scopes
+	// aggregate to the nearest one (min-|d| rule, see EvaluationEngine::shouldReplaceDeviation())
+	// instead of "whichever facet was written last".
 	, m_exportCsvButton(new QPushButton(tr("Export CSV..."), this))
 	, m_showMetricsTableButton(new QPushButton(tr("Show metrics..."), this))
 	, m_metricsTableWindow(nullptr)
@@ -58,6 +61,17 @@ EvaluationDialog::EvaluationDialog(QWidget* parent)
 	, m_statusLabel(new QLabel(this))
 {
 	setWindowTitle(tr("Evaluation"));
+
+	// E2: the written scalar field is the SIGNED distance to the NEAREST selected facet, not to
+	// "the last facet processed" -- relevant wherever two selected facets' scopes overlap (e.g. an
+	// interior corner). Precised here (P17) since this button is the only user-facing surface that
+	// names the SF's per-point semantics; the table columns below remain per-facet (each facet's
+	// own full scope, unaffected by this aggregation -- see projectPlan.md "Evaluation-Reiter:
+	// fachlicher Rahmen").
+	m_computeButton->setToolTip(
+		tr("Writes the SASR_Deviation scalar field: signed distance to the nearest selected facet "
+		   "(if a point falls inside more than one selected facet's scope, the value shown is the "
+		   "one with the smallest absolute distance)."));
 
 	QGroupBox* paramGroup = new QGroupBox(tr("Parameters"), this);
 	QFormLayout* paramLayout = new QFormLayout(paramGroup);

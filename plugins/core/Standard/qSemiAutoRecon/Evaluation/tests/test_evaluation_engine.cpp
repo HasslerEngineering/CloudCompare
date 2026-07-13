@@ -242,3 +242,141 @@ TEST_CASE(EvaluationEngine_EvaluateFacet_TiltedPlane_SignedDistanceMatchesAnalyt
 	CHECK(approx(distanceForId0, 0.3), "signed distance for candidate 0 must be +0.3");
 	CHECK(approx(distanceForId1, -0.3), "signed distance for candidate 1 must be -0.3");
 }
+
+// --- E2: shouldReplaceDeviation() -- the per-point SF aggregation decision (P17) ---------------
+
+// Case 9: "kein Wert bisher" (NaN sentinel from EvaluationAdapter's per-run reset) must always be
+// replaced, regardless of the new value's magnitude/sign.
+TEST_CASE(EvaluationEngine_ShouldReplaceDeviation_NanOld_AlwaysReplaces)
+{
+	const double nan = std::nan("");
+	CHECK(EvaluationEngine::shouldReplaceDeviation(nan, 0.5), "NaN old value must always be replaced");
+	CHECK(EvaluationEngine::shouldReplaceDeviation(nan, -0.5), "NaN old value must always be replaced (negative new)");
+	CHECK(EvaluationEngine::shouldReplaceDeviation(nan, 0.0), "NaN old value must always be replaced (zero new)");
+}
+
+// Case 10: two overlapping facets, a point closer to the SECOND-processed facet -- min-|d| must
+// win even though it is not the first writer (this is the actual bug E2 fixes: "last writer wins"
+// would keep the FIRST facet's larger-magnitude value here).
+TEST_CASE(EvaluationEngine_ShouldReplaceDeviation_CloserNewValue_Replaces)
+{
+	CHECK(EvaluationEngine::shouldReplaceDeviation(0.20, 0.05), "a strictly closer new value must replace the old one");
+	CHECK(EvaluationEngine::shouldReplaceDeviation(-0.20, 0.05), "closer new value replaces regardless of old sign");
+}
+
+// Case 11: a farther new value must NOT replace an already-closer old value (order-independence:
+// whichever facet is processed second must not clobber a genuinely nearer first result).
+TEST_CASE(EvaluationEngine_ShouldReplaceDeviation_FartherNewValue_KeepsOld)
+{
+	CHECK(!EvaluationEngine::shouldReplaceDeviation(0.05, 0.20), "a farther new value must not replace a closer old one");
+	CHECK(!EvaluationEngine::shouldReplaceDeviation(-0.05, 0.20), "farther new value must not replace regardless of old sign");
+}
+
+// Case 12: sign preservation -- a negative value that is closer to zero than a positive value
+// must win, and the SIGN of the surviving (closer) value must be preserved (not just its
+// magnitude) -- this is the "symmetrical scale around 0 stays correct" requirement from P17.
+TEST_CASE(EvaluationEngine_ShouldReplaceDeviation_NegativeCloserThanPositive_SignPreserved)
+{
+	const double oldValue = 0.30;  // farther, positive
+	const double newValue = -0.10; // closer, negative
+	CHECK(EvaluationEngine::shouldReplaceDeviation(oldValue, newValue),
+	      "a closer NEGATIVE value must replace a farther POSITIVE one");
+	// The engine only decides REPLACE/KEEP; the caller (EvaluationAdapter) writes newValue verbatim
+	// on replace -- so confirming shouldReplaceDeviation()'s true/false here is exactly what
+	// guarantees the sign of -0.10 (not +0.10) ends up in the scalar field.
+}
+
+// Case 13: exact tie (|old| == |new|) keeps the OLD value -- documented in the header as the
+// deliberate tie-break (irrelevant for correctness, but keeps the function a pure predicate on the
+// value set rather than needing "was there a tie" bookkeeping).
+TEST_CASE(EvaluationEngine_ShouldReplaceDeviation_ExactTie_KeepsOld)
+{
+	CHECK(!EvaluationEngine::shouldReplaceDeviation(0.15, 0.15), "exact tie (equal magnitude, same sign) keeps old");
+	CHECK(!EvaluationEngine::shouldReplaceDeviation(0.15, -0.15), "exact tie (equal magnitude, opposite sign) keeps old");
+}
+
+// Case 14: full pipeline via evaluateFacet() for two overlapping facets (simulating what
+// EvaluationAdapter does across two calls into the SAME point) -- a point in the overlap of two
+// tilted planes must end up, via shouldReplaceDeviation(), with the signed distance to the plane
+// that is actually nearest, order-independent.
+TEST_CASE(EvaluationEngine_TwoOverlappingFacets_MinAbsoluteWins_OrderIndependent)
+{
+	// Facet A: plane z=0, boundary a 4x4 square centered at the origin.
+	const std::vector<CCVector3d> boundaryA = makeSquareBoundary();
+	const CCVector3d normalA(0, 0, 1);
+	const double dA = 0.0;
+
+	// Facet B: plane z=1 (parallel, overlapping XY-extent), same square footprint.
+	const std::vector<CCVector3d> boundaryB = makeSquareBoundary();
+	const CCVector3d normalB(0, 0, 1);
+	const double dB = 1.0;
+
+	// A single shared point at z=0.4: distance to A is +0.4, distance to B is -0.6 -- A is nearer.
+	const std::vector<EvaluationCandidatePoint> candidates = { makeCandidate(0, 0, 0.4, 0) };
+
+	EvaluationParams params;
+	params.maxDistance = 10.0; // generous -- both facets see the point in scope.
+	params.contourTolerance = 1e-6;
+
+	const EvaluationResult resultA = EvaluationEngine::evaluateFacet(normalA, dA, boundaryA, candidates, params);
+	const EvaluationResult resultB = EvaluationEngine::evaluateFacet(normalB, dB, boundaryB, candidates, params);
+
+	CHECK(resultA.metrics.count == 1, "point must be in scope of facet A");
+	CHECK(resultB.metrics.count == 1, "point must be in scope of facet B");
+	CHECK(approx(resultA.pointResults[0].signedDistance, 0.4), "facet A signed distance must be +0.4");
+	CHECK(approx(resultB.pointResults[0].signedDistance, -0.6), "facet B signed distance must be -0.6");
+
+	// Simulate EvaluationAdapter's aggregation: process A then B (order 1).
+	{
+		double sf = std::nan("");
+		if (EvaluationEngine::shouldReplaceDeviation(sf, resultA.pointResults[0].signedDistance))
+		{
+			sf = resultA.pointResults[0].signedDistance;
+		}
+		if (EvaluationEngine::shouldReplaceDeviation(sf, resultB.pointResults[0].signedDistance))
+		{
+			sf = resultB.pointResults[0].signedDistance;
+		}
+		CHECK(approx(sf, 0.4), "order A-then-B: nearest (facet A, +0.4) must win, not the last writer (B)");
+	}
+
+	// Simulate the reverse selection order: process B then A (order 2) -- must yield the SAME
+	// final value (order-invariance, P17's explicit requirement).
+	{
+		double sf = std::nan("");
+		if (EvaluationEngine::shouldReplaceDeviation(sf, resultB.pointResults[0].signedDistance))
+		{
+			sf = resultB.pointResults[0].signedDistance;
+		}
+		if (EvaluationEngine::shouldReplaceDeviation(sf, resultA.pointResults[0].signedDistance))
+		{
+			sf = resultA.pointResults[0].signedDistance;
+		}
+		CHECK(approx(sf, 0.4), "order B-then-A: result must be identical to order A-then-B (order-invariance)");
+	}
+}
+
+// Case 15: single-facet scope (no overlap at all) must behave exactly as before E2 -- the only
+// value ever computed for the point is written verbatim (shouldReplaceDeviation() against the
+// NaN-reset sentinel always replaces, per Case 9).
+TEST_CASE(EvaluationEngine_SingleFacetScope_UnchangedFromE1)
+{
+	const std::vector<CCVector3d> boundary = makeSquareBoundary();
+	const CCVector3d normal(0, 0, 1);
+	const double d = 0.0;
+
+	const std::vector<EvaluationCandidatePoint> candidates = { makeCandidate(0, 0, 0.15, 0) };
+
+	EvaluationParams params;
+	params.maxDistance = 1.0;
+	params.contourTolerance = 1e-6;
+
+	const EvaluationResult result = EvaluationEngine::evaluateFacet(normal, d, boundary, candidates, params);
+	CHECK(result.metrics.count == 1, "point must be in scope of the single facet");
+
+	double sf = std::nan("");
+	CHECK(EvaluationEngine::shouldReplaceDeviation(sf, result.pointResults[0].signedDistance),
+	      "the only facet touching this point this run must always write (NaN-reset sentinel)");
+	sf = result.pointResults[0].signedDistance;
+	CHECK(approx(sf, 0.15), "single-scope behaviour must be unchanged from E1: value written verbatim");
+}
