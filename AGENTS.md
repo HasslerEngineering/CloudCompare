@@ -195,6 +195,31 @@ da `ccOctree : public QObject, public CCCoreLib::DgmOctree`), ohne dass RegionGr
   entfernt (band an den seither ersatzlos gestrichenen Pick-Pair-Modus, kein Rebind — zwei
   gleichwertige Modi machen einen einzelnen Toggle mehrdeutig). Das Muster selbst bleibt gültig;
   SeededPlane nutzt es weiterhin unverändert.
+- **`isAncestorOf`-Praezisierung (U1, 2026-07-13):** `QWidget::isAncestorOf(child)` prüft laut
+  Qt-Dokumentation NICHT rein die `parentWidget()`-Kette unabhängig von der Fenstergrenze,
+  sondern liefert nur dann `true`, wenn beide Widgets zusätzlich **im selben Top-Level-Fenster**
+  liegen ("and both widgets are within the same window"). Ein Fokus-Guard wie
+  `tableWidget->isAncestorOf(focused)` (s. o.) bricht daher STILLSCHWEIGEND, sobald
+  `tableWidget` in ein eigenes Top-Level-Fenster reparentiert wird (z. B. ein T18-Bedarfsfenster,
+  s. u. U1) — der Guard liefert dann `false`, obwohl `focused` weiterhin ein echter Nachfahre
+  von `tableWidget` ist. Fix (U1-Präzedenzfall, `SeededPlaneDialog`/`PlaneRelationsDialog`):
+  zusätzlich explizit das neue Top-Level-Fenster selbst prüfen
+  (`demandWindow && demandWindow->isAncestorOf(focused)`, ODER-verknüpft mit der bestehenden
+  Prüfung, nullgeprüft falls das Fenster erst lazily bei Bedarf entsteht).
+- **U1 (2026-07-13): Tabellen als Bedarfsfenster + Fenstergeometrie-Fixierung.** Alle drei
+  Reiter-Dialoge (`SeededPlaneDialog`, `PlaneRelationsDialog`, `EvaluationDialog`) haben ihre
+  jeweils dominante Tabelle in ein eigenes, lazily erzeugtes `QDialog(this, Qt::Tool)`
+  ausgegliedert (T18-Muster, reines Reparenting ohne Signal-/Slot-Umbau — V60b-Präzedenzfall
+  bestätigt das erneut). `SemiAutoReconDialog` (der äußere Tab-Wrapper) fixiert seine Größe über
+  `mainLayout->setSizeConstraint(QLayout::SetFixedSize)`; da `QStackedLayout` (intern von
+  `QTabWidget` genutzt) standardmäßig die MAXIMALE `sizeHint()` über alle Tab-Seiten liefert
+  (nicht nur die der aktuell sichtbaren), fixiert das die Fenstergröße automatisch aufs Maximum
+  aller drei Reiter, ganz ohne eigene Größen-Buchhaltung. Default-Position beim ersten `show()`
+  einer Dialog-Instanz: `mainWindow->findChild<QDockWidget*>("DockableDBTree")` (Objektname aus
+  `qCC/ui_templates/mainWindow.ui:544`, `dockWidgetArea=1` == `Qt::LeftDockWidgetArea`) ->
+  `dbTreeDock->mapToGlobal(QPoint(0,0))`, Fallback `mainWindow->mapToGlobal(QPoint(0,0))` bei
+  `nullptr`. Details/Entscheidungsbegründungen: `qSemiAutoRecon/docs/session-handoff.md`
+  Abschnitt "U1 umgesetzt".
 
 ### Skalarfeld-Fakten (aus T2, 2026-07-03)
 

@@ -10,6 +10,7 @@
 #include <QDialog>
 
 class QCloseEvent;
+class QShowEvent;
 class QTabWidget;
 class QWidget;
 
@@ -68,11 +69,22 @@ signals:
 
 protected:
 	void closeEvent(QCloseEvent* event) override;
+	//! U1: positions this dialog over the DB-tree sidebar on the very FIRST show() of the
+	//! session (V-step result: QMainWindow::findChild<QDockWidget*>("DockableDBTree"), fallback
+	//! top-left corner of the main window's client area if not found) -- subsequent show()
+	//! calls (e.g. re-activating the plugin action after the user moved the window) leave the
+	//! current position untouched (see m_hasPositionedOnce).
+	void showEvent(QShowEvent* event) override;
 
 private slots:
 	void onCurrentTabChanged(int index);
 
 private:
+	//! U1: the actual default-position logic, factored out of showEvent() so it only runs once
+	//! (guarded by m_hasPositionedOnce there) -- computes the DB-tree dock's top-left corner in
+	//! global screen coordinates and move()s this dialog there.
+	void positionOverDbTreeSidebar();
+
 	QTabWidget* m_tabs;
 	QWidget* m_seededPlanesPlaceholder;
 	QWidget* m_trimRelationsPlaceholder;
@@ -88,4 +100,13 @@ private:
 	//! wrongly skipped). Initialized to kSeededPlanesTabIndex (the tab that's active on
 	//! construction).
 	int m_previousTabIndex;
+	//! U1: true once positionOverDbTreeSidebar() has run for this dialog INSTANCE (the instance
+	//! is kept alive/hidden across tool sessions within one qCC run, same lifetime pattern as
+	//! the per-tab dialogs) -- guards showEvent() so a user-moved position is never overridden
+	//! by a later re-activation of the plugin action within the same qCC session (P14 point 3:
+	//! "kein Zurueckspringen bei erneutem doAction()"). Deliberately NOT persisted across qCC
+	//! sessions (P14 point 3: "KEINE Persistenz ueber Sessions" -- a fresh qCC process always
+	//! gets a fresh SemiAutoReconDialog instance, so this naturally resets to false then, no
+	//! extra code needed).
+	bool m_hasPositionedOnce;
 };

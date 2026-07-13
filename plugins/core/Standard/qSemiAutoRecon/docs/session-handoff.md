@@ -2167,3 +2167,214 @@ erzeugte ASCII-DXF-Datei):
 4. **CSV unveraendert Meter:** die begleitende CSV-Datei (falls "Export CSV" aktiviert) oeffnen
    und dieselben Werte wie VOR diesem Fix pruefen (Meter, keine Skalierung) -- die CSV-Spalten
    duerfen sich nicht geaendert haben (kein neues Format, keine neue Spalte).
+
+## U1 umgesetzt (2026-07-13): Pluginfenster fix + Tabellen als Bedarfsfenster + Default-Position
+
+### V-Schritt (Pflicht, vor jeder Codeaenderung durchgefuehrt)
+
+**1. Groessen-Treiber je Reiter (verifiziert):**
+- Reiter 1 (`SeededPlaneDialog`, `resize(760, 260)` bei `SeededPlaneDialog.cpp:63` vor dieser
+  Aenderung): Haupttreiber war `m_seedTable` (`QTableWidget`, 6 gestretchte Spalten,
+  `setMinimumHeight(180)` bei Zeile 73) im (vorher bereits collapsiblen) `m_detailsWidget`
+  (Zeile 200-210 alt) samt `m_removeSeedButton`. Der `controlsLayout` (14-zeiliges
+  `QFormLayout` mit allen Parametern) ist der eigentliche "Formular"-Teil und bleibt im
+  Hauptdialog -- kein Bedarfsfenster-Kandidat (kein Tabellen-Widget, kein dominanter
+  Platzverbrauch).
+- Reiter 2 (`PlaneRelationsDialog`): Haupttreiber `m_table` (Relations-Tabelle, 7 Spalten,
+  `setStretchLastSection`), bereits collapsible ueber `m_resultsToggleButton`/
+  `setResultsExpanded()` (Zeile 293-298 alt) -- dieser Mechanismus wird durch das
+  Bedarfsfenster ERSETZT, nicht ergaenzt. 5 `QGroupBox`en (Interactive/Display/History/
+  Automatic/Export) bleiben im Hauptdialog.
+- Reiter 3 (`EvaluationDialog`): Haupttreiber `m_table` (Kennzahlen, 5 Spalten,
+  Warnfaerbung via `refreshWarnHighlighting()`), war NICHT collapsible (kein
+  Toggle-Mechanismus vorhanden) -- direkter Umzug ins Bedarfsfenster ohne Vorstufe.
+
+**2. DB-Tree-Dock-Geometrie:** Objektname **`DockableDBTree`**
+(`qCC/ui_templates/mainWindow.ui:544`, `dockWidgetArea=1` == `Qt::LeftDockWidgetArea`,
+NUR gelesen). Zugriffspfad vom Plugin aus (kein plugin-seitiges Interface dafuer vorhanden):
+`m_app->getMainWindow()->findChild<QDockWidget*>("DockableDBTree")` -- kein bestehender
+`findChild<QDockWidget*>`-Aufruf im gesamten Repo (neu, aber robust: Objektname liegt fest in
+der `.ui`-Datei, kein generierter/berechneter Name). Fallback bei `nullptr` (Auftrag): linke
+obere Ecke des Hauptfenster-Client-Bereichs (`mainWindow->mapToGlobal(QPoint(0,0))`).
+Implementiert in `SemiAutoReconDialog::positionOverDbTreeSidebar()`.
+
+**3. T28/P12-Wechselwirkung:** unproblematisch -- T28 erweitert laut P12-Prompt die
+Seed-Tabelle (`m_seedTable`) selbst (weitere Spalten/Zeilen), nicht deren Container. Da die
+Tabelle jetzt in `m_seedTableWindow` lebt (eigenstaendiges, groessenveraenderbares
+`QDialog(this, Qt::Tool)`), zieht eine spaetere Erweiterung einfach mit um -- keine
+Ruecksprache mit P12 noetig, kein Anpassungsbedarf in diesem Prompt selbst.
+
+**4. Space-Guard-Regression bestaetigt (AGENTS.md `isAncestorOf`-Detail, Kernbefund dieser
+Session):** `QWidget::isAncestorOf(child)` liefert laut Qt-Doku nur dann `true`, wenn beide
+Widgets **im selben (Top-Level-)Fenster** liegen ("and both widgets are within the same
+window") -- NICHT rein ueber die `parentWidget()`-Kette unabhaengig vom Fenster, wie man aus
+dem Namen vermuten koennte. `SeededPlaneDialog::onSpaceShortcutActivated()` (vorher Zeile 455)
+nutzte `m_seedTable->isAncestorOf(focused)` -- sobald `m_seedTable` in `m_seedTableWindow`
+(eigenes Top-Level-Fenster) umzieht, waere dieser Check bei fokussierter Tabelle im
+Bedarfsfenster faelschlich `false` gewesen (Space haette dort ungewollt Capture ausgeloest,
+statt normale Tabellennavigation zuzulassen). GLEICHES Muster/GLEICHES Risiko zusaetzlich in
+`PlaneRelationsDialog::onUndo/RedoShortcutActivated()` (`m_table->isAncestorOf(focused)`,
+vorher Zeile 358/377) -- war im Auftrag nicht explizit genannt (Fokus lag auf Space/Reiter 1),
+aber strukturell identisch, daher mitgefixt.
+
+### Entscheidungen
+
+**Tab-Wechsel-Groessenverhalten:** Fixierung auf das MAXIMUM der drei Reiter (nicht
+"Groesse folgt aktivem Tab"). Begruendung: `QStackedLayout` (intern von `QTabWidget`
+genutzt) liefert per Default bereits die MAXIMALE `sizeHint()` ueber alle Seiten, nicht nur
+die der aktuellen -- das ist wohlbekanntes Qt-Verhalten (der Grund, warum ein gewoehnliches
+`QTabWidget` beim Wechsel zu einer kleineren Seite traditionell NICHT sichtbar schrumpft; wer
+das Gegenteil will, muss aktiv dagegen arbeiten). Ein `QLayout::SetFixedSize` auf
+`SemiAutoReconDialog`s `mainLayout` (der nur den `QTabWidget` enthaelt) erreicht die
+"Maximum"-Variante daher OHNE eigenen Code -- keine manuelle Groessen-Buchhaltung noetig, und
+diese Variante wirkt ruhiger (kein Groessensprung bei jedem Tab-Klick), gerade weil das Fenster
+laut Punkt 3 direkt neben der DB-Tree-Seitenleiste sitzt (ein springendes Fenster dort waere
+besonders auffaellig). `setSizeConstraint(QLayout::SetFixedSize)` (statt hartem
+`setFixedSize()`) wie im Auftrag bevorzugt -- die Groesse folgt weiterhin echten
+Inhaltsaenderungen (laengere uebersetzte Labels etc.), ist aber nie durch Ziehen
+veraenderbar. Dieselbe Technik (`setSizeConstraint(QLayout::SetFixedSize)` auf dem jeweiligen
+`mainLayout`) wird in allen drei Tab-Dialogs selbst angewendet, nachdem deren Tabelle
+ausgegliedert wurde.
+
+**DB-Tree-Dock-Findung:** `findChild<QDockWidget*>("DockableDBTree")` auf
+`m_app->getMainWindow()` (uebergeben als `parentWidget()` von `SemiAutoReconDialog`, gesetzt in
+`qSemiAutoReconPlugin::ensureDialog()`). Position: `dbTreeDock->mapToGlobal(QPoint(0,0))` --
+linke obere Ecke des Docks in globalen Bildschirmkoordinaten, direkt an `move()` uebergeben.
+Fallback (Dock nicht gefunden ODER `parentWidget()` null): `mainWindow->mapToGlobal(QPoint(0,0))`
+(linke obere Ecke des Hauptfenster-Client-Bereichs, wie im Auftrag vorgegeben).
+
+**Space-Guard-Loesung:** Guard kennt das jeweilige Bedarfsfenster explizit (Auftragsvorschlag
+"z. B. Guard kennt das Bedarfsfenster explizit" -- umgesetzt wie vorgeschlagen). Zusaetzliche
+Bedingung `m_seedTableWindow && m_seedTableWindow->isAncestorOf(focused)` (analog fuer
+`m_relationsTableWindow` bei Ctrl+Z/Ctrl+Y) neben der bestehenden `m_seedTable->isAncestorOf(...)`-
+Pruefung -- beide Pruefungen zusammen decken sowohl "Bedarfsfenster nie geoeffnet" (Fenster ist
+`nullptr`, zweite Bedingung kurzgeschlossen) als auch "Bedarfsfenster offen und Tabelle darin
+fokussiert" (zweite Bedingung greift, wo die erste laut Qt-Doku nicht mehr greifen wuerde) ab.
+`EvaluationDialog` hat keinen eigenen Shortcut mit Fokus-Guard (keine Aenderung noetig).
+
+**Sitzungs-Groessenmerken der Bedarfsfenster:** keine eigene `QSize`-Buchhaltung -- alle drei
+Bedarfsfenster (`m_seedTableWindow`/`m_relationsTableWindow`/`m_metricsTableWindow`) werden
+lazily EINMAL erzeugt und danach nur versteckt/gezeigt (nie geloescht), exakt dasselbe
+"Instanz bleibt fuer die Session am Leben"-Muster wie die drei Tab-Dialoge selbst
+(`SeededPlanePlugin::activateForEmbedding()`) -- Qt behaelt die vom Nutzer gezogene Groesse
+eines verstecken Widgets automatisch bei, solange dieselbe Instanz wiederverwendet wird. Keine
+Persistenz ueber qCC-Sessions (Auftrag: bewusst nicht gefordert) -- als moegliche Ausbaustufe
+notiert (z. B. `QSettings`-basiert, kein bestehendes Muster im Repo dafuer, s. V-Schritt).
+
+**Default-Position "einmal pro Session":** `SemiAutoReconDialog::m_hasPositionedOnce` (bool,
+Instanzmember) -- `showEvent()` positioniert nur beim ERSTEN `show()` dieser Dialog-INSTANZ
+(die ueber die gesamte qCC-Sitzung hinweg wiederverwendet wird, s.
+`qSemiAutoReconPlugin::ensureDialog()`). Jede weitere Aktivierung (`doAction()` erneut via
+Menuklick) laesst die vom Nutzer verschobene Position unangetastet. Ein neuer qCC-Prozess
+erzeugt zwangslaeufig eine neue `SemiAutoReconDialog`-Instanz (`m_hasPositionedOnce` startet
+wieder bei `false`) -- keine Persistenz ueber Sessions ganz ohne Zusatzcode, wie gefordert.
+
+### Umsetzung (Datei:Zeile)
+
+- **`SeededPlanes/include/SeededPlaneDialog.h`:** `m_detailsToggleButton`/`m_detailsWidget`
+  entfernt, ersetzt durch `m_showSeedTableButton` + `m_seedTableWindow` (neuer
+  `QDialog*`-Member, ausfuehrlicher Klassenkommentar zur Lebensdauer). Neue private Methoden
+  `ensureSeedTableWindow()`/`onShowSeedTableClicked()`, `setDetailsExpanded()` entfernt.
+- **`SeededPlanes/src/SeededPlaneDialog.cpp`:** `resize(760, 260)` entfernt (Zeile 63 alt);
+  `m_showSeedTableButton` ersetzt den Toggle-Button im Layout; `mainLayout->
+  setSizeConstraint(QLayout::SetFixedSize)` neu; `ensureSeedTableWindow()` (T18-Muster,
+  reparentet `m_seedTable` + `m_removeSeedButton` in ein neues `QDialog(this, Qt::Tool)`,
+  `resize(640, 320)` initial, danach frei groessenveraenderbar); `onSpaceShortcutActivated()`
+  Guard erweitert (`focusInSeedTableWindow`, s. o.); `closeEvent()` schliesst
+  `m_seedTableWindow` explizit mit (V60b-Praezedenzfall, dieselbe Begruendung wie
+  `qSemiAutoReconPlugin::onDialogAboutToClose()`).
+- **`TrimRelations/include/PlaneRelationsDialog.h`:** `m_resultsToggleButton`/
+  `setResultsExpanded()` entfernt, ersetzt durch `m_showRelationsButton` +
+  `m_relationsTableWindow` + `onShowRelationsClicked()`/`ensureRelationsTableWindow()`.
+- **`TrimRelations/src/PlaneRelationsDialog.cpp`:** analog zu SeededPlaneDialog --
+  `mainLayout->setSizeConstraint(QLayout::SetFixedSize)` neu; `ensureRelationsTableWindow()`
+  reparentet `m_table`; `onUndo/RedoShortcutActivated()` beide um
+  `focusInRelationsTableWindow`-Bedingung erweitert; `closeEvent()` schliesst
+  `m_relationsTableWindow` mit.
+- **`Evaluation/include/EvaluationDialog.h`** / **`Evaluation/src/EvaluationDialog.cpp`:**
+  `m_showMetricsTableButton` + `m_metricsTableWindow` + `ensureMetricsTableWindow()`/
+  `onShowMetricsTableClicked()` neu; `closeEvent()` neu ueberschrieben (vorher keins noetig,
+  da kein eigener Interaktionsmodus) -- schliesst `m_metricsTableWindow` mit;
+  `mainLayout->setSizeConstraint(QLayout::SetFixedSize)` neu.
+- **`include/SemiAutoReconDialog.h`** / **`src/SemiAutoReconDialog.cpp`:** `resize(800, 500)`
+  entfernt; `mainLayout->setSizeConstraint(QLayout::SetFixedSize)` neu (Fixierung aufs
+  Tab-Maximum, s. Entscheidung oben); `showEvent()` neu ueberschrieben +
+  `positionOverDbTreeSidebar()` neu (DB-Tree-Dock-Suche + Fallback, s. o.);
+  `m_hasPositionedOnce`-Member neu (Einmal-pro-Session-Guard).
+
+### Build-/Testnachweis
+
+`cmake --build CloudCompare-build --config Release --parallel` -- exit 0, keine Fehler (voller
+Log auf Fehler/Failure-Muster durchsucht, keine Treffer ausser dem erwarteten "0 Error(s)").
+`SeededPlanePluginTests.exe` **14/14** gruen (Testanzahl in `qSemiAutoRecon/SeededPlanes/tests/`
+ist seit T25/B34 bereits auf 14 gewachsen, nicht mehr 12 wie in aelteren Prompt-Dokumenten
+vermerkt -- keine Regression, reiner Dokumentationsstand-Unterschied, hier zur Vermeidung von
+Verwirrung explizit festgehalten). `qPlaneRelationsTests.exe` **68/68** gruen (unveraendert seit
+R19). `EvaluationEngineTests.exe` **8/8** gruen (unveraendert). Alle drei Suiten laufen aus den
+AKTIVEN `qSemiAutoRecon/{SeededPlanes,TrimRelations,Evaluation}/tests/Release/`-Pfaden (die
+parallel existierenden `plugins/core/Standard/{SeededPlanePlugin,qPlaneRelations}/tests/`-
+Executables sind Altlasten eines frueheren, nicht mehr im aktiven CMake-Baum haengenden
+Build-Vorlaufs -- nicht angefasst, nicht Teil dieses Nachweises).
+
+`cmake --install CloudCompare-build --config Release` erfolgreich. Stale-DLL-Check:
+`CloudCompare-install/CloudCompare/plugins/` enthaelt genau EINE `qSemiAutoRecon.dll`
+(680960 Bytes, Zeitstempel identisch zur frisch gebauten Build-DLL) -- keine
+`SeededPlanePlugin.dll`/`qPlaneRelations.dll` im Install-Verzeichnis gefunden, kein
+Stale-DLL-Risiko.
+
+### Manuelle Pruefung (U1)
+
+Vorher: installierte qCC-Instanz mit diesem Stand starten (`CloudCompare-install/CloudCompare/
+CloudCompare.exe`), eine Punktwolke laden und selektieren, Plugin ueber das Menu aktivieren.
+
+1. **Default-Position + Fixgroesse:** Plugin oeffnen -- Fenster erscheint UEBER der
+   DB-Tree-Seitenleiste (linke Fensterkante ueberlappt/deckt die Seitenleiste ab), 3D-Bereich
+   ist frei sichtbar. Fenster laesst sich NICHT an einer Kante/Ecke in der Groesse ziehen
+   (Cursor zeigt keinen Resize-Pfeil an den Raendern), aber per Titelleiste frei verschieben.
+   Fehlschlag: Fenster ueberlappt den 3D-Bereich mittig/rechts, oder laesst sich doch
+   groessenziehen.
+2. **Position bleibt nach Re-Aktivierung:** Fenster verschieben, dann Plugin ueber
+   Menueklick erneut aktivieren (z. B. nach Tab-Wechsel oder Schliessen+Wiederoeffnen
+   INNERHALB derselben qCC-Sitzung, falls das Fenster nicht komplett neu erzeugt wird).
+   Fehlschlag: Fenster springt zurueck an die DB-Tree-Position.
+3. **Bedarfsfenster je Reiter:**
+   - Reiter 1: "Show seed table..."-Button oeffnet ein separates, betiteltes
+     ("Seed Table") Fenster mit der Seed-Tabelle + "Remove Seed"-Button. Seeds setzen
+     (Capture), Tabelle aktualisiert sich weiterhin live; Zeile auswaehlen + Remove Seed
+     funktioniert wie vorher. Fenster ist an allen Kanten resizebar.
+   - Reiter 2: "Show relations..."-Button oeffnet "Plane Relations"-Fenster mit der
+     Relations-Tabelle. Compute Relations ausloesen -- Tabelle befuellt sich im
+     Bedarfsfenster.
+   - Reiter 3: "Show metrics..."-Button oeffnet "Evaluation Metrics"-Fenster mit der
+     Kennzahlen-Tabelle inkl. Warnfaerbung (RMS-Schwelle ueberschreiten -> Zeile rot).
+   Fehlschlag: Button fehlt/tut nichts, Tabelle zeigt keine Daten, oder Interaktionen
+   (Auswahl, Remove) funktionieren nicht mehr.
+4. **Groesse bleibt in der Session:** eines der drei Bedarfsfenster groesserziehen,
+   schliessen (X-Button), erneut ueber den zugehoerigen Button oeffnen -- Fenster erscheint
+   wieder in der zuletzt gezogenen Groesse. Fehlschlag: Fenster faellt auf die
+   Ausgangsgroesse (640x320) zurueck.
+5. **Hauptdialog schliessen -> Bedarfsfenster schliessen mit:** mindestens ein
+   Bedarfsfenster offen lassen, Hauptdialog (SemiAutoReconDialog) schliessen -- das
+   Bedarfsfenster verschwindet ebenfalls (kein verwaistes Fenster bleibt sichtbar).
+6. **Space-Guard im Seed-Tabellen-Fenster (kritischster Punkt):** Reiter 1 aktiv,
+   "Show seed table..."-Fenster offen, in die Tabelle klicken (Fokus auf die Tabelle
+   legen), dann Leertaste druecken. Erwartet: KEIN Seed-Capture-Toggle (Status/Button auf
+   Reiter 1 aendert sich NICHT), Leertaste macht hoechstens normale Tabellennavigation.
+   Danach: 3D-View oder den Hauptdialog (nicht die Tabelle) fokussieren, Leertaste erneut
+   druecken -- Capture-Toggle funktioniert wie gewohnt (Button-Text wechselt zu
+   "Stop Capture (Esc)"). Fehlschlag: Leertaste in der fokussierten Tabelle loest trotzdem
+   Capture aus.
+7. **Regressions-Smoke:** ESC-Leiter (Capture starten, Esc druecken -> Capture stoppt, Esc
+   erneut -> Dialog schliesst NICHT unerwartet), Tab-Wechsel waehrend aktiver Seed-Geste
+   (Geste bricht sauber ab, Statuszeile zeigt "Seed capture stopped (switched tab)."),
+   Undo/Redo auf Reiter 2 (Ctrl+Z/Ctrl+Y, auch bei geoeffnetem Relations-Bedarfsfenster mit
+   fokussierter Tabelle -- analog Punkt 6, sollte ebenfalls geblockt sein) -- alles
+   unveraendert zum Vor-U1-Stand.
+
+### Ausbaustufen (nicht umgesetzt, bewusst)
+
+- Persistenz der Bedarfsfenster-Groessen UND der Hauptdialog-Position ueber qCC-Sessions
+  hinweg (`QSettings`) -- Auftrag verlangt explizit "KEINE Persistenz ueber Sessions" fuer
+  die Position; fuer die Bedarfsfenster-Groessen war Session-nah gefordert, nicht mehr.
+  Kein bestehendes `QSettings`-Muster im Repo, muesste neu eingefuehrt werden -- bewusst
+  nicht in diesem Task.
