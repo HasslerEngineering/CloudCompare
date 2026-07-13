@@ -257,6 +257,7 @@ consistently -- do not introduce synonyms for the same concept in new UI strings
 | Supersede | Marking an original source entity as replaced (hidden, tagged `Superseded`) by a newer trimmed/derived result, without deleting it. |
 | Entity | Generic term for any planar source (`ccPlane`/`ccFacet`) collected by `PlanarEntityAdapter`. |
 | Relation | A pairwise classification between two entities (coplanar/parallel/intersecting), optionally with a computed edge. |
+| Group | A set of Seeds (Tab 1) fitted together as one shared plane (`SeedRegion::groupId`); user-assignable via Ctrl+Click at capture time or "Assign group..." in the seed table (T28), with its own display color (D12 palette). |
 
 M3 also translated the two remaining German-language user-visible strings repo-wide (a
 `QMessageBox` confirmation in `SeededPlanePlugin::clearSeeds()` and the Compute-Relations status/

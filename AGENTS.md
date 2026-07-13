@@ -83,6 +83,7 @@ Hinweise:
 | `SeedVisualizationManager.cpp` | Marker (ccSphere + cc2DLabel) unter Wurzelknoten "SeededPlane Seed Markers"; seit T6 pro Seed-ID in einer Map getrackt für gezieltes `removeSeedMarker()` |
 | `PlaneFitter.cpp` | PCA-Fit: Kovarianz, CCCoreLib::Jacobi, RMS, Eigenwertverhältnis (min/max, T5). Kein cloud->computeNormals() — Normale ist ausschließlich die PCA-Ebenennormale pro Seed. Bestätigt CC-/Qt-frei (T7) |
 | `RegionGrower.cpp` (T7) | FIFO-Region-Growing über Octree-Kugelnachbarschaften, nur `CCCoreLib::DgmOctree` + `PlaneFitter`/`FittedPlane` — ebenfalls CC-/Qt-frei |
+| `SeedGroupPalette.cpp` (T28) | Gruppe->Farbe-Zuordnung (12er-Palette + Custom-Override je Gruppe), eigener `RgbColor`-POD-Typ — CC-/Qt-frei, testbar im selben `SeededPlanePluginTests`-Executable |
 
 Architekturregel: Algorithmik (PlaneFitter, RegionGrower) so weit wie möglich frei von
 CloudCompare-/Qt-Abhängigkeiten halten; UI-/Plugin-Glue nicht in die Algorithmik mischen.
@@ -348,6 +349,27 @@ da `ccOctree : public QObject, public CCCoreLib::DgmOctree`), ohne dass RegionGr
   konvertiert; numerische/boolesche `QVariant`s sind also sichtbar, ohne zusätzliche UI.
 - Für mehrere Schlüssel in einem Rutsch ist `setMetaData(QVariantMap, true)` der richtige
   Weg: existierende Schlüssel werden überschrieben, andere bleiben unangetastet.
+
+### Selektions-/Highlight-Fakt (aus T28, 2026-07-13)
+
+- `ccDrawableObject::setSelected(bool)`/`isSelected()` (Basis u. a. von `ccHObject`, damit auch
+  `ccSphere`/`ccGenericPrimitive`) ist der billigste native "Selected-State"-Mechanismus: sobald
+  `isSelected() == true`, zeichnet `ccHObject::draw()` automatisch eine Bounding-Box um das Objekt
+  (`ccHObject.cpp:847-851`, `context.bbDefaultCol`, Default-Verhalten `SELECTION_AA_BBOX`) — kein
+  eigener Zeichencode nötig, kein Geometrie-Neuaufbau. Praktisch für "Tabellenzeile ausgewählt ->
+  3D-Hervorhebung"-Anforderungen (D13 Stufe 1 in T28): einfach `setSelected()` auf dem
+  gewünschten Marker-Objekt umschalten + `redraw()`.
+
+### Architektur-Präzedenzfall: CC-/Qt-freie Datenhaltung testbar machen (aus T28, 2026-07-13)
+
+- Reine Zuordnungs-/Verwaltungslogik (hier: Gruppe -> Farbe, `SeedGroupPalette`) lässt sich nach
+  demselben Muster wie `PlaneFitter`/`RegionGrower`/`EvaluationEngine` CC-/Qt-frei halten (eigener
+  `RgbColor`-POD-Typ statt `ccColor::Rgb`/`QString`), auch wenn sie inhaltlich zu einer sonst
+  Qt-gebundenen Datenklasse (`SeedManager`, das bereits `QString` nutzt) gehört — die neue Logik
+  muss dafür nicht in dieselbe Klasse/Datei wandern, ein separates CC-/Qt-freies Modul reicht und
+  bleibt so im selben `CCCoreLib`-only Test-Executable exercierbar (`SeededPlanePluginTests`,
+  kein Qt-Link). Konvertierung zu/von den Qt/CC-Typen passiert an der Grenze im aufrufenden
+  Qt-Code (hier `SeededPlanePlugin.cpp`s `toRgb()`-Helfer).
 
 ### Tab-Embedding-Fakt (aus B31/P02, 2026-07-12)
 

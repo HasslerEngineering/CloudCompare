@@ -49,6 +49,194 @@ damit erledigt.
   fuehrt S1 einen kleinen JSON-Config-Mechanismus neu ein (dann fuer ALLE Grenzwerte
   konsistent andenken) oder Johannes meinte ein anderes Werkzeug.
 
+## T28 umgesetzt (2026-07-13, P12-Session): Seed-Verwaltung -- Gruppierung, Gruppenfarben, Selektions-Sync
+
+### V-Schritt (Pflicht, vor der Umsetzung durchgefuehrt)
+
+**Persistenz-Frage (Roadmap T28 vs. V70a-Fakt "Seeds/SeedRegion transient"):** verifiziert im
+Code, KEIN Widerspruch, erwartete Aufteilung bestaetigt:
+
+- `SeedRegion::groupId` (`SeedRegion.h:40`) ist bereits seit T24 ein transientes Feld im
+  `SeedManager` (sessiongebunden, ueberlebt keinen .bin-Roundtrip -- Seeds werden nie
+  gespeichert/geladen, V70a unveraendert gueltig).
+- `SeededPlanePlugin::applyPlaneMetadata()` (`SeededPlanePlugin.cpp:1884-1922`) schreibt
+  bereits seit T24 `kMetaGroupId` ("SeededPlane.GroupId") auf die ERGEBNIS-`ccPlane`-Entity
+  -- das ist bereits genau die erwartete Aufteilung (Gruppen-ID auf dem Ergebnis
+  persistent, Live-Seed-Gruppierung selbst transient). T28 musste also NUR noch die
+  fehlende Gruppen-FARBE als analoge Metadaten-Ergaenzung nachziehen (kein neuer
+  Mechanismus, kein Umbau) -- s. "Persistenz" unten. Kein STOPP noetig.
+
+### Entscheidungen (D12/D13 aus Roadmap uebernommen, nicht neu aufgemacht)
+
+- **D12 (12er-Palette + Custom-Picker):** neue CC-/Qt-freie Klasse `SeedGroupPalette`
+  (`SeededPlanes/include/SeedGroupPalette.h` + `.../src/SeedGroupPalette.cpp`) -- 12 fest
+  benannte, Okabe-Ito-artige (farbfehlsichtstauglich unterscheidbare) Basisfarben, deterministisch
+  per `(groupId - 1) % 12` einer Default-Palettenfarbe zugeordnet (stabil ueber Undo/Redo, da
+  reine Funktion von `groupId`, kein verstecktes Session-Zaehlwerk). Custom-Farbe pro Gruppe via
+  `setCustomColor()`, mit Palette-Auswahl gegenseitig exklusiv (Zuweisen eines Paletteneintrags
+  loescht eine vorherige Custom-Farbe). Bewusst KEIN `ccColor::Rgb`/`QString` in dieser Klasse
+  (eigener `RgbColor`-POD-Typ) -- Architekturregel "Algorithmik/Datenhaltung CC-/Qt-frei", analog
+  `PlaneFitter`/`RegionGrower`/`EvaluationEngine`, damit die Zuordnungslogik im
+  `SeededPlanePluginTests`-Executable (nur `CCCoreLib`-Link) testbar ist.
+- **D13 (Selected-State/BBox Stufe 1):** `ccSphere::setSelected(bool)` (geerbt von
+  `ccDrawableObject`) auf der T26-Farb-Marker-Kugel -- `ccHObject::draw()` zeichnet die
+  Bounding-Box automatisch, sobald `m_selected == true` (`ccHObject.cpp:847-851`,
+  `context.bbDefaultCol`, `SELECTION_AA_BBOX`-Default), kein Custom-Zeichencode noetig. Kein
+  Ring-Overlay/Helligkeit (bewusst Stufe 1, s. Roadmap D13-Notiz). Rueckrichtung 3D-Klick ->
+  Tabellenzeile NICHT gebaut (Auftrag: nur Handoff-Notiz als Ausbaustufe, s. u.).
+
+### Umsetzung (Datei:Zeile)
+
+1. **Tabelle erweitert** (`SeededPlaneDialog.h/.cpp`): Spalte "Color" neu eingefuegt (Position 2,
+   nach "Group") -- `kColumnCount` 6 -> 7 (`SeededPlaneDialog.cpp` anonymer Namespace,
+   `kColumnSeedId..kColumnNormal`). Mehrfachauswahl aktiviert
+   (`QAbstractItemView::ExtendedSelection`, vorher `SingleSelection`). Farb-Spalte zeigt fuer
+   gruppierte Seeds eine `QComboBox` mit Swatch-Icon je Zeile (12 Paletteneintraege +
+   "Custom..."), fuer ungruppierte Seeds ein einfaches "-" (keine Gruppe = keine zuweisbare
+   Gruppenfarbe). `updateSeeds()` (Header + `.cpp`) bekam einen dritten Parameter
+   `const SeedGroupPalette&`, damit die Tabelle die aktuelle Zuordnung anzeigen kann; behaelt die
+   Zeilenauswahl ueber einen Rebuild hinweg (Seed-ID-basiert), damit ein Refit die
+   D13-Markierung nicht kommentarlos aufhebt.
+2. **Umgruppieren** (`SeededPlaneDialog::onAssignGroupClicked()` + neuer Button
+   "Assign group..." neben "Remove Seed" im Seed-Tabellen-Bedarfsfenster): sammelt die
+   Seed-IDs der aktuellen Mehrfachauswahl, `QInputDialog::getItem()` bietet bestehende
+   Gruppen + "New group" an (bewusst kein Custom-Dialog -- P12 verlangt nur "bestehende
+   oder neue Gruppe", kein bestimmtes Widget). Signal `assignGroupRequested(seedIds,
+   targetGroupId)` -> `SeededPlanePlugin::assignSeedsToGroup()`
+   (`SeededPlanePlugin.cpp`, neu): `pushUndoSnapshot()` zuerst (Snapshot-Muster wie jede
+   andere Seed-Mutation), setzt `SeedRegion::groupId` fuer alle betroffenen Seeds, loest
+   alte Gruppen mit nur noch einem Restmitglied wieder auf (identische Regel wie
+   `removeSeed()`s T24-Handling), ruft dann `runFitForAllSeedsImpl(/*forceRefit=*/true)`
+   -- die VORHANDENE Multi-Seed-Maschinerie berechnet jede betroffene Einheit (alte wie
+   neue Gruppe) konsistent neu. Entity-Ersetzung laeuft ausschliesslich ueber
+   `removeGroupPlaneResult()`/`removePlaneResult()` (unveraendert, B31-Signal
+   `entityAboutToBeRemovedFromDB` bleibt intakt, da `runFitForAllSeedsImpl`/`fitSeedUnit`
+   selbst nichts Neues an dieser Stelle einfuehrt). Undo stellt `SeedManager` wieder her
+   (Gruppierung inklusive); die `SeedGroupPalette`-Zuordnung selbst ist NICHT Teil des
+   Undo-Snapshots (nur `SeedManager` wird gesnapshotet, wie bisher) -- eine per Undo
+   wieder aufgeloeste Gruppen-ID hinterlaesst hoechstens eine verwaiste, nie wieder
+   referenzierte Palette-Zuordnung (harmlos, kein Speicherleck: `SeedGroupPalette` ist ein
+   simple `std::map`).
+3. **Gruppenfarben:** `SeedSphereColorMode` um `Group` erweitert
+   (`SeedVisualizationManager.h:18-34`) -- ComboBox-Eintrag "Group colour" als dritte
+   Zeile (`SeededPlaneDialog.cpp`, Reihenfolge = Enum-Reihenfolge, RMS/Uniform-Zeilen
+   unangetastet). `SeedVisualizationManager::setSeedGroupColor(seedId, color)` (neu)
+   cached die Gruppenfarbe pro Seed (`m_lastGroupColorBySeed`, paralleles Muster zu
+   T27s `m_lastRmsColorBySeed`) und faerbt die Kugel NUR um, wenn der Group-Modus aktiv
+   ist (T27/B34-Vorgabe: RMS-Refit im Group-Modus faerbt NICHT um, `applyColorModeToSphere()`
+   liest im `Group`-Fall den Cache statt `rmsColor`). `SeededPlanePlugin::setGroupPaletteIndex()`/
+   `setGroupCustomColor()` (neu) aktualisieren `m_seedGroupPalette` und stossen
+   `applyGroupColorToMembers()` an (iteriert alle Seeds der Gruppe, ruft
+   `setSeedGroupColor()`). B34-Live-Refit-Pfad (`RefitObserver`/`recolorMembers`-Closures in
+   `fitSeedUnit()`/`restoreVisualsFromSeedState()`) bleibt unveraendert -- die dortigen Aufrufe
+   gehen weiterhin an `setSeedColorMarker()` (RMS-Cache-Update), das unabhaengig vom aktiven
+   Modus laeuft (Cache-Update-Pflicht aus P12 Punkt 3 erfuellt); nur die tatsaechliche
+   Kugel-Einfaerbung haengt vom Modus ab (in `applyColorModeToSphere()` zentral entschieden).
+4. **Selektions-Sync Tabelle->3D** (`SeededPlaneDialog::onSeedTableSelectionChanged()`, neu,
+   ersetzt den alten `updateRemoveButtonState()`-Slot als `itemSelectionChanged`-Handler):
+   sammelt alle ausgewaehlten Seed-IDs, emittiert `selectedSeedIdsChanged(seedIds)` ->
+   `SeededPlanePlugin::setSelectedSeedIds()` (neu) setzt `ccSphere::setSelected(true)` fuer
+   jede ausgewaehlte Seed-Kugel, `false` fuer alle anderen (Tabelle ist alleinige
+   Quelle der Wahrheit, kein Konflikt mit einer 3D->Tabelle-Rueckrichtung, da diese nicht
+   existiert). `SeedVisualizationManager::setSeedMarkerSelected()` (neu) kapselt den
+   `isSelected()`-Vergleich + bedingten Redraw.
+5. **Persistenz** (gemaess V-Schritt): `kMetaGroupColorR/G/B` (drei separate 0-255-Int-Keys,
+   gleiche Konvention wie die bestehenden Normal-/Centroid-XYZ-Tripel, NICHT ein gepackter
+   Wert, damit jeder Kanal einzeln im Properties-Panel "Meta data" sichtbar bleibt) neu in
+   `applyPlaneMetadata()` (`SeededPlanePlugin.cpp:1908-1915`) -- NUR geschrieben, wenn
+   `seed.groupId > 0` (eine ungruppierte Ebene hat keine sinnvolle Gruppenfarbe). Werte kommen
+   aus `m_seedGroupPalette.colorForGroup(seed.groupId)` (aktueller effektiver Farbwert, ob
+   Palette oder Custom, macht fuer die Persistenz keinen Unterschied). **Metadaten-Keys fuers
+   X0-Schnittstellen-Dokument:** `SeededPlane.GroupId` (int, -1 = ungruppiert, bereits seit T24
+   vorhanden), `SeededPlane.GroupColorR`/`GroupColorG`/`GroupColorB` (int 0-255, NUR vorhanden
+   wenn GroupId > 0).
+6. **Glossar/Englisch:** neuer Eintrag "Group" in `projectPlan.md` Glossar-Tabelle. Alle neuen
+   UI-Strings englisch (`tr()`-Text: "Assign group...", "Group colour", "Custom...",
+   "Choose Group Color", "Assign Group", "Assign %1 selected seed(s) to:", "New group").
+
+### Neue Unit-Tests (`test_seed_group_palette.cpp`, CC-/Qt-frei)
+
+8 neue Tests fuer `SeedGroupPalette`: deterministische/stabile Default-Zuordnung (auch ueber
+mehrere Instanzen hinweg), Palettengroesse-Wraparound (Gruppe 13 = Gruppe 1s Default), alle 12
+Paletteneintraege paarweise verschieden, Palette-Index-Override, Custom-Farbe-Override (inkl.
+`hasCustomColor()`-Flag), Palette-Zuweisung loescht eine vorherige Custom-Farbe,
+`forgetGroup()` stellt den deterministischen Default wieder her, `clear()` verwirft alle
+Zuweisungen.
+
+### Build-/Testnachweis (2026-07-13)
+
+`cmake --build CloudCompare-build --config Release --parallel` fuer `qSemiAutoRecon` UND alle
+drei Test-Targets einzeln gruen (kein Fehler, nur das vorbestehende, nicht durch diese Session
+verursachte AutoMoc-Warning "Class SeededPlanePlugin implements ... ccStdPluginInterface but does
+not list it in Q_INTERFACES" -- unveraendert seit vor dieser Session, harmlos, betrifft nur
+`qobject_cast`-Nutzung auf `SeededPlanePlugin`, die nirgendwo im Code vorkommt). Test-Ergebnisse:
+
+- `SeededPlanePluginTests.exe`: **22/22** (14 bestehende + 8 neue `SeedGroupPalette`-Tests).
+- `qPlaneRelationsTests.exe`: **68/68** (unveraendert).
+- `EvaluationEngineTests.exe`: **8/8** (unveraendert).
+
+`cmake --install CloudCompare-build --config Release` erfolgreich (zweimal ausgefuehrt, nach
+einem Include-Aufraeumschritt erneut). Stale-DLL-Check: `CloudCompare-install/CloudCompare/
+plugins/` enthaelt genau EINE `qSemiAutoRecon.dll` (715264 Bytes, Zeitstempel identisch zur
+frisch gebauten Build-DLL), kein `SeededPlanePlugin.dll`/`qPlaneRelations.dll`.
+
+### Manuelle Pruefung (T28)
+
+Vorher: installierte qCC-Instanz starten (`CloudCompare-install/CloudCompare/CloudCompare.exe`),
+Punktwolke laden/selektieren, Plugin oeffnen, Reiter 1 ("Seeded Planes"), "Show seed table..."
+oeffnen.
+
+1. **Neue Tabellen-Spalten:** mehrere Seeds setzen (mind. 2 davon per Ctrl+Click zu einer
+   Gruppe verbunden). Tabelle zeigt 7 Spalten: Seed ID, Group, Color, Number of Points, Fit
+   Status, RMS Error, Normal. Gruppierte Zeilen zeigen in "Color" eine ComboBox mit farbigem
+   Swatch-Icon; ungruppierte Zeilen zeigen "-". Fehlschlag: Spalte fehlt, oder ungruppierte
+   Zeile zeigt faelschlich eine ComboBox.
+2. **Assign group + Refit + Undo:** zwei bislang ungruppierte/verschiedene Seeds in der Tabelle
+   per Ctrl-Klick markieren (Mehrfachauswahl) -> "Assign group..." -> im Dialog "New group"
+   waehlen -> OK. ERWARTET: Status-/Konsolenmeldung "Assigned 2 seed(s) to group N", die
+   betroffene(n) Flaeche(n) im 3D-Bereich fitten neu (eine gemeinsame Flaeche statt zwei
+   einzelner, falls beide vorher gefittet waren), Tabelle zeigt beide Zeilen jetzt mit
+   derselben Group-Nummer + demselben Farb-Swatch. "Undo" klicken -> vorherige Gruppierung
+   (und Flaechenaufteilung) ist wiederhergestellt. FEHLSCHLAG: kein Refit, Undo stellt nicht
+   den Vorzustand her, oder Konsole zeigt einen Fehler.
+3. **Gruppenfarbe aendern + Group-Farbmodus:** bei einer gruppierten Zeile in der Color-Spalte
+   einen anderen Palette-Eintrag waehlen -> Swatch in ALLEN Zeilen dieser Gruppe aktualisiert
+   sich sofort. "Sphere color mode" auf "Group colour" umschalten (Dropdown im Hauptdialog) ->
+   alle Kugeln dieser Gruppe zeigen sofort die gewaehlte Gruppenfarbe; ungruppierte Seeds
+   zeigen Weiss (kein Cache-Eintrag). Zurueck auf "Fit quality (RMS)" -> Kugeln zeigen wieder
+   RMS-Gruen/Gelb/Rot wie vor dem Umschalten (T27-Pruefpunkt bleibt erfuellt). "Custom..."
+   waehlen -> Farbdialog oeffnet, Farbe waehlen -> Swatch + (im Group-Modus) Kugeln uebernehmen
+   die exakte gewaehlte Farbe. FEHLSCHLAG: Kugeln faerben sich im Group-Modus waehrend eines
+   Refits um (duerfen sie nicht, nur RMS-/Uniform-Modi reagieren auf Refits), oder RMS-Modus
+   zeigt nach dem Zurueckschalten eine falsche/veraltete Farbe.
+4. **Tabellen-Mehrfachauswahl -> BBox-Highlight:** mehrere Zeilen per Ctrl-Klick auswaehlen ->
+   die zugehoerigen Farb-Marker-Kugeln im 3D-Bereich zeigen eine Bounding-Box-Umrandung
+   (CC-Standard-Selected-State). Auswahl aufheben (Klick ins Leere der Tabelle oder Strg-Klick
+   erneut auf die Zeile) -> Umrandung verschwindet. FEHLSCHLAG: keine Umrandung erscheint, oder
+   sie bleibt nach Abwahl bestehen.
+5. **Keep Results -> Persistenz-Roundtrip:** eine gruppierte Flaeche fitten (Farbe ungleich
+   Default-Palette-Index 0 waehlen, damit ein Unterschied sichtbar ist), "Keep Results", Projekt
+   als .bin speichern, qCC neu starten, .bin laden. Ergebnis-Ebene (`ccPlane`) im DB-Tree
+   auswaehlen -> Properties-Panel "Meta data" zeigt `SeededPlane.GroupId` (> 0) UND
+   `SeededPlane.GroupColorR`/`GroupColorG`/`GroupColorB` mit den erwarteten 0-255-Werten.
+   FEHLSCHLAG: GroupColor-Keys fehlen nach dem Roundtrip, oder Werte weichen von der vor dem
+   Speichern gewaehlten Farbe ab.
+6. **Regressions-Smoke Reiter 1:** Capture Seed, Fit, Remove Seed, Tab-Wechsel waehrend aktiver
+   Geste (Geste bricht sauber ab) -- alles unveraendert zum Vor-T28-Stand. Space-Guard im
+   Seed-Tabellen-Fenster (U1-Pruefpunkt) weiterhin intakt: Tabelle fokussieren, Leertaste ->
+   kein Capture-Toggle.
+
+### Ausbaustufen (nicht umgesetzt, bewusst -- P12-Vorgabe "kein Scope-Creep")
+
+- **Rueckrichtung 3D-Klick -> Tabellenzeile:** Roadmap nennt sie als "billige Ausbaustufe" fuer
+  D13, P12 verlangt explizit, sie NICHT zu bauen. Kandidat fuer eine spaetere Session: Klick auf
+  eine Farb-Marker-Kugel im 3D-Bereich waehlt die zugehoerige Tabellenzeile aus (umgekehrte
+  Signalrichtung von `setSelectedSeedIds()`).
+- **Ring-Overlay/Helligkeits-Highlight statt BBox (D13 Ausbaustufe):** Roadmap nennt es
+  ausdruecklich als spaetere Option, falls die BBox-Loesung sich als zu unauffaellig erweist.
+- **Seed-Move/Brush-Features:** dokumentierte Backlog-TODOs (`SeededPlanePlugin.cpp:559-560`),
+  von P12 explizit als Nicht-Scope benannt.
+
 ## B34 (2026-07-13, erledigt): Seed-Kugel-RMS-Farbe aktualisiert jetzt bei jedem Refit
 
 **Hypothesenpruefung (P13):** H1 (T27-Cache-Regression) vs. H2 (Vor-T27-Luecke), NICHT
