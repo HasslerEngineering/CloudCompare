@@ -75,6 +75,38 @@ namespace
 		v = normal.cross(u);
 	}
 
+	//! E1a: Newell's method -- a polygon normal estimate that stays well-defined even when one
+	//! vertex triple happens to be collinear (unlike a single cross(v1-v0, v2-v0)). Returns false
+	//! (leaving `outNormal` untouched) if the accumulated normal is near zero, i.e. `polygon` has
+	//! fewer than 3 points or all its vertices are (quasi-)collinear -- both are the degenerate
+	//! cases isPointInsideConvexPolygon() must refuse rather than crash on.
+	bool computeNewellNormal(const std::vector<CCVector3d>& polygon, CCVector3d& outNormal)
+	{
+		if (polygon.size() < 3)
+		{
+			return false;
+		}
+
+		CCVector3d sum(0, 0, 0);
+		const size_t n = polygon.size();
+		for (size_t i = 0; i < n; ++i)
+		{
+			const CCVector3d& curr = polygon[i];
+			const CCVector3d& next = polygon[(i + 1) % n];
+			sum.x += (curr.y - next.y) * (curr.z + next.z);
+			sum.y += (curr.z - next.z) * (curr.x + next.x);
+			sum.z += (curr.x - next.x) * (curr.y + next.y);
+		}
+
+		const double lengthSq = sum.dot(sum);
+		if (lengthSq < kDegenerateEpsilon)
+		{
+			return false;
+		}
+		outNormal = sum / std::sqrt(lengthSq);
+		return true;
+	}
+
 	//! Parameter interval of the (common) intersection line restricted to one surface.
 	struct LineInterval
 	{
@@ -1406,5 +1438,69 @@ namespace RelationEngine
 			result.polygon.push_back(to3D(p));
 		}
 		return result;
+	}
+
+	bool isPointInsideConvexPolygon(const CCVector3d& point, const std::vector<CCVector3d>& polygon3D,
+	                                double tolerance)
+	{
+		CCVector3d normal;
+		if (!computeNewellNormal(polygon3D, normal))
+		{
+			return false;
+		}
+
+		CCVector3d u;
+		CCVector3d v;
+		buildPlaneFrame(normal, u, v);
+		const CCVector3d origin = centroidOf(polygon3D);
+
+		auto to2D = [&](const CCVector3d& p) -> Vec2 {
+			const CCVector3d rel = p - origin;
+			return { rel.dot(u), rel.dot(v) };
+		};
+
+		// Project `point` onto the polygon's plane first -- only the lateral position is judged,
+		// the plane-normal distance is deliberately not part of this test (see header doc comment).
+		const double planeD = normal.dot(origin);
+		const double offset = normal.dot(point) - planeD;
+		const CCVector3d pointOnPlane = point - normal * offset;
+		const Vec2 p2 = to2D(pointOnPlane);
+
+		// Same per-edge cross2 sign test clipPolygon2D() uses, but self-contained: the polygon's
+		// own winding is unknown/orientation-free (facets are stored without a fixed CW/CCW
+		// convention, same as elsewhere in this file), so instead of assuming a keepSign, each
+		// edge's sign is checked for internal consistency against the polygon's own centroid
+		// (2D-projected origin is (0,0) by construction), which is guaranteed to lie strictly
+		// inside a non-degenerate convex polygon.
+		const size_t n = polygon3D.size();
+		for (size_t i = 0; i < n; ++i)
+		{
+			const Vec2 e0 = to2D(polygon3D[i]);
+			const Vec2 e1 = to2D(polygon3D[(i + 1) % n]);
+			const Vec2 edge = { e1.x - e0.x, e1.y - e0.y };
+			const double edgeLengthSq = dot2(edge, edge);
+			if (edgeLengthSq < kDegenerateEpsilon)
+			{
+				continue; // zero-length edge (duplicate vertex) -- no constraint to test.
+			}
+
+			// Centroid side, as a sign (+1/-1); the centroid is exactly on the line only for a
+			// degenerate (collinear/zero-area) polygon, which computeNewellNormal() already
+			// rejected above, so centroidSide is expected to be well away from zero here.
+			const Vec2 toCentroid = { -e0.x, -e0.y };
+			const double centroidSide = cross2(edge, toCentroid);
+			const double keepSign = (centroidSide >= 0.0) ? 1.0 : -1.0;
+
+			const Vec2 toPoint = { p2.x - e0.x, p2.y - e0.y };
+			const double side = cross2(edge, toPoint) * keepSign;
+			// Normalize by edge length so `tolerance` is a real distance in the polygon's plane,
+			// not an area-like cross-product magnitude that scales with edge length.
+			const double distance = side / std::sqrt(edgeLengthSq);
+			if (distance < -tolerance)
+			{
+				return false;
+			}
+		}
+		return true;
 	}
 }

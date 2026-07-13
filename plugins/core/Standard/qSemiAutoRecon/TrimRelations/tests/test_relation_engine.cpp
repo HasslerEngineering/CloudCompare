@@ -1688,3 +1688,139 @@ TEST_CASE(RelationEngine_ApplyTrimConstraints_NoConstraints_Unchanged)
 	CHECK(approx(polygonArea(result.polygon, floor.normal), polygonArea(floor.boundary, floor.normal)),
 	      "no constraints -- area must stay the same");
 }
+
+// ---------------------------------------------------------------------------------------------
+// E1a: RelationEngine::isPointInsideConvexPolygon() (V70b re-scoping helper for the Evaluation
+// tab). Facets are convex by construction -- these tests exercise the convex-only edge-sign test,
+// not a general point-in-polygon algorithm.
+// ---------------------------------------------------------------------------------------------
+
+// Case 1: point clearly inside a square -> true; clearly outside -> false.
+TEST_CASE(RelationEngine_IsPointInsideConvexPolygon_ClearlyInsideAndOutside)
+{
+	const PlanarSurface square = makeFloor(); // 4x4 square, z=0, x/y in [-2,2]
+
+	CHECK(RelationEngine::isPointInsideConvexPolygon(CCVector3d(0, 0, 0), square.boundary, kTolerance),
+	      "center of the square must be inside");
+	CHECK(RelationEngine::isPointInsideConvexPolygon(CCVector3d(1, 1, 0), square.boundary, kTolerance),
+	      "a point well within the square must be inside");
+	CHECK(!RelationEngine::isPointInsideConvexPolygon(CCVector3d(5, 0, 0), square.boundary, kTolerance),
+	      "a point far outside the square must be outside");
+	CHECK(!RelationEngine::isPointInsideConvexPolygon(CCVector3d(0, -5, 0), square.boundary, kTolerance),
+	      "a point far outside the square (other side) must be outside");
+}
+
+// Case 2: point exactly on an edge and exactly on a vertex -> true (on-boundary counts as inside).
+TEST_CASE(RelationEngine_IsPointInsideConvexPolygon_OnEdgeAndOnVertex_CountsAsInside)
+{
+	const PlanarSurface square = makeFloor(); // corners at (+-2, +-2, 0)
+
+	// Midpoint of the edge from (2,-2,0) to (2,2,0).
+	CHECK(RelationEngine::isPointInsideConvexPolygon(CCVector3d(2, 0, 0), square.boundary, kTolerance),
+	      "a point exactly on an edge must count as inside");
+	// Exact vertex.
+	CHECK(RelationEngine::isPointInsideConvexPolygon(CCVector3d(2, 2, 0), square.boundary, kTolerance),
+	      "a point exactly on a vertex must count as inside");
+}
+
+// Case 3: point just outside by more than tolerance -> false; just outside by less than
+// tolerance -> true.
+TEST_CASE(RelationEngine_IsPointInsideConvexPolygon_ToleranceBand)
+{
+	const PlanarSurface square = makeFloor(); // right edge at x=2, y in [-2,2]
+
+	const double looseTolerance = 0.01;
+	CHECK(!RelationEngine::isPointInsideConvexPolygon(CCVector3d(2.05, 0, 0), square.boundary, looseTolerance),
+	      "0.05 beyond the edge must be outside a 0.01 tolerance");
+	CHECK(RelationEngine::isPointInsideConvexPolygon(CCVector3d(2.005, 0, 0), square.boundary, looseTolerance),
+	      "0.005 beyond the edge must be inside a 0.01 tolerance");
+}
+
+// Case 4: tilted polygon (plane not axis-aligned) -- the projection into the plane must still
+// classify inside/outside correctly.
+TEST_CASE(RelationEngine_IsPointInsideConvexPolygon_TiltedPlane_ProjectionWorks)
+{
+	// A 2x2 square tilted 45 deg around the x-axis: normal (0, -1, 1)/sqrt(2), centered at origin.
+	const PlanarSurface tilted = makeRect(CCVector3d(0, 0, 0), CCVector3d(0, -1, 1), CCVector3d(1, 0, 0), 1.0, 1.0, "tilted");
+
+	// Center of the tilted polygon -- lies in its own plane by construction.
+	CHECK(RelationEngine::isPointInsideConvexPolygon(CCVector3d(0, 0, 0), tilted.boundary, kTolerance),
+	      "center of the tilted polygon must be inside");
+
+	// A point far along the polygon's own in-plane u axis (still in-plane), well beyond its
+	// half-width of 1 -- must be outside.
+	CHECK(!RelationEngine::isPointInsideConvexPolygon(CCVector3d(5, 0, 0), tilted.boundary, kTolerance),
+	      "a point far along the tilted polygon's own plane, beyond its extent, must be outside");
+
+	// A point offset laterally within the tilted plane (along its v axis, y=z) but still within
+	// the half-width of 1*sqrt(2)/... just re-use a vertex-adjacent interior point instead: the
+	// boundary corner projected halfway toward the center.
+	const CCVector3d interior = (tilted.boundary[0] + CCVector3d(0, 0, 0)) * 0.5; // corner-to-center midpoint
+	CHECK(RelationEngine::isPointInsideConvexPolygon(interior, tilted.boundary, kTolerance),
+	      "a point halfway from a corner to the center must be inside a convex polygon");
+}
+
+// Case 5: point far above the plane, but laterally inside -> true (plane distance is explicitly
+// NOT part of this test; that is E1b's separate deviation-SF responsibility).
+TEST_CASE(RelationEngine_IsPointInsideConvexPolygon_FarAbovePlane_LaterallyInside_StillTrue)
+{
+	const PlanarSurface square = makeFloor(); // z=0 plane, x/y in [-2,2]
+
+	CHECK(RelationEngine::isPointInsideConvexPolygon(CCVector3d(0, 0, 50), square.boundary, kTolerance),
+	      "a point 50 units above the plane, but laterally at the center, must still be inside "
+	      "-- plane distance is not judged here");
+	CHECK(!RelationEngine::isPointInsideConvexPolygon(CCVector3d(10, 10, 50), square.boundary, kTolerance),
+	      "a point far above the plane AND laterally outside must be outside");
+}
+
+// Case 6: degenerate input -- fewer than 3 points, or a collinear "contour" -> false, no crash.
+TEST_CASE(RelationEngine_IsPointInsideConvexPolygon_Degenerate_ReturnsFalseNoCrash)
+{
+	const std::vector<CCVector3d> empty;
+	CHECK(!RelationEngine::isPointInsideConvexPolygon(CCVector3d(0, 0, 0), empty, kTolerance),
+	      "empty polygon must return false");
+
+	const std::vector<CCVector3d> onePoint = { CCVector3d(0, 0, 0) };
+	CHECK(!RelationEngine::isPointInsideConvexPolygon(CCVector3d(0, 0, 0), onePoint, kTolerance),
+	      "single-point 'polygon' must return false");
+
+	const std::vector<CCVector3d> twoPoints = { CCVector3d(0, 0, 0), CCVector3d(1, 0, 0) };
+	CHECK(!RelationEngine::isPointInsideConvexPolygon(CCVector3d(0.5, 0, 0), twoPoints, kTolerance),
+	      "2-point 'polygon' must return false");
+
+	// Collinear contour: three-plus points all on the same line -- zero area, no well-defined
+	// normal/2D frame.
+	const std::vector<CCVector3d> collinear = {
+		CCVector3d(0, 0, 0), CCVector3d(1, 0, 0), CCVector3d(2, 0, 0), CCVector3d(3, 0, 0)
+	};
+	CHECK(!RelationEngine::isPointInsideConvexPolygon(CCVector3d(1.5, 0, 0), collinear, kTolerance),
+	      "collinear contour must return false, not crash");
+}
+
+// Case 7: irregular convex polygon (a pentagon, as could arise from a real trim scenario) --
+// point inside/outside.
+TEST_CASE(RelationEngine_IsPointInsideConvexPolygon_IrregularPentagon)
+{
+	// A convex pentagon in the z=0 plane (CCW), roughly a "house" shape without the roof peak
+	// centered -- deliberately irregular (no symmetry to accidentally hide a bug).
+	const std::vector<CCVector3d> pentagon = {
+		CCVector3d(-2, -1, 0),
+		CCVector3d(2, -2, 0),
+		CCVector3d(3, 1, 0),
+		CCVector3d(0, 3, 0),
+		CCVector3d(-3, 1, 0),
+	};
+	CHECK(isConvexPolygon(pentagon, CCVector3d(0, 0, 1)), "fixture sanity check: pentagon must be convex");
+
+	CHECK(RelationEngine::isPointInsideConvexPolygon(CCVector3d(0, 0, 0), pentagon, kTolerance),
+	      "centroid-ish interior point of the pentagon must be inside");
+	CHECK(!RelationEngine::isPointInsideConvexPolygon(CCVector3d(10, 10, 0), pentagon, kTolerance),
+	      "a point far outside the pentagon must be outside");
+	CHECK(!RelationEngine::isPointInsideConvexPolygon(CCVector3d(0, -10, 0), pentagon, kTolerance),
+	      "a point far below the pentagon (still in-plane) must be outside");
+
+	// Also verify with the polygon wound the opposite way (CW) -- orientation must not matter.
+	std::vector<CCVector3d> pentagonReversed(pentagon.rbegin(), pentagon.rend());
+	CHECK(RelationEngine::isPointInsideConvexPolygon(CCVector3d(0, 0, 0), pentagonReversed, kTolerance),
+	      "winding order must not affect the inside/outside result");
+}

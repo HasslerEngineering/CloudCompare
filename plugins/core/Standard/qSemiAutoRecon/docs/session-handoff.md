@@ -1446,17 +1446,75 @@ Reiter 1 ("Seeded Planes") oeffnen, eine Wolke selektieren.
    erscheint direkt uniform/weiss, ohne kurz RMS-gefaerbt aufzublitzen. Fehlschlag = die neue
    Kugel zeigt kurzzeitig oder dauerhaft eine RMS-Farbe.
 
+## E1a umgesetzt (2026-07-13, P07-Session): `RelationEngine::isPointInsideConvexPolygon()` + Tests
+
+**Auftrag erfuellt wie in P07 spezifiziert -- reiner Engine-Schritt, KEINE Aufrufer.** Neuer
+oeffentlicher Query-Helfer in `RelationEngine` (`TrimRelations/include/RelationEngine.h` +
+`src/RelationEngine.cpp`), der V70b's empfohlenes geometrisches Re-Scoping (Option i) fuer E1b
+vorbereitet.
+
+**Finale Signatur** (exakt wie in P07 vorgegeben):
+```cpp
+bool RelationEngine::isPointInsideConvexPolygon(const CCVector3d& point,
+                                                 const std::vector<CCVector3d>& polygon3D,
+                                                 double tolerance);
+```
+
+**Semantik-Entscheidungen** (im Header dokumentiert):
+- Die Ebene wird NICHT uebergeben, sondern per Newell-Methode aus `polygon3D` selbst abgeleitet
+  (neuer kleiner anonymer-Namespace-Helfer `computeNewellNormal()`, `RelationEngine.cpp`) --
+  robust auch dann, wenn ein einzelnes Vertex-Triple zufaellig kollinear ist (anders als ein
+  einfaches `cross(v1-v0, v2-v0)`). Rueckgabe `false`, wenn die akkumulierte Normale quasi-null
+  ist (< 3 Punkte oder komplett kollineare Kontur) -- direkt die geforderte Degenerationssemantik.
+- `point` wird in die so bestimmte Ebene projiziert; geprueft wird ausschliesslich die LATERALE
+  Lage (2D-Kontur-Test in der Ebene), NIEMALS der Ebenenabstand -- ein Punkt weit ueber/unter der
+  Ebene, aber lateral innerhalb, liefert bewusst `true` (Ebenenabstand ist E1b's Deviation-SF-
+  Zustaendigkeit, s. V70b).
+- Kanten-Vorzeichen-Pruefung exakt im Stil von `clipPolygon2D()` (`RelationEngine.cpp:276`,
+  `cross2(edge, ...)`), aber orientierungsunabhaengig gemacht: da Facets ohne feste CW/CCW-
+  Konvention gespeichert werden (wie im Rest der Datei), wird pro Kante das Vorzeichen gegen den
+  projizierten Polygon-Schwerpunkt (garantiert innerhalb eines nicht-degenerierten konvexen
+  Polygons) normalisiert, statt ein festes `keepSign` anzunehmen. Test `..._IrregularPentagon`
+  verifiziert explizit, dass Winding-Order das Ergebnis nicht veraendert.
+- `tolerance` wird pro Kante als reale Distanz in der Polygonebene angewendet (Kreuzprodukt durch
+  die Kantenlaenge geteilt, nicht die rohe flaechenartige Kreuzprodukt-Groesse) -- Punkte auf der
+  Kante/Ecke gelten als innen, kleine Ausreisser bis `tolerance` ebenfalls.
+- Degeneriert (< 3 Punkte, kollineare Kontur, Nulllaengen-Kanten) -> `false`, kein Assert/Crash
+  (`computeNewellNormal()`-Gate deckt alle Faelle ab).
+- Keine neuen Includes, keine CC-/Qt-Abhaengigkeit -- Engine bleibt CC-/Qt-frei wie zuvor.
+
+**Neue Testfaelle** (`TrimRelations/tests/test_relation_engine.cpp`, alle 7 aus P07 abgedeckt):
+1. `RelationEngine_IsPointInsideConvexPolygon_ClearlyInsideAndOutside`
+2. `RelationEngine_IsPointInsideConvexPolygon_OnEdgeAndOnVertex_CountsAsInside`
+3. `RelationEngine_IsPointInsideConvexPolygon_ToleranceBand`
+4. `RelationEngine_IsPointInsideConvexPolygon_TiltedPlane_ProjectionWorks`
+5. `RelationEngine_IsPointInsideConvexPolygon_FarAbovePlane_LaterallyInside_StillTrue`
+6. `RelationEngine_IsPointInsideConvexPolygon_Degenerate_ReturnsFalseNoCrash`
+7. `RelationEngine_IsPointInsideConvexPolygon_IrregularPentagon` (inkl. Winding-Order-Gegenprobe)
+
+**Testzahl: 58 -> 65 in `qPlaneRelationsTests.exe`** (alle alten 58 weiterhin gruen, s. u.).
+`SeededPlanePluginTests.exe` unveraendert bei 12/12.
+
+**Keine manuelle Pruefung noetig, Nachweis sind die neuen Engine-Tests** -- reiner Engine-Schritt
+ohne UI-Wirkung, wie in P07 vorgegeben (keine Aufrufer in diesem Schritt; Konsum folgt in P08/E1b).
+
+**Build-/Test-/Install-Nachweis (2026-07-13):**
+- `cmake --build C:\AI\CloudCompare\CloudCompare-build --config Release --parallel` -- gruen.
+- `qPlaneRelationsTests.exe`: **65/65** (58 bestehende + 7 neue E1a-Tests).
+- `SeededPlanePluginTests.exe`: **12/12** unveraendert.
+- `cmake --install` -- gruen; Stale-DLL-Check: nur `qSemiAutoRecon.dll` im Install-Plugins-Ordner
+  (keine `SeededPlanePlugin.dll`/`qPlaneRelations.dll`-Reste), Zeitstempel bestaetigt frischen
+  Install-Lauf.
+
 ## Naechster Schritt
 
-**T27 ist umgesetzt -- die manuelle Pruefliste "Manuelle Pruefung (T27)" oben ist zusaetzlich
-zu "Manuelle Pruefung (B28)" der naechste Nutzer-Schritt.** Danach gemaess
-`docs/prompts/README.md`: P07-P09 (E1a-c).
+**E1a ist umgesetzt.** Naechster Schritt gemaess `docs/prompts/README.md`-Reihenfolge: P08 (E1b,
+Re-Scoping + Deviation-Scalarfield, konsumiert `isPointInsideConvexPolygon()` erstmals), danach P09
+(E1c, Evaluation-Reiter-UI).
 
-**STOPP wie im Auftrag verlangt.** V70-Befund oben geliefert; Planungsebene (Johannes) entscheidet
-den Zuschnitt, bevor die "Umsetzung (Default-Zuschnitt)"-Schritte 1-5 aus dem E1-Auftrag beginnen.
-Bei Freigabe: neuer `Evaluation/`-Unterordner (Analogie `SeededPlanes/`/`TrimRelations/`),
-`RelationEngine`-Erweiterung um `isPointInsideConvexPolygon()` + Tests zuerst (reine Engine-Logik,
-unabhaengig von qCC_db), danach die restlichen Schritte je eigener Commit wie im Auftrag verlangt.
+Weiterhin unveraendert offen: die T27-Pruefliste ("Manuelle Pruefung (T27)") zusaetzlich zu
+"Manuelle Pruefung (B28)" als naechster Nutzer-Schritt fuer die vorherigen Batches -- E1a selbst
+braucht laut P07 keine manuelle Pruefung (s. o.).
 
 Ansonsten unveraendert: Johannes fuehrt die M2-P1-P4-Pruefliste durch (deckt bei P1/P4 den
 SeededPlane-Teil der weiterhin offenen M1-P1-P4-Liste faktisch mit ab, s. o.), plus die

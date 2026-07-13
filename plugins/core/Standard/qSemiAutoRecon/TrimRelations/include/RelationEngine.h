@@ -353,4 +353,26 @@ namespace RelationEngine
 	                                            const CCVector3d& normal, double d,
 	                                            const std::vector<TrimConstraint>& constraints,
 	                                            const RelationDiagnostics* diagnostics = nullptr);
+
+	//! E1a (V70b): lateral point-in-facet query for the Evaluation tab's re-scoping step. Facets
+	//! are convex by construction (documented invariant, see projectPlan.md/session-handoff.md
+	//! "E1 V70"), so this is deliberately a convex-only edge-sign test -- NOT a general point-in-
+	//! polygon algorithm (no ray casting/winding number needed).
+	//!
+	//! Semantics:
+	//! - The supporting plane's normal is derived from `polygon3D` itself (Newell's method, robust
+	//!   against a single near-collinear vertex) -- there is no separate normal/d parameter, unlike
+	//!   trimConvexPolygon()/expandConvexPolygonToPoint(). `point` is projected onto that plane
+	//!   first (same tolerate-small-off-plane-noise pattern as trimConvexPolygon()'s keepPoint).
+	//! - Only the LATERAL position (inside/outside the 2D contour) is judged -- the plane-normal
+	//!   distance from `point` to the polygon's plane is deliberately NOT part of this test (a point
+	//!   far above/below the plane but laterally inside still returns true). Checking that distance
+	//!   is E1b's separate responsibility (deviation scalar field).
+	//! - `tolerance` (>= 0) is applied per-edge in the same 2D frame clipPolygon2D() (RelationEngine.
+	//!   cpp, anonymous namespace) uses for its own inside/outside split: a point exactly on an edge
+	//!   or vertex counts as inside, and so does a point up to `tolerance` outside any edge's line.
+	//! - Degenerate input (fewer than 3 points, or a polygon whose vertices are (quasi-)collinear so
+	//!   no reliable normal/2D frame can be built) returns `false` -- never asserts/crashes.
+	bool isPointInsideConvexPolygon(const CCVector3d& point, const std::vector<CCVector3d>& polygon3D,
+	                                double tolerance);
 }
