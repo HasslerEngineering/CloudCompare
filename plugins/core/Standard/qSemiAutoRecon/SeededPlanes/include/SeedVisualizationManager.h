@@ -24,7 +24,13 @@ enum class SeedSphereColorMode
 	//! ccDrawableObject's own temp-color default before T26 introduced this sphere
 	//! (ccDrawableObject::ccDrawableObject() -> setTempColor(ccColor::white, false),
 	//! ccDrawableObject.cpp:33) -- i.e. "as if T26 had never colored it".
-	Uniform
+	Uniform,
+	//! T28: spheres take their seed's GROUP color (SeedGroupPalette, D12) instead of the RMS
+	//! feedback color -- a live re-fit in this mode does NOT recolor the sphere (the group color
+	//! is stable regardless of fit quality); only setSeedGroupColor() (below) changes it. The
+	//! RMS color is still cached via setSeedColorMarker() while this mode is active (spec: "Cache
+	//! update darf trotzdem laufen"), so switching back to RmsQuality shows the current value.
+	Group
 };
 
 class SeedVisualizationManager
@@ -54,23 +60,34 @@ public:
 	//! redraw against) or the sphere couldn't be created.
 	bool setSeedColorMarker(ccPointCloud* cloud, int seedId, const CCVector3& worldPosition, double radius, const ccColor::Rgb& color);
 
+	//! T28: sets/updates the GROUP color cached for 'seedId' (looked up from SeedGroupPalette by
+	//! the caller) and, if the Group color mode is currently active AND this seed already has a
+	//! color marker sphere, re-colors that sphere immediately -- same "no geometry rebuild"
+	//! contract as setColorMode(). No-op on the sphere if no marker exists yet for this seed (the
+	//! cached color is still stored, so the marker picks it up as soon as it's created).
+	void setSeedGroupColor(int seedId, const ccColor::Rgb& color);
+
+	//! T28: sets the Selected-State (D13 Stufe 1: native CC bounding-box highlight) of the color
+	//! marker sphere for 'seedId'. No-op if no marker exists yet for this seed.
+	void setSeedMarkerSelected(int seedId, bool selected);
+
 	//! Toggles visibility of all seed markers (current and future) without removing them.
 	void setMarkersVisible(bool visible);
 	bool markersVisible() const;
 
-	//! T27: switches how ALL sphere markers (current and future) are colored. Takes effect
+	//! T27/T28: switches how ALL sphere markers (current and future) are colored. Takes effect
 	//! immediately on every existing sphere via setTempColor() -- no geometry rebuild, no re-fit
 	//! needed (spec point 4). The RMS color passed into setSeedColorMarker() by the caller is
 	//! cached per seed so switching back to RmsQuality restores the correct color even for seeds
-	//! that were (re-)fitted while Uniform was active.
+	//! that were (re-)fitted while Uniform (or, T28, Group) was active.
 	void setColorMode(SeedSphereColorMode mode);
 	SeedSphereColorMode colorMode() const;
 
 private:
 	bool ensureRoot();
-	//! Applies the color appropriate for the current mode (cached RMS color, or the uniform
-	//! color) to a single sphere.
-	void applyColorModeToSphere(ccSphere* sphere, const ccColor::Rgb& rmsColor) const;
+	//! Applies the color appropriate for the current mode (cached RMS color, cached group color,
+	//! or the uniform color) to a single sphere, keyed by 'seedId' for the group-color lookup.
+	void applyColorModeToSphere(int seedId, ccSphere* sphere, const ccColor::Rgb& rmsColor) const;
 
 private:
 	ccMainAppInterface* m_app;
@@ -79,8 +96,11 @@ private:
 	//! T26: parallel to m_markersBySeed, keyed the same way -- see setSeedColorMarker().
 	std::map<int, ccSphere*> m_colorMarkersBySeed;
 	//! T27: last RMS-quality color computed by the caller for each seed, kept even while
-	//! Uniform is active so RmsQuality can be restored exactly (see setColorMode()).
+	//! Uniform/Group is active so RmsQuality can be restored exactly (see setColorMode()).
 	std::map<int, ccColor::Rgb> m_lastRmsColorBySeed;
+	//! T28: last GROUP color assigned to each seed (via setSeedGroupColor()), kept even while a
+	//! different mode is active so switching to Group shows the correct color immediately.
+	std::map<int, ccColor::Rgb> m_lastGroupColorBySeed;
 	bool m_markersVisible;
 	SeedSphereColorMode m_colorMode;
 };

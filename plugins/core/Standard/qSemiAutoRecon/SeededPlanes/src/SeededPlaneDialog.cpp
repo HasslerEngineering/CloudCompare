@@ -1,19 +1,26 @@
 #include "../include/SeededPlaneDialog.h"
 
 #include "../include/FittedPlane.h"
+#include "../include/SeedGroupPalette.h"
 #include "../include/SeedRegion.h"
 
 #include <QAbstractSpinBox>
 #include <QApplication>
 #include <QCheckBox>
 #include <QCloseEvent>
+#include <QColor>
+#include <QColorDialog>
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QHeaderView>
+#include <QIcon>
+#include <QInputDialog>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPixmap>
 #include <QPushButton>
+#include <QSet>
 #include <QShortcut>
 #include <QSignalBlocker>
 #include <QSpinBox>
@@ -24,6 +31,40 @@
 #include <QFormLayout>
 #include <QGridLayout>
 #include <QWidget>
+
+#include <algorithm>
+#include <set>
+
+namespace
+{
+	// T28: table column layout. kColumnCount grew from 6 (pre-T28) to 7 with the new color-swatch
+	// column inserted right after "Group" (P12 point 1: "Farb-Swatch (eigene Spalte...)").
+	constexpr int kColumnSeedId = 0;
+	constexpr int kColumnGroup = 1;
+	constexpr int kColumnColor = 2;
+	constexpr int kColumnPointCount = 3;
+	constexpr int kColumnFitStatus = 4;
+	constexpr int kColumnRmsError = 5;
+	constexpr int kColumnNormal = 6;
+	constexpr int kColumnCount = 7;
+
+	//! T28: builds a small solid-color swatch icon for a combo box row/current display, matching
+	//! Qt's own standard "colored square icon in a combo box" idiom (no custom paint code needed).
+	QIcon swatchIcon(const QColor& color)
+	{
+		QPixmap pixmap(16, 16);
+		pixmap.fill(color);
+		return QIcon(pixmap);
+	}
+
+	//! T28: role used to stash a row's group id on its color-combo-box item data so the slot
+	//! doesn't need to re-derive it from the table (a combo box can outlive/move independently of
+	//! the row it was built for, in principle -- this keeps the callback data self-contained).
+	constexpr int kGroupIdRole = Qt::UserRole;
+	//! Distinguishes a palette-entry row (data = palette index, int) from the trailing
+	//! "Custom..." row (no int payload, a sentinel index instead).
+	constexpr int kCustomEntryIndex = SeedGroupPalette::kPaletteSize;
+}
 
 SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 	: QDialog(parent, Qt::Tool)
@@ -54,6 +95,7 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 	, m_rmsColorRedFactorSpinBox(new QDoubleSpinBox(this))
 	, m_sphereColorModeComboBox(new QComboBox(this))
 	, m_seedTable(new QTableWidget(this))
+	, m_assignGroupButton(new QPushButton(tr("Assign group..."), this))
 	, m_captureToggleShortcut(new QShortcut(QKeySequence(Qt::Key_Space), this))
 	, m_idleStatusMessage(tr("Ready."))
 {
@@ -64,15 +106,23 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 	// ensureSeedTableWindow()); this dialog's own size is fixed to its (now much smaller)
 	// layout's natural size instead (QLayout::SetFixedSize, set on `layout` below).
 
-	m_seedTable->setColumnCount(6);
+	m_seedTable->setColumnCount(kColumnCount);
 	m_seedTable->setHorizontalHeaderLabels(
-		{ tr("Seed ID"), tr("Group"), tr("Number of Points"), tr("Fit Status"), tr("RMS Error"), tr("Normal") });
+		{ tr("Seed ID"), tr("Group"), tr("Color"), tr("Number of Points"), tr("Fit Status"), tr("RMS Error"), tr("Normal") });
 	m_seedTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
 	m_seedTable->setSelectionBehavior(QAbstractItemView::SelectRows);
-	m_seedTable->setSelectionMode(QAbstractItemView::SingleSelection);
+	// T28 (P12 point 2): multi-row selection so "Assign group" can regroup several seeds at once.
+	m_seedTable->setSelectionMode(QAbstractItemView::ExtendedSelection);
 	m_seedTable->verticalHeader()->setVisible(false);
 	m_seedTable->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+	// T28: the color combo box needs to show its icon+text without being squeezed by Stretch on
+	// every other column -- keep that one column interactive/content-sized instead.
+	m_seedTable->horizontalHeader()->setSectionResizeMode(kColumnColor, QHeaderView::ResizeToContents);
 	m_seedTable->setMinimumHeight(180);
+
+	m_assignGroupButton->setEnabled(false);
+	m_assignGroupButton->setToolTip(tr("Assign the selected seed(s) to an existing or new group. "
+		"Triggers a refit of the affected plane(s)."));
 
 	m_seedRadiusSpinBox->setDecimals(4);
 	m_seedRadiusSpinBox->setRange(0.0001, 1.0e9);
@@ -152,14 +202,15 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 	m_rmsColorRedFactorSpinBox->setToolTip(tr("Seed color marker is red once RMS / Max. Normal Distance reaches this factor "
 		"(yellow in between the green and red factor)."));
 
-	// T27: exactly two entries -- RmsQuality (T26 default/current behavior) and Uniform. Row
-	// index order matches SeedSphereColorMode declaration order; T28 only appends further rows
-	// (see onSphereColorModeIndexChanged()), no renumbering of these two.
+	// T27/T28: three entries -- RmsQuality (T26 default/current behavior), Uniform, and (T28)
+	// Group. Row index order matches SeedSphereColorMode declaration order (see
+	// onSphereColorModeIndexChanged()/sphereColorMode() below) -- append-only, never renumbered.
 	m_sphereColorModeComboBox->addItem(tr("Fit quality (RMS)"));
 	m_sphereColorModeComboBox->addItem(tr("Uniform"));
+	m_sphereColorModeComboBox->addItem(tr("Group colour"));
 	m_sphereColorModeComboBox->setCurrentIndex(0);
-	m_sphereColorModeComboBox->setToolTip(tr("How seed color marker spheres are colored: by fit quality (RMS, green/yellow/red) "
-		"or a single uniform neutral color."));
+	m_sphereColorModeComboBox->setToolTip(tr("How seed color marker spheres are colored: by fit quality (RMS, green/yellow/red), "
+		"a single uniform neutral color, or each seed's assigned group colour."));
 
 	m_dwellAnalysisLabel->setWordWrap(true);
 	m_lastUsedNormalDistanceLabel->setWordWrap(true);
@@ -226,8 +277,9 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 	connect(m_showMarkersCheckBox, &QCheckBox::toggled, this, &SeededPlaneDialog::showMarkersToggled);
 	connect(m_sphereColorModeComboBox, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &SeededPlaneDialog::onSphereColorModeIndexChanged);
 	connect(m_seedRadiusSpinBox, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, &SeededPlaneDialog::seedRadiusChanged);
-	connect(m_seedTable, &QTableWidget::itemSelectionChanged, this, &SeededPlaneDialog::updateRemoveButtonState);
+	connect(m_seedTable, &QTableWidget::itemSelectionChanged, this, &SeededPlaneDialog::onSeedTableSelectionChanged);
 	connect(m_showSeedTableButton, &QPushButton::clicked, this, &SeededPlaneDialog::onShowSeedTableClicked);
+	connect(m_assignGroupButton, &QPushButton::clicked, this, &SeededPlaneDialog::onAssignGroupClicked);
 
 	// T23: fires regardless of whether the 3D view or the dialog itself has OS focus (same
 	// mechanism documented for qPlaneRelations R9i in AGENTS.md), guarded in the slot so it
@@ -271,32 +323,72 @@ void SeededPlaneDialog::setDefaultSeedRadius(double radius)
 	}
 }
 
-void SeededPlaneDialog::updateSeeds(const std::vector<SeedRegion>& seeds, const std::vector<FittedPlane>& fittedPlanes)
+void SeededPlaneDialog::updateSeeds(const std::vector<SeedRegion>& seeds, const std::vector<FittedPlane>& fittedPlanes, const SeedGroupPalette& groupPalette)
 {
-	m_seedTable->setRowCount(static_cast<int>(seeds.size()));
-
-	for (int row = 0; row < static_cast<int>(seeds.size()); ++row)
+	// T28: remember the selected seed ids across the rebuild -- setRowCount()/setItem() below
+	// discard the QTableWidgetItem selection state, but a refit/regroup that doesn't remove any
+	// of the currently-selected seeds should leave the user's selection (and therefore the D13
+	// 3D highlight) intact rather than silently clearing it.
+	std::set<int> previouslySelectedSeedIds;
+	for (QTableWidgetItem* item : m_seedTable->selectedItems())
 	{
-		const SeedRegion& seed = seeds[static_cast<size_t>(row)];
-		const FittedPlane* plane = findPlaneForSeed(seed.id, seed.groupId, fittedPlanes);
+		if (item->column() == kColumnSeedId)
+		{
+			previouslySelectedSeedIds.insert(item->text().toInt());
+		}
+	}
 
-		m_seedTable->setItem(row, 0, new QTableWidgetItem(QString::number(seed.id)));
-		m_seedTable->setItem(row, 1, new QTableWidgetItem(seed.groupId > 0 ? QString::number(seed.groupId) : tr("-")));
-		m_seedTable->setItem(row, 2, new QTableWidgetItem(QString::number(seed.points.size())));
-		m_seedTable->setItem(row, 3, new QTableWidgetItem(
-			plane && plane->valid ? tr("Fitted") : (seed.fitted ? tr("Failed") : tr("Pending"))));
-		m_seedTable->setItem(row, 4, new QTableWidgetItem(
-			plane && plane->valid ? QString::number(plane->rmsError, 'f', 6) : tr("-")));
-		m_seedTable->setItem(row, 5, new QTableWidgetItem(
-			plane && plane->valid
-				? QString("(%1, %2, %3)")
-					.arg(plane->normal.x, 0, 'f', 4)
-					.arg(plane->normal.y, 0, 'f', 4)
-					.arg(plane->normal.z, 0, 'f', 4)
-				: tr("-")));
+	{
+		const QSignalBlocker blocker(m_seedTable);
+		m_seedTable->setRowCount(static_cast<int>(seeds.size()));
+
+		for (int row = 0; row < static_cast<int>(seeds.size()); ++row)
+		{
+			const SeedRegion& seed = seeds[static_cast<size_t>(row)];
+			const FittedPlane* plane = findPlaneForSeed(seed.id, seed.groupId, fittedPlanes);
+
+			m_seedTable->setItem(row, kColumnSeedId, new QTableWidgetItem(QString::number(seed.id)));
+			m_seedTable->setItem(row, kColumnGroup, new QTableWidgetItem(seed.groupId > 0 ? QString::number(seed.groupId) : tr("-")));
+
+			// T28: only a grouped seed has a meaningful, assignable group color -- an ungrouped
+			// seed (groupId <= 0) shows a plain "-" cell instead of a dropdown (nothing to assign
+			// a color TO: SeedGroupPalette keys by groupId, and D12/P12 never asked for
+			// per-ungrouped-seed colors).
+			if (seed.groupId > 0)
+			{
+				const bool isCustom = groupPalette.hasCustomColor(seed.groupId);
+				const int paletteIndex = groupPalette.paletteIndexForGroup(seed.groupId);
+				const RgbColor customColor = groupPalette.colorForGroup(seed.groupId);
+				m_seedTable->setCellWidget(row, kColumnColor, createGroupColorComboBox(seed.groupId, paletteIndex, isCustom, customColor));
+			}
+			else
+			{
+				m_seedTable->removeCellWidget(row, kColumnColor);
+				m_seedTable->setItem(row, kColumnColor, new QTableWidgetItem(tr("-")));
+			}
+
+			m_seedTable->setItem(row, kColumnPointCount, new QTableWidgetItem(QString::number(seed.points.size())));
+			m_seedTable->setItem(row, kColumnFitStatus, new QTableWidgetItem(
+				plane && plane->valid ? tr("Fitted") : (seed.fitted ? tr("Failed") : tr("Pending"))));
+			m_seedTable->setItem(row, kColumnRmsError, new QTableWidgetItem(
+				plane && plane->valid ? QString::number(plane->rmsError, 'f', 6) : tr("-")));
+			m_seedTable->setItem(row, kColumnNormal, new QTableWidgetItem(
+				plane && plane->valid
+					? QString("(%1, %2, %3)")
+						.arg(plane->normal.x, 0, 'f', 4)
+						.arg(plane->normal.y, 0, 'f', 4)
+						.arg(plane->normal.z, 0, 'f', 4)
+					: tr("-")));
+
+			if (previouslySelectedSeedIds.count(seed.id) > 0)
+			{
+				m_seedTable->selectRow(row);
+			}
+		}
 	}
 
 	updateRemoveButtonState();
+	onSeedTableSelectionChanged();
 }
 
 double SeededPlaneDialog::seedRadius() const
@@ -356,9 +448,17 @@ double SeededPlaneDialog::rmsColorRedFactor() const
 
 SeedSphereColorMode SeededPlaneDialog::sphereColorMode() const
 {
-	// T27: row index order matches SeedSphereColorMode declaration order (see the combo box
+	// T27/T28: row index order matches SeedSphereColorMode declaration order (see the combo box
 	// setup in the constructor and onSphereColorModeIndexChanged() below).
-	return m_sphereColorModeComboBox->currentIndex() == 1 ? SeedSphereColorMode::Uniform : SeedSphereColorMode::RmsQuality;
+	switch (m_sphereColorModeComboBox->currentIndex())
+	{
+	case 1:
+		return SeedSphereColorMode::Uniform;
+	case 2:
+		return SeedSphereColorMode::Group;
+	default:
+		return SeedSphereColorMode::RmsQuality;
+	}
 }
 
 void SeededPlaneDialog::setLastUsedNormalDistance(double distance)
@@ -432,11 +532,178 @@ void SeededPlaneDialog::updateRemoveButtonState()
 	m_removeSeedButton->setEnabled(m_seedTable->currentRow() >= 0);
 }
 
+void SeededPlaneDialog::onSeedTableSelectionChanged()
+{
+	std::vector<int> selectedSeedIds;
+	QSet<int> seenRows;
+	for (QTableWidgetItem* item : m_seedTable->selectedItems())
+	{
+		if (item->column() != kColumnSeedId)
+		{
+			continue;
+		}
+		if (seenRows.contains(item->row()))
+		{
+			continue;
+		}
+		seenRows.insert(item->row());
+		selectedSeedIds.push_back(item->text().toInt());
+	}
+
+	m_assignGroupButton->setEnabled(!selectedSeedIds.empty());
+	emit selectedSeedIdsChanged(selectedSeedIds);
+}
+
+void SeededPlaneDialog::onAssignGroupClicked()
+{
+	std::vector<int> selectedSeedIds;
+	std::set<int> existingGroupIds;
+	QSet<int> seenRows;
+	for (QTableWidgetItem* item : m_seedTable->selectedItems())
+	{
+		if (item->column() != kColumnSeedId || seenRows.contains(item->row()))
+		{
+			continue;
+		}
+		seenRows.insert(item->row());
+		selectedSeedIds.push_back(item->text().toInt());
+	}
+
+	if (selectedSeedIds.empty())
+	{
+		return;
+	}
+
+	for (int row = 0; row < m_seedTable->rowCount(); ++row)
+	{
+		QTableWidgetItem* groupItem = m_seedTable->item(row, kColumnGroup);
+		if (!groupItem)
+		{
+			continue;
+		}
+		bool ok = false;
+		const int groupId = groupItem->text().toInt(&ok);
+		if (ok && groupId > 0)
+		{
+			existingGroupIds.insert(groupId);
+		}
+	}
+
+	// A simple, dependency-free prompt (QInputDialog::getItem): existing groups listed by number,
+	// plus a "New group" entry that requests a brand-new (never-before-seen) id from the caller.
+	// A custom dialog (radio buttons etc.) would add UI weight for no functional gain here (P12
+	// point 2 only asks for "existing or new group", not a specific widget).
+	QStringList options;
+	const QString newGroupOption = tr("New group");
+	options << newGroupOption;
+	for (int groupId : existingGroupIds)
+	{
+		options << tr("Group %1").arg(groupId);
+	}
+
+	bool accepted = false;
+	const QString choice = QInputDialog::getItem(this, tr("Assign Group"),
+		tr("Assign %1 selected seed(s) to:").arg(selectedSeedIds.size()),
+		options, 0, false, &accepted);
+	if (!accepted)
+	{
+		return;
+	}
+
+	int targetGroupId = -1;
+	if (choice == newGroupOption)
+	{
+		targetGroupId = existingGroupIds.empty() ? 1 : (*existingGroupIds.rbegin() + 1);
+	}
+	else
+	{
+		for (int groupId : existingGroupIds)
+		{
+			if (choice == tr("Group %1").arg(groupId))
+			{
+				targetGroupId = groupId;
+				break;
+			}
+		}
+	}
+
+	if (targetGroupId <= 0)
+	{
+		return;
+	}
+
+	emit assignGroupRequested(selectedSeedIds, targetGroupId);
+}
+
+QComboBox* SeededPlaneDialog::createGroupColorComboBox(int groupId, int paletteIndex, bool isCustom, const RgbColor& customColor)
+{
+	auto* comboBox = new QComboBox(m_seedTable);
+	comboBox->setProperty("seedGroupId", groupId);
+
+	for (int i = 0; i < SeedGroupPalette::kPaletteSize; ++i)
+	{
+		const RgbColor color = SeedGroupPalette::paletteColor(i);
+		comboBox->addItem(swatchIcon(QColor(color.r, color.g, color.b)), tr(SeedGroupPalette::paletteColorName(i)));
+	}
+	comboBox->addItem(swatchIcon(QColor(customColor.r, customColor.g, customColor.b)), tr("Custom..."));
+
+	comboBox->setCurrentIndex(isCustom ? kCustomEntryIndex : paletteIndex);
+	if (isCustom)
+	{
+		// The trailing "Custom..." row always shows the fixed placeholder icon above (rebuilt
+		// fresh every updateSeeds() call) -- overwrite it here with the ACTUAL current custom
+		// color so the swatch reflects reality immediately, not just after the row is reopened.
+		comboBox->setItemIcon(kCustomEntryIndex, swatchIcon(QColor(customColor.r, customColor.g, customColor.b)));
+	}
+
+	connect(comboBox, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+		[this, groupId, comboBox](int index)
+		{
+			onGroupColorComboBoxChanged(groupId, comboBox, index);
+		});
+
+	return comboBox;
+}
+
+void SeededPlaneDialog::onGroupColorComboBoxChanged(int groupId, QComboBox* comboBox, int index)
+{
+	if (index == kCustomEntryIndex)
+	{
+		const QColor picked = QColorDialog::getColor(Qt::white, this, tr("Choose Group Color"));
+		if (!picked.isValid())
+		{
+			// Cancelled: revert the combo box to whatever it showed before (palette entry 0 is a
+			// harmless default if we can't recover the exact prior selection, but we CAN -- the
+			// row will be rebuilt on the next updateSeeds() anyway; here we just avoid leaving the
+			// box on a half-picked "Custom..." row with no color chosen).
+			const QSignalBlocker blocker(comboBox);
+			comboBox->setCurrentIndex(0);
+			return;
+		}
+
+		const RgbColor color{ static_cast<unsigned char>(picked.red()), static_cast<unsigned char>(picked.green()), static_cast<unsigned char>(picked.blue()) };
+		comboBox->setItemIcon(kCustomEntryIndex, swatchIcon(picked));
+		emit groupCustomColorChosen(groupId, color);
+		return;
+	}
+
+	emit groupColorPaletteIndexChanged(groupId, index);
+}
+
 void SeededPlaneDialog::onSphereColorModeIndexChanged(int index)
 {
-	// T27: only two rows exist today (see constructor); T28 appends further rows/modes here
-	// without needing to touch this index-to-enum mapping's shape for the first two.
-	emit sphereColorModeChanged(index == 1 ? SeedSphereColorMode::Uniform : SeedSphereColorMode::RmsQuality);
+	switch (index)
+	{
+	case 1:
+		emit sphereColorModeChanged(SeedSphereColorMode::Uniform);
+		break;
+	case 2:
+		emit sphereColorModeChanged(SeedSphereColorMode::Group);
+		break;
+	default:
+		emit sphereColorModeChanged(SeedSphereColorMode::RmsQuality);
+		break;
+	}
 }
 
 void SeededPlaneDialog::onSpaceShortcutActivated()
@@ -497,6 +764,7 @@ void SeededPlaneDialog::ensureSeedTableWindow()
 
 	auto* buttonLayout = new QHBoxLayout();
 	buttonLayout->addWidget(m_removeSeedButton);
+	buttonLayout->addWidget(m_assignGroupButton);
 	buttonLayout->addStretch(1);
 	windowLayout->addLayout(buttonLayout);
 

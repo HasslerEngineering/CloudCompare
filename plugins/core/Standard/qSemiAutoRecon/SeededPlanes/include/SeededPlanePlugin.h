@@ -3,6 +3,7 @@
 #include "PlaneFitter.h"
 #include "RegionGrower.h"
 #include "SeedColorFeedbackManager.h"
+#include "SeedGroupPalette.h"
 #include "SeedManager.h"
 #include "SeedVisualizationManager.h"
 
@@ -131,6 +132,24 @@ private:
 	//! mode combo box. Applies immediately to all existing spheres (see
 	//! SeedVisualizationManager::setColorMode()).
 	void setSphereColorMode(SeedSphereColorMode mode);
+	//! T28: reassigns 'seedIds' to 'targetGroupId' (existing or brand-new), then triggers a refit
+	//! of every AFFECTED group/seed (the seeds' old group(s), if any, plus the target group) via
+	//! the existing runFitForAllSeedsImpl() multi-seed machinery -- undo-able via the existing
+	//! pushUndoSnapshot()/m_undoStack (SeedManager snapshot, same mechanism as every other
+	//! seed-mutating action).
+	void assignSeedsToGroup(const std::vector<int>& seedIds, int targetGroupId);
+	//! T28 (D12): assigns 'groupId' a fixed palette entry, updates every member seed's color
+	//! marker (if the Group color mode is active) and refreshes the dialog table's swatch/dropdown.
+	void setGroupPaletteIndex(int groupId, int paletteIndex);
+	//! T28 (D12): assigns 'groupId' a custom (picker) color, same follow-up as above.
+	void setGroupCustomColor(int groupId, const RgbColor& color);
+	//! T28 (D13 Stufe 1): applies the table's current multi-selection as the Selected-State
+	//! (bounding-box highlight) of the corresponding color-marker spheres; every OTHER seed's
+	//! marker has its Selected-State cleared.
+	void setSelectedSeedIds(const std::vector<int>& seedIds);
+	//! T28: pushes the current effective color (palette or custom) for every member of 'groupId'
+	//! into SeedVisualizationManager (cache + immediate recolor if Group mode is active).
+	void applyGroupColorToMembers(int groupId);
 	void clearPlaneResults();
 	void removePlaneResult(int seedId);
 	//! T24: removes the shared result entity for a seed group (all group members reference
@@ -165,6 +184,11 @@ private:
 	RegionGrower m_regionGrower;
 	SeedVisualizationManager m_seedVisualizationManager;
 	SeedColorFeedbackManager m_seedColorFeedback;
+	//! T28: transient (session-only, like SeedManager itself -- see the P12 persistence
+	//! V-Schritt) group -> color assignment (palette index or custom color). Result-side
+	//! persistence is a SEPARATE, derived write into kMetaGroupColor* metadata at fit time
+	//! (applyPlaneMetadata()), not this map itself.
+	SeedGroupPalette m_seedGroupPalette;
 	std::vector<FittedPlane> m_fittedPlanes;
 	ccHObject* m_planeResultsRoot;
 	std::map<int, ccPlane*> m_planeEntitiesBySeed;

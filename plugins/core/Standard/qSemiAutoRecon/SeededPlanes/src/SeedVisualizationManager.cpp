@@ -38,6 +38,7 @@ void SeedVisualizationManager::clear()
 	m_markersBySeed.clear();
 	m_colorMarkersBySeed.clear();
 	m_lastRmsColorBySeed.clear();
+	m_lastGroupColorBySeed.clear();
 }
 
 namespace
@@ -109,7 +110,7 @@ bool SeedVisualizationManager::setSeedColorMarker(ccPointCloud* cloud, int seedI
 	ccGLMatrix transform;
 	transform.setTranslation(worldPosition);
 	sphere->setGLTransformation(transform);
-	applyColorModeToSphere(sphere, color);
+	applyColorModeToSphere(seedId, sphere, color);
 
 	if (cloud->getDisplay())
 	{
@@ -117,6 +118,56 @@ bool SeedVisualizationManager::setSeedColorMarker(ccPointCloud* cloud, int seedI
 	}
 
 	return true;
+}
+
+void SeedVisualizationManager::setSeedGroupColor(int seedId, const ccColor::Rgb& color)
+{
+	m_lastGroupColorBySeed[seedId] = color;
+
+	auto it = m_colorMarkersBySeed.find(seedId);
+	if (it == m_colorMarkersBySeed.end() || !it->second)
+	{
+		return;
+	}
+
+	if (m_colorMode != SeedSphereColorMode::Group)
+	{
+		// T28 spec point 3: "RMS-/Uniform-Modi unveraendert" -- a group color change while a
+		// different mode is active must not repaint the sphere; it only updates the cache above,
+		// picked up the next time Group mode is (re-)selected.
+		return;
+	}
+
+	ccSphere* sphere = it->second;
+	const auto rmsIt = m_lastRmsColorBySeed.find(seedId);
+	const ccColor::Rgb rmsColor = (rmsIt != m_lastRmsColorBySeed.end()) ? rmsIt->second : ccColor::whiteRGB;
+	applyColorModeToSphere(seedId, sphere, rmsColor);
+
+	if (sphere->getDisplay())
+	{
+		sphere->getDisplay()->redraw(false);
+	}
+}
+
+void SeedVisualizationManager::setSeedMarkerSelected(int seedId, bool selected)
+{
+	auto it = m_colorMarkersBySeed.find(seedId);
+	if (it == m_colorMarkersBySeed.end() || !it->second)
+	{
+		return;
+	}
+
+	ccSphere* sphere = it->second;
+	if (sphere->isSelected() == selected)
+	{
+		return;
+	}
+
+	sphere->setSelected(selected);
+	if (sphere->getDisplay())
+	{
+		sphere->getDisplay()->redraw(false);
+	}
 }
 
 void SeedVisualizationManager::setSeedMarkerGroup(int seedId, int groupId)
@@ -160,6 +211,8 @@ void SeedVisualizationManager::removeSeedMarker(int seedId)
 	// T27: drop the cached RMS color too, otherwise a future seed re-using this id (SeedManager
 	// never re-numbers, so this is only a defensive cleanup) could briefly restore a stale color.
 	m_lastRmsColorBySeed.erase(seedId);
+	// T28: same defensive cleanup for the cached group color.
+	m_lastGroupColorBySeed.erase(seedId);
 }
 
 void SeedVisualizationManager::setMarkersVisible(bool visible)
@@ -200,7 +253,7 @@ void SeedVisualizationManager::setColorMode(SeedSphereColorMode mode)
 
 		auto rmsIt = m_lastRmsColorBySeed.find(entry.first);
 		const ccColor::Rgb rmsColor = (rmsIt != m_lastRmsColorBySeed.end()) ? rmsIt->second : ccColor::whiteRGB;
-		applyColorModeToSphere(sphere, rmsColor);
+		applyColorModeToSphere(entry.first, sphere, rmsColor);
 
 		if (sphere->getDisplay())
 		{
@@ -219,7 +272,7 @@ SeedSphereColorMode SeedVisualizationManager::colorMode() const
 	return m_colorMode;
 }
 
-void SeedVisualizationManager::applyColorModeToSphere(ccSphere* sphere, const ccColor::Rgb& rmsColor) const
+void SeedVisualizationManager::applyColorModeToSphere(int seedId, ccSphere* sphere, const ccColor::Rgb& rmsColor) const
 {
 	if (!sphere)
 	{
@@ -233,6 +286,18 @@ void SeedVisualizationManager::applyColorModeToSphere(ccSphere* sphere, const cc
 		// in the header for the ccDrawableObject default-temp-color evidence.
 		sphere->setTempColor(ccColor::white, true);
 		break;
+	case SeedSphereColorMode::Group:
+	{
+		// T28: group color if one was ever assigned for this seed, else fall back to white (same
+		// "neutral, as if nothing colored it yet" fallback as Uniform) -- can only happen for a
+		// seed that was never part of any Ctrl+Click chain and never had setSeedGroupColor()
+		// called on it (ungrouped seeds still get a default group-of-one color from the caller,
+		// see SeededPlanePlugin, so this fallback is a defensive belt-and-braces case, not the
+		// expected path).
+		auto groupIt = m_lastGroupColorBySeed.find(seedId);
+		sphere->setTempColor(groupIt != m_lastGroupColorBySeed.end() ? groupIt->second : ccColor::white, true);
+		break;
+	}
 	case SeedSphereColorMode::RmsQuality:
 	default:
 		sphere->setTempColor(rmsColor, true);

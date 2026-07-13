@@ -67,6 +67,13 @@ namespace
 		return ccColor::Rgb(220, 0, 0);
 	}
 
+	//! T28: SeedGroupPalette is deliberately CC-/Qt-free (AGENTS.md) and therefore returns plain
+	//! RgbColor triples -- convert at this Qt/CC-side boundary.
+	ccColor::Rgb toRgb(const RgbColor& color)
+	{
+		return ccColor::Rgb(color.r, color.g, color.b);
+	}
+
 	constexpr int kSeededPlaneMetadataSchemaVersion = 1;
 	const char* kMetaSchemaVersion = "SeededPlane.SchemaVersion";
 	const char* kMetaEntityType = "SeededPlane.EntityType";
@@ -76,6 +83,14 @@ namespace
 	const char* kMetaSeedId = "SeededPlane.SeedId";
 	//! T24: -1 for a single-seed plane; the shared group id for a seed-group plane.
 	const char* kMetaGroupId = "SeededPlane.GroupId";
+	//! T28 (P12 point 5 / V-Schritt): only written when seed.groupId > 0 (an ungrouped plane has
+	//! no group color to persist -- see applyPlaneMetadata()). Three separate 0-255 int channels,
+	//! same convention as the existing Normal/Centroid X/Y/Z triples above rather than a single
+	//! packed value, so each channel stays individually visible/greppable in the qCC "Meta data"
+	//! properties panel (AGENTS.md T15 fact) without decoding.
+	const char* kMetaGroupColorR = "SeededPlane.GroupColorR";
+	const char* kMetaGroupColorG = "SeededPlane.GroupColorG";
+	const char* kMetaGroupColorB = "SeededPlane.GroupColorB";
 	const char* kMetaPointCount = "SeededPlane.PointCount";
 	const char* kMetaRmsError = "SeededPlane.RmsError";
 	const char* kMetaNormalX = "SeededPlane.NormalX";
@@ -233,6 +248,10 @@ void SeededPlanePlugin::ensureDialog()
 	connect(m_dialog, &SeededPlaneDialog::seedRadiusChanged, this, &SeededPlanePlugin::updateSeedPreviewRadius);
 	connect(m_dialog, &SeededPlaneDialog::escapePressed, this, &SeededPlanePlugin::handleEscape);
 	connect(m_dialog, &SeededPlaneDialog::dialogClosed, this, &SeededPlanePlugin::finalizeAndClose);
+	connect(m_dialog, &SeededPlaneDialog::assignGroupRequested, this, &SeededPlanePlugin::assignSeedsToGroup);
+	connect(m_dialog, &SeededPlaneDialog::groupColorPaletteIndexChanged, this, &SeededPlanePlugin::setGroupPaletteIndex);
+	connect(m_dialog, &SeededPlaneDialog::groupCustomColorChosen, this, &SeededPlanePlugin::setGroupCustomColor);
+	connect(m_dialog, &SeededPlaneDialog::selectedSeedIdsChanged, this, &SeededPlanePlugin::setSelectedSeedIds);
 }
 
 void SeededPlanePlugin::setActiveCloud(ccPointCloud* cloud)
@@ -254,6 +273,7 @@ void SeededPlanePlugin::setActiveCloud(ccPointCloud* cloud)
 	m_undoStack.clear();
 	m_fittedPlanes.clear();
 	m_seedVisualizationManager.clear();
+	m_seedGroupPalette.clear();
 	clearPlaneResults();
 
 	if (m_selectedCloud)
@@ -295,7 +315,7 @@ void SeededPlanePlugin::refreshDialog()
 
 	m_dialog->setActiveCloudName(m_selectedCloud ? m_selectedCloud->getName() : QString());
 	m_dialog->setCaptureMode(m_isCapturingSeed);
-	m_dialog->updateSeeds(m_seedManager.seeds(), m_fittedPlanes);
+	m_dialog->updateSeeds(m_seedManager.seeds(), m_fittedPlanes, m_seedGroupPalette);
 	m_dialog->setShowMarkers(m_seedVisualizationManager.markersVisible());
 	m_dialog->setKeepResultsEnabled(m_planeResultsRoot != nullptr);
 	m_dialog->setUndoEnabled(!m_undoStack.empty());
@@ -452,6 +472,7 @@ void SeededPlanePlugin::finalizeAndClose()
 	m_seedManager.clear();
 	m_fittedPlanes.clear();
 	m_seedVisualizationManager.clear();
+	m_seedGroupPalette.clear();
 	clearPlaneResults();
 	if (m_selectedCloud)
 	{
@@ -1234,6 +1255,7 @@ void SeededPlanePlugin::clearSeeds()
 	m_seedManager.clear();
 	m_fittedPlanes.clear();
 	m_seedVisualizationManager.clear();
+	m_seedGroupPalette.clear();
 	clearPlaneResults();
 	m_seedColorFeedback.clear(m_selectedCloud);
 	ccLog::Print("[SeededPlanePlugin] Cleared all captured seeds.");
@@ -1253,6 +1275,178 @@ void SeededPlanePlugin::setMarkersVisible(bool visible)
 void SeededPlanePlugin::setSphereColorMode(SeedSphereColorMode mode)
 {
 	m_seedVisualizationManager.setColorMode(mode);
+
+	if (m_selectedCloud && m_selectedCloud->getDisplay())
+	{
+		m_selectedCloud->getDisplay()->redraw(false);
+	}
+}
+
+void SeededPlanePlugin::applyGroupColorToMembers(int groupId)
+{
+	if (groupId <= 0)
+	{
+		return;
+	}
+
+	const ccColor::Rgb color = toRgb(m_seedGroupPalette.colorForGroup(groupId));
+	for (const SeedRegion& seed : m_seedManager.seeds())
+	{
+		if (seed.groupId == groupId)
+		{
+			m_seedVisualizationManager.setSeedGroupColor(seed.id, color);
+		}
+	}
+}
+
+void SeededPlanePlugin::assignSeedsToGroup(const std::vector<int>& seedIds, int targetGroupId)
+{
+	if (seedIds.empty() || targetGroupId <= 0)
+	{
+		return;
+	}
+
+	pushUndoSnapshot();
+
+	// T24 precedent (removeSeed()): collect every OLD group touched by this reassignment so a
+	// group left with a single remaining member collapses back to "ungrouped" exactly like a
+	// single-seed removal already does, and so every affected old/new group gets refitted below.
+	std::set<int> touchedOldGroupIds;
+	std::vector<SeedRegion*> reassigned;
+	for (int seedId : seedIds)
+	{
+		SeedRegion* seed = m_seedManager.findSeedById(seedId);
+		if (!seed)
+		{
+			continue;
+		}
+		if (seed->groupId == targetGroupId)
+		{
+			continue;
+		}
+		if (seed->groupId > 0)
+		{
+			touchedOldGroupIds.insert(seed->groupId);
+		}
+		seed->groupId = targetGroupId;
+		seed->fitted = false;
+		seed->fitParameters = SeedFitParameters();
+		m_seedVisualizationManager.setSeedMarkerGroup(seedId, targetGroupId);
+		reassigned.push_back(seed);
+	}
+
+	if (reassigned.empty())
+	{
+		// Nothing actually changed (e.g. every selected seed was already in targetGroupId) --
+		// drop the snapshot pushed above so an unrelated Undo click doesn't restore a state
+		// that's identical to the current one anyway (harmless either way, but avoids a
+		// confusing no-op Undo entry).
+		if (!m_undoStack.empty())
+		{
+			m_undoStack.pop_back();
+			if (m_dialog)
+			{
+				m_dialog->setUndoEnabled(!m_undoStack.empty());
+			}
+		}
+		return;
+	}
+
+	// Old groups that now have exactly one (or zero) remaining member collapse back to
+	// "ungrouped", same rule as removeSeed()'s T24 handling.
+	for (int oldGroupId : touchedOldGroupIds)
+	{
+		std::vector<SeedRegion*> remaining;
+		for (SeedRegion& seed : m_seedManager.seeds())
+		{
+			if (seed.groupId == oldGroupId)
+			{
+				remaining.push_back(&seed);
+			}
+		}
+		if (remaining.size() <= 1)
+		{
+			for (SeedRegion* seed : remaining)
+			{
+				seed->groupId = -1;
+				seed->fitted = false;
+				seed->fitParameters = SeedFitParameters();
+				m_seedVisualizationManager.setSeedMarkerGroup(seed->id, -1);
+			}
+			m_fittedPlanes.erase(
+				std::remove_if(m_fittedPlanes.begin(), m_fittedPlanes.end(),
+					[oldGroupId](const FittedPlane& plane) { return plane.groupId == oldGroupId; }),
+				m_fittedPlanes.end());
+			removeGroupPlaneResult(oldGroupId);
+			m_seedGroupPalette.forgetGroup(oldGroupId);
+		}
+	}
+
+	// P12 point 2: "Loest Refit der betroffenen Flaechen ueber die VORHANDENE Multi-Seed-
+	// Maschinerie aus" -- runFitForAllSeedsImpl() already re-derives every unit (group or single
+	// seed) from scratch each call, so forcing a full refit here is the simplest way to guarantee
+	// every affected unit (both the seeds' new target group AND whatever's left of their old
+	// group(s)) gets refitted consistently, without hand-picking which units changed.
+	runFitForAllSeedsImpl(/*forceRefit=*/true);
+
+	applyGroupColorToMembers(targetGroupId);
+
+	if (m_dialog)
+	{
+		m_dialog->setIdleStatusMessage(tr("Assigned %1 seed(s) to group %2.").arg(reassigned.size()).arg(targetGroupId));
+	}
+	ccLog::Print(QString("[SeededPlanePlugin] Assigned %1 seed(s) to group %2.").arg(reassigned.size()).arg(targetGroupId));
+
+	refreshDialog();
+}
+
+void SeededPlanePlugin::setGroupPaletteIndex(int groupId, int paletteIndex)
+{
+	if (groupId <= 0)
+	{
+		return;
+	}
+
+	m_seedGroupPalette.setPaletteIndexForGroup(groupId, paletteIndex);
+	applyGroupColorToMembers(groupId);
+
+	if (m_selectedCloud && m_selectedCloud->getDisplay())
+	{
+		m_selectedCloud->getDisplay()->redraw(false);
+	}
+
+	refreshDialog();
+}
+
+void SeededPlanePlugin::setGroupCustomColor(int groupId, const RgbColor& color)
+{
+	if (groupId <= 0)
+	{
+		return;
+	}
+
+	m_seedGroupPalette.setCustomColor(groupId, color);
+	applyGroupColorToMembers(groupId);
+
+	if (m_selectedCloud && m_selectedCloud->getDisplay())
+	{
+		m_selectedCloud->getDisplay()->redraw(false);
+	}
+
+	refreshDialog();
+}
+
+void SeededPlanePlugin::setSelectedSeedIds(const std::vector<int>& seedIds)
+{
+	// D13 Stufe 1: the table's selection is the single source of truth for which markers are
+	// highlighted -- every seed not in 'seedIds' gets its Selected-State cleared, every seed IN
+	// 'seedIds' gets it set. No 3D->table back-channel exists (P12: explicitly not built), so
+	// there's no risk of this fighting with some other selection source.
+	const std::set<int> selected(seedIds.begin(), seedIds.end());
+	for (const SeedRegion& seed : m_seedManager.seeds())
+	{
+		m_seedVisualizationManager.setSeedMarkerSelected(seed.id, selected.count(seed.id) > 0);
+	}
 
 	if (m_selectedCloud && m_selectedCloud->getDisplay())
 	{
@@ -1717,6 +1911,17 @@ void SeededPlanePlugin::applyPlaneMetadata(ccPlane* planeEntity, const SeedRegio
 	metadata.insert(kMetaMaxNormalAngleDeg, seed.fitParameters.maxNormalAngleDeg);
 	metadata.insert(kMetaAdaptiveRefit, seed.fitParameters.adaptiveRefit);
 	metadata.insert(kMetaMaxSeedOffset, seed.fitParameters.maxSeedOffset);
+
+	// T28 (P12 point 5 / V-Schritt): group color is only meaningful for a grouped plane -- an
+	// ungrouped seed's plane simply has no kMetaGroupColor* keys at all (rather than writing a
+	// meaningless "color of a group of one" that was never chosen by the user).
+	if (seed.groupId > 0)
+	{
+		const RgbColor groupColor = m_seedGroupPalette.colorForGroup(seed.groupId);
+		metadata.insert(kMetaGroupColorR, static_cast<int>(groupColor.r));
+		metadata.insert(kMetaGroupColorG, static_cast<int>(groupColor.g));
+		metadata.insert(kMetaGroupColorB, static_cast<int>(groupColor.b));
+	}
 
 	if (m_selectedCloud)
 	{

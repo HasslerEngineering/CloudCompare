@@ -19,6 +19,8 @@ class QShortcut;
 
 struct SeedRegion;
 struct FittedPlane;
+struct RgbColor;
+class SeedGroupPalette;
 
 class SeededPlaneDialog : public QDialog
 {
@@ -31,7 +33,9 @@ public:
 	void setCaptureMode(bool active);
 	void setIdleStatusMessage(const QString& message);
 	void setDefaultSeedRadius(double radius);
-	void updateSeeds(const std::vector<SeedRegion>& seeds, const std::vector<FittedPlane>& fittedPlanes);
+	//! T28: 'groupPalette' resolves each seed's group color/palette-index for the new Color
+	//! column's swatch + dropdown (see createGroupColorComboBox()).
+	void updateSeeds(const std::vector<SeedRegion>& seeds, const std::vector<FittedPlane>& fittedPlanes, const SeedGroupPalette& groupPalette);
 	double seedRadius() const;
 	int pickTolerancePixels() const;
 
@@ -92,6 +96,21 @@ signals:
 	void seedRadiusChanged(double radius);
 	void escapePressed();
 	void dialogClosed();
+	//! T28: fires when "Assign group" is confirmed for the currently multi-selected table rows.
+	//! 'targetGroupId' is either an existing group id (chosen from the list of groups already
+	//! present) or a brand-new id the caller (SeededPlanePlugin) has never seen -- the receiver
+	//! treats both cases identically (SeedManager doesn't pre-register group ids, they only exist
+	//! implicitly as SeedRegion::groupId values), so no separate "isNewGroup" flag is needed.
+	void assignGroupRequested(const std::vector<int>& seedIds, int targetGroupId);
+	//! T28 (D12): fires when the user picks a fixed palette entry for one group's color dropdown
+	//! (any row of that group). Mutually exclusive with groupCustomColorChosen() below -- mirrors
+	//! SeedGroupPalette's own palette-index-vs-custom-color distinction.
+	void groupColorPaletteIndexChanged(int groupId, int paletteIndex);
+	//! T28 (D12): fires when the user confirms a color in the "Custom..." picker for one group.
+	void groupCustomColorChosen(int groupId, const RgbColor& color);
+	//! T28 (D13 Stufe 1): fires whenever the set of table rows selected by the user changes,
+	//! carrying every currently-selected row's seed id (multi-selection, D13/P12 point 4).
+	void selectedSeedIdsChanged(const std::vector<int>& seedIds);
 
 protected:
 	void closeEvent(QCloseEvent* event) override;
@@ -115,6 +134,20 @@ private:
 	//! T27: translates the combo box's current row index into a SeedSphereColorMode and emits
 	//! sphereColorModeChanged().
 	void onSphereColorModeIndexChanged(int index);
+	//! T28: gathers the seed ids of every currently-selected table row and emits
+	//! selectedSeedIdsChanged() (D13 Stufe 1) as well as updates m_assignGroupButton's enabled
+	//! state (needs >= 1 selected row) alongside the existing m_removeSeedButton logic.
+	void onSeedTableSelectionChanged();
+	//! T28: opens a small modal prompt to pick an existing group id or create a new one for the
+	//! currently-selected table rows, then emits assignGroupRequested().
+	void onAssignGroupClicked();
+	//! T28: builds/refreshes one row's per-group color dropdown (palette entries + "Custom...")
+	//! and pre-selects the entry matching 'paletteIndex'/'isCustom' -- shared by updateSeeds() for
+	//! every row so newly (re-)grouped rows always show a dropdown consistent with the palette.
+	QComboBox* createGroupColorComboBox(int groupId, int paletteIndex, bool isCustom, const RgbColor& customColor);
+	//! T28: translates a row color-combo-box selection into groupColorPaletteIndexChanged() or
+	//! (for "Custom...") opens QColorDialog and emits groupCustomColorChosen() on acceptance.
+	void onGroupColorComboBoxChanged(int groupId, QComboBox* comboBox, int index);
 
 private:
 	QLabel* m_activeCloudLabel;
@@ -152,6 +185,9 @@ private:
 	QDoubleSpinBox* m_rmsColorRedFactorSpinBox;
 	QComboBox* m_sphereColorModeComboBox;
 	QTableWidget* m_seedTable;
+	//! T28: opens the "Assign group" prompt for the table's current (possibly multi-row)
+	//! selection. Lives next to m_removeSeedButton in the seed table demand window.
+	QPushButton* m_assignGroupButton;
 	QShortcut* m_captureToggleShortcut;
 	QString m_idleStatusMessage;
 };
