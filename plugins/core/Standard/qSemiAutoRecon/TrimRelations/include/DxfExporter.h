@@ -22,9 +22,15 @@ namespace DxfExporter
 	//! entities), and -- if non-empty -- `facets` (layer OUTLINES, closed 3D polylines, one per
 	//! facet boundary) to `filename`. Layers are only defined/written for non-empty categories.
 	//! All coordinates are expected ALREADY in true global/world space (see this header's own
-	//! and DxfCsvBuilder.h's doc comments -- R13/V50c). Returns true on success; on failure,
-	//! `errorMessage` (if non-null) is set to a human-readable reason (also used when
-	//! IsSupported() is false).
+	//! and DxfCsvBuilder.h's doc comments -- R13/V50c), in the project's native unit (METERS).
+	//! R19/B33: this function converts to MILLIMETERS internally (the DXF stream is written in mm,
+	//! with a `$INSUNITS = 4` header declaration) -- callers must NOT pre-scale; the mm/meter
+	//! factor is isolated to a single constant in DxfUnits.h (kept CC-/Qt-free there so a plain
+	//! unit test can exercise the conversion). The CSV companion
+	//! (DxfCsvBuilder::buildFacetCsv()) is unaffected and stays in meters (documented,
+	//! deliberate difference -- CSV is a data grounding, not a CAD drawing). Returns true on
+	//! success; on failure, `errorMessage` (if non-null) is set to a human-readable reason (also
+	//! used when IsSupported() is false).
 	bool WriteDxf(const QString& filename,
 	              const std::vector<DxfCsvBuilder::ExportEdge>& edges,
 	              const std::vector<DxfCsvBuilder::ExportCorner>& corners,

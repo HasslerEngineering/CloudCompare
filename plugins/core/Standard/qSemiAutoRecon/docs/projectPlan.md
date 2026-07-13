@@ -202,6 +202,15 @@ komplett raus" angepasst -- Details/Herleitung im alten Dok bzw. `session-handof
   DB-Entities ("InteractiveEdge"); OUTLINES/CSV unveraendert facet-basiert. Alt-
   "IntersectionEdge"-Entities werden bewusst NICHT exportiert (stale by definition). Ein
   vorheriger Compute-Relations-Lauf ist fuer den Export keine Voraussetzung mehr.
+- **DXF-Export-Einheiten (R19/B33):** die DXF-Datei wird in **Millimetern** geschrieben (x1000,
+  isoliert in `DxfUnits::toMillimeters()`/`kMetersToMillimeters`,
+  `TrimRelations/include/DxfUnits.h`) und deklariert `$INSUNITS = 4` im Header
+  (`DxfExporter.cpp`, direkt nach `dxf.writeHeader()`) -- alle drei Layer (EDGES, CORNERS,
+  OUTLINES, kuenftig HOLES) konsistent. Wurzelursache: Meter-Rohwerte ohne Einheitendeklaration
+  wurden von SolidWorks (kein Skalierungs-Prompt beim Import) nach Zoll-Default interpretiert
+  (~39x zu klein), LibreCAD zeigt Rohzahlen unabhaengig von der Einheit korrekt an. Die **CSV**
+  bleibt bewusst in **Metern** (Datengrundlage, keine CAD-Zeichnung, kein Import-Fehlrisiko).
+  Die Szene/DB selbst bleibt unangetastet (reine Schreibpfad-Transformation).
 - Superseded Originalquellen bleiben erhalten und werden ausgeblendet. Plugin-eigene
   Zwischen-Facets duerfen geloescht werden, wenn Provenienz und Undo-Snapshots erhalten bleiben.
 - Getrimmte Facets tragen `TrimSourceChain` und `PlaneRelations.TrimConstraints`. Beim

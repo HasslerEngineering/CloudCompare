@@ -39,5 +39,12 @@ namespace DxfCsvBuilder
 	//! are skipped (nothing meaningful to export). Names are CSV-quoted (RFC 4180: wrapped in
 	//! double quotes, internal quotes doubled) since facet names can contain commas (auto
 	//! " (trimmed)" suffixes, source names).
+	//! R19/B33: all coordinates here stay in the project's native unit (METERS), deliberately NOT
+	//! converted to millimeters like the sibling DXF export (DxfExporter::WriteDxf()) -- this CSV
+	//! is a data grounding companion (support point/normal/plane equation/boundary for downstream
+	//! tooling), not a CAD drawing, so there is no equivalent risk of an implicit-unit CAD import
+	//! misreading it. No column/comment-row documents this inline (no such convention in this CSV
+	//! format, and this is not the place to introduce one) -- see session-handoff.md's R19 entry
+	//! and the export status message for user-facing clarification.
 	std::string buildFacetCsv(const std::vector<PlanarSurface>& facets);
 }

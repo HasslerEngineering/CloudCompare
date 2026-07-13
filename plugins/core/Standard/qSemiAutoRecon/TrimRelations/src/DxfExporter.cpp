@@ -1,4 +1,5 @@
 #include "../include/DxfExporter.h"
+#include "../include/DxfUnits.h"
 
 #ifdef CC_DXF_SUPPORT
 #include <dl_dxf.h>
@@ -27,6 +28,18 @@ namespace DxfExporter
 		const char* kEdgesLayer = "EDGES";
 		const char* kCornersLayer = "CORNERS";
 		const char* kOutlinesLayer = "OUTLINES";
+
+		//! R19/B33: the meter->millimeter scale factor + conversion helper live in DxfUnits.h (the
+		//! ONE place this factor is defined -- see that header's doc comment for why: it needs to
+		//! stay CC-/Qt-free so a plain unit test can exercise it, whereas this translation unit
+		//! needs dxflib/Qt). The scene/DB and every caller of WriteDxf() (qPlaneRelations.cpp's
+		//! onExportDxfRequested()) keep working in the project's native unit (meters) -- the factor
+		//! is applied ONLY to the coordinates written into the DXF stream below (data-out
+		//! transformation, never a scene mutation, see projectPlan.md Leitplanke 0.4). Paired with
+		//! the $INSUNITS=4 (millimeters) header declaration written right after writeHeader() so DXF
+		//! readers that respect $INSUNITS (SolidWorks) and readers that don't (LibreCAD, which just
+		//! shows the raw numbers) both see consistent, correctly-scaled millimeter geometry.
+		using DxfUnits::toMillimeters;
 
 		void writeLayerDef(DL_Dxf& dxf, DL_WriterA& dw, const char* name, int colorIndex, double lineWidth)
 		{
@@ -91,6 +104,15 @@ namespace DxfExporter
 		{
 			dxf.writeComment(*dw, "qPlaneRelations R13 DXF export");
 			dxf.writeHeader(*dw);
+			// R19/B33: dxflib's writeHeader() writes only $ACADVER (+ $HANDSEED for AC1015+); its own
+			// doc comment explicitly invites the caller to add more header variables before the
+			// section is closed (dl_dxf.cpp:2372-2373, "more variables can be added after that by
+			// caller"). Without $INSUNITS the file is unitless -- CAD tools without an explicit
+			// import-time scale prompt (SolidWorks) fall back to a template default (observed: inches),
+			// silently misinterpreting our millimeter coordinates by a ~39x factor. 4 = millimeters
+			// (DXF group 70 header variable convention).
+			dw->dxfString(9, "$INSUNITS");
+			dw->dxfInt(70, 4);
 			dw->sectionEnd();
 
 			dw->sectionTables();
@@ -151,26 +173,31 @@ namespace DxfExporter
 
 			dw->sectionEntities();
 
-			// EDGES: open 3D polylines.
+			// EDGES: open 3D polylines. R19/B33: scaled to millimeters at this single write site --
+			// `edges` itself (and the scene it came from) stays in meters.
 			for (const DxfCsvBuilder::ExportEdge& edge : edges)
 			{
+				const CCVector3d start = toMillimeters(edge.start);
+				const CCVector3d end = toMillimeters(edge.end);
 				dxf.writePolyline(*dw,
 				                  DL_PolylineData(2, 0, 0, 8 /*3D polyline*/),
 				                  DL_Attributes(kEdgesLayer, DL_Codes::bylayer, -1, "BYLAYER", 1.0));
-				dxf.writeVertex(*dw, DL_VertexData(edge.start.x, edge.start.y, edge.start.z));
-				dxf.writeVertex(*dw, DL_VertexData(edge.end.x, edge.end.y, edge.end.z));
+				dxf.writeVertex(*dw, DL_VertexData(start.x, start.y, start.z));
+				dxf.writeVertex(*dw, DL_VertexData(end.x, end.y, end.z));
 				dxf.writePolylineEnd(*dw);
 			}
 
-			// CORNERS: point entities.
+			// CORNERS: point entities. R19/B33: scaled to millimeters, see EDGES comment above.
 			for (const DxfCsvBuilder::ExportCorner& corner : corners)
 			{
+				const CCVector3d position = toMillimeters(corner.position);
 				dxf.writePoint(*dw,
-				               DL_PointData(corner.position.x, corner.position.y, corner.position.z),
+				               DL_PointData(position.x, position.y, position.z),
 				               DL_Attributes(kCornersLayer, DL_Codes::bylayer, -1, "BYLAYER", 1.0));
 			}
 
-			// OUTLINES: closed 3D polylines, one per facet boundary.
+			// OUTLINES: closed 3D polylines, one per facet boundary. R19/B33: scaled to
+			// millimeters, see EDGES comment above.
 			for (const PlanarSurface* facet : validFacets)
 			{
 				dxf.writePolyline(*dw,
@@ -178,7 +205,8 @@ namespace DxfExporter
 				                  DL_Attributes(kOutlinesLayer, DL_Codes::bylayer, -1, "BYLAYER", 1.0));
 				for (const CCVector3d& p : facet->boundary)
 				{
-					dxf.writeVertex(*dw, DL_VertexData(p.x, p.y, p.z));
+					const CCVector3d mm = toMillimeters(p);
+					dxf.writeVertex(*dw, DL_VertexData(mm.x, mm.y, mm.z));
 				}
 				dxf.writePolylineEnd(*dw);
 			}

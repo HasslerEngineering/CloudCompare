@@ -6,6 +6,7 @@ target_sources( ${PROJECT_NAME}
 		${CMAKE_CURRENT_LIST_DIR}/RelationEngine.h
 		${CMAKE_CURRENT_LIST_DIR}/DxfCsvBuilder.h
 		${CMAKE_CURRENT_LIST_DIR}/DxfExporter.h
+		${CMAKE_CURRENT_LIST_DIR}/DxfUnits.h
 )
 
 target_include_directories( ${PROJECT_NAME}

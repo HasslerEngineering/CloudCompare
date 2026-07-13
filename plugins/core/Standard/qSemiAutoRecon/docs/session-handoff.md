@@ -1918,3 +1918,88 @@ neu (`qrc_qSemiAutoRecon.cpp` neu generiert, enthaelt keinen `ExamplePlugin`-Ver
 `qSemiAutoRecon.dll` neu verlinkt (Zeitstempel 02:22 -> 10:53, Groesse 676352 -> 677888 Bytes),
 `cmake --install` deployt dieselbe DLL nach `CloudCompare-install/CloudCompare/plugins/
 qSemiAutoRecon.dll` (identischer Zeitstempel/Groesse, kein Stale-DLL-Risiko -- nur ein Install-Ziel).
+
+## R19/B33 umgesetzt (2026-07-13, Batch-Session Task 2): DXF-Export in mm + $INSUNITS
+
+**V-Schritt (Ist-Zustand vor dem Fix, verifiziert):** `DxfExporter::WriteDxf()`
+(`TrimRelations/src/DxfExporter.cpp`) schrieb alle Koordinaten ROH in Projekteinheit Meter
+(EDGES/CORNERS/OUTLINES) und rief nur `dxf.writeHeader(*dw)` -- dxflibs Implementierung
+(`libs/qCC_io/extern/dxflib/src/dl_dxf.cpp:2343-2374`) schreibt dabei ausschliesslich
+`$ACADVER` (+ `$HANDSEED` ab AC1015), ihr eigener Kommentar laedt aber explizit dazu ein, direkt
+danach (vor `dw->sectionEnd()`) weitere Headervariablen zu schreiben ("more variables can be
+added after that by caller"). Ohne `$INSUNITS` ist die Datei einheitenlos. dxflib-API-Pruefung:
+`DL_WriterA::dxfString(9, "$INSUNITS")` + `dxfInt(70, 4)` ist exakt das Muster, das dxflib selbst
+fuer Headervariablen nutzt (gleiches Gruppencode-9/Wert-Schema wie `$HANDSEED`,
+`dl_writer_ascii.cpp:101-116`); `4` = Millimeter (DXF-Standardkonvention). Wurzelursache damit
+bestaetigt: Meter-Rohwerte + fehlende Einheitendeklaration; SolidWorks bietet beim Import keinen
+Skalierungsfaktor an und interpretiert einheitenlose DXF nach Vorlagen-Default (beobachtet:
+Zoll, Faktor ~39 zu klein), LibreCAD zeigt die Rohzahlen unabhaengig von der Einheit korrekt an.
+
+**Global-Shift-Befund (dokumentiert, laut Auftrag NICHT gefixt):** alle drei Koordinatenquellen
+laufen bereits VOR `WriteDxf()` durch `toGlobal3d()` (Gesten-Kanten:
+`qPlaneRelations.cpp:2337-2338`; Facet-Konturen: `qPlaneRelations.cpp:2437`) bzw. sind seit R18
+live-berechnete `RelationEngine`-Ergebnisse in genau dieser bereits-globalen `PlanarSurface`-
+Repraesentation (`qPlaneRelations.cpp:2345-2352`s eigener Kommentar: die alten Auto-Edge/Corner-
+Entities trugen nie einen Global Shift, `toGlobal3d()` war dort Identitaet -- die live-
+berechneten Koordinaten sind numerisch identisch). Der Export selbst ist also bereits
+Global-Shift-korrekt; offen bleibt nur die generelle R13-P2-Frage (aus P11-Prompt uebernommen,
+nicht neu), ob irgendein Aufrufer-Pfad stellenweise lokale statt globale Koordinaten liefern
+koennte -- dafuer wurde in dieser Session kein Gegenbeispiel gefunden, kein eigener Fix-Task
+noetig, nur als offene Beobachtung vermerkt.
+
+**Fix:** Ausschliesslich Schreibpfad-Transformation, Szene/DB unangetastet (Leitplanke 0.4):
+- `TrimRelations/include/DxfUnits.h` (NEU, CC-/Qt-frei): `kMetersToMillimeters = 1000.0` (GENAU
+  EINE Stelle fuer die Konstante) + `toMillimeters(CCVector3d)`. Bewusst NICHT in
+  `DxfExporter.cpp` selbst isoliert (wie im Prompt als Konvention vorgeschlagen), sondern in
+  einem eigenen CC-/Qt-freien Header, DAMIT die Konversion von `qPlaneRelationsTests` (68 Tests,
+  s. u.) exercised werden kann -- `DxfExporter.cpp` selbst braucht dxflib/Qt und ist bewusst
+  NICHT Teil dieser Test-Executable (deren eigene Doku-Konvention, s. `DxfCsvBuilder.h`).
+  R16/P10 ist noch nicht umgesetzt (Prompt-Reihenfolge P11 vor P10), es gab also keine
+  vorhandene Konstante zum Wiederverwenden.
+- `DxfExporter.cpp`: `$INSUNITS`/`70`/`4` direkt nach `dxf.writeHeader(*dw)` (vor
+  `dw->sectionEnd()`); alle drei Schreib-Loops (EDGES, CORNERS, OUTLINES) rufen
+  `DxfUnits::toMillimeters()` auf die jeweilige(n) Koordinate(n), bevor sie an
+  `dxf.writeVertex()`/`writePoint()` gehen -- ein einziger Funnel pro Layer, keine Duplikate.
+- `DxfCsvBuilder.h`/`DxfExporter.h`: Doku-Kommentare ergaenzt (CSV bleibt Meter, DXF ist jetzt
+  mm) -- KEINE CSV-Formataenderung (keine neue Spalte/Kommentarzeile, wie im Prompt gefordert).
+
+**Nachweis $INSUNITS/x1000 (Stichprobe der ASCII-DXF-Ausgabe einer Mini-Szene):** da
+`qPlaneRelationsTests` bewusst dxflib-/Qt-frei bleiben muss (kann `WriteDxf()` selbst nicht
+direkt aufrufen), wurde `WriteDxf()` UNVERAENDERT ausserhalb des Repos (Scratchpad) mit `cl.exe`
+gegen die bereits gebaute `dxflib.lib` + Qt6Core kompiliert und mit einer synthetischen
+Mini-Szene aufgerufen (1 Kante 4,828 m entlang X -- die B33-Referenzlaenge --, 1 Corner-Punkt
+(1,2,3) m, 1 quadratisches Facet 1x1 m). Ergebnis (echte, von der unveraenderten Produktivfunktion
+erzeugte ASCII-DXF-Datei):
+  - `9 / $INSUNITS / 70 / 4` im HEADER-Abschnitt vorhanden.
+  - EDGES: Start `(0.0, 0.0, 0.0)`, Ende `(4828.0, 0.0, 0.0)` -- 4,828 m -> exakt 4828 mm.
+  - CORNERS: `(1000.0, 2000.0, 3000.0)` -- (1,2,3) m -> exakt (1000,2000,3000) mm.
+  - OUTLINES: Quadrat-Ecken `(0,0)/(1000,0)/(1000,1000)/(0,1000)` -- 1 m -> 1000 mm, alle 4
+    Eckpunkte konsistent skaliert.
+  Alle drei Layer konsistent x1000, keine Ausnahme. Dieser Nachweis lief AUSSERHALB des Repos
+  (kein Commit, kein CMake-Eingriff) rein zur Verifikation -- die eigentliche Aenderung im Repo
+  ist die oben beschriebene.
+
+**Tests:** `DxfUnits_KnownLength_ScaledByExactly1000` (4,828 m -> 4828 mm, B33-Referenzfall),
+`DxfUnits_AllThreeAxesScaled`, `DxfUnits_ScaleFactorIsExactlyOneThousand` (neu,
+`TrimRelations/tests/test_dxf_units.cpp`) -- alle gruen, zusammen mit den bestehenden 65
+`qPlaneRelationsTests` macht das 68/68. `SeededPlanePluginTests` 12/12, `EvaluationEngineTests`
+8/8 -- alle drei Suiten unveraendert gruen nach dem Fix. Voller `cmake --build ... --parallel`
+(ALL_BUILD) exit 0, `cmake --install` Zeitstempel/Groesse von Build- und Install-DLL identisch
+(kein Stale-DLL-Risiko).
+
+### Manuelle Pruefung (R19)
+
+1. **SolidWorks-Referenzmass:** eine Szene mit einer bekannten Referenzkante (z. B. die
+   4828-mm-Kante aus B33) exportieren, in SolidWorks importieren. Erwartet: die Kante misst in
+   SolidWorks jetzt korrekt ~4828 mm (nicht mehr ~124 mm, kein Faktor ~39 mehr). Fehlschlag: jede
+   Abweichung ausserhalb normaler Mess-/Rundungstoleranz.
+2. **LibreCAD-Gegenprobe:** dieselbe Datei in LibreCAD oeffnen. Erwartet: dieselbe Kante misst
+   weiterhin korrekt, jetzt als mm-Wert (vorher war es derselbe Zahlenwert, nur als Meter
+   interpretiert) -- LibreCAD las vorher schon die Rohzahlen korrekt, das darf sich nicht
+   verschlechtern.
+3. **Alle drei Layer pruefen:** EDGES-, CORNERS- und OUTLINES-Layer jeweils stichprobenartig
+   nachmessen (nicht nur die eine Referenzkante) -- alle muessen konsistent in mm vorliegen,
+   keiner darf "vergessen" worden sein.
+4. **CSV unveraendert Meter:** die begleitende CSV-Datei (falls "Export CSV" aktiviert) oeffnen
+   und dieselben Werte wie VOR diesem Fix pruefen (Meter, keine Skalierung) -- die CSV-Spalten
+   duerfen sich nicht geaendert haben (kein neues Format, keine neue Spalte).

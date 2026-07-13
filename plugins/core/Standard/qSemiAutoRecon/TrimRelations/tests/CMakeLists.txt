@@ -11,6 +11,7 @@ add_executable( ${PROJECT_NAME}
 	${CMAKE_CURRENT_LIST_DIR}/main.cpp
 	${CMAKE_CURRENT_LIST_DIR}/test_relation_engine.cpp
 	${CMAKE_CURRENT_LIST_DIR}/test_dxf_csv_builder.cpp
+	${CMAKE_CURRENT_LIST_DIR}/test_dxf_units.cpp
 )
 
 target_link_libraries( ${PROJECT_NAME} PRIVATE CCCoreLib )
