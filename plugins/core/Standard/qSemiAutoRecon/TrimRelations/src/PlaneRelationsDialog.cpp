@@ -22,7 +22,6 @@
 #include <QTableWidget>
 #include <QTableWidgetItem>
 #include <QTimer>
-#include <QToolButton>
 #include <QVBoxLayout>
 
 namespace
@@ -92,7 +91,8 @@ PlaneRelationsDialog::PlaneRelationsDialog(QWidget* parent)
 	, m_undoButton(new QPushButton(tr("Undo (Ctrl+Z)"), this))
 	, m_redoButton(new QPushButton(tr("Redo (Ctrl+Y)"), this))
 	, m_exportDxfButton(new QPushButton(tr("Export DXF..."), this))
-	, m_resultsToggleButton(new QToolButton(this))
+	, m_showRelationsButton(new QPushButton(tr("Show relations..."), this))
+	, m_relationsTableWindow(nullptr)
 	, m_table(new QTableWidget(this))
 	, m_statusLabel(new QLabel(this))
 {
@@ -165,15 +165,6 @@ PlaneRelationsDialog::PlaneRelationsDialog(QWidget* parent)
 	m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
 	m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
 
-	// R12b: same collapsible mechanism as SeededPlaneDialog's "Debug Details" toggle
-	// (m_detailsToggleButton/m_detailsWidget in SeededPlaneDialog.cpp) -- checkable QToolButton,
-	// arrow indicates state, toggled -> setResultsExpanded(). Default collapsed (set at the end
-	// of this constructor, once every widget below it exists).
-	m_resultsToggleButton->setText(tr("Results"));
-	m_resultsToggleButton->setCheckable(true);
-	m_resultsToggleButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-	m_resultsToggleButton->setArrowType(Qt::RightArrow);
-
 	// B26: the status label must NEVER drive the dialog's width -- standard Qt pattern for a
 	// label that should shrink with its layout instead of demanding room for its longest-ever
 	// text (Ignored keeps its sizeHint out of the layout's width calculation entirely; the
@@ -181,15 +172,22 @@ PlaneRelationsDialog::PlaneRelationsDialog(QWidget* parent)
 	// elide the actual text to whatever width this leaves it.
 	m_statusLabel->setSizePolicy(QSizePolicy::Ignored, m_statusLabel->sizePolicy().verticalPolicy());
 
+	// U1: m_table is constructed above (still parented to `this` for now, member-initializer
+	// list) but not added to `mainLayout` below -- it's reparented into m_relationsTableWindow
+	// the first time ensureRelationsTableWindow() runs (lazily, on the button click below).
+
 	QVBoxLayout* mainLayout = new QVBoxLayout(this);
 	mainLayout->addWidget(interactiveGroup);
 	mainLayout->addWidget(displayGroup);
 	mainLayout->addWidget(historyGroup);
 	mainLayout->addWidget(automationGroup);
 	mainLayout->addWidget(exportGroup);
-	mainLayout->addWidget(m_resultsToggleButton);
-	mainLayout->addWidget(m_table);
+	mainLayout->addWidget(m_showRelationsButton);
 	mainLayout->addWidget(m_statusLabel);
+	// U1: this dialog's own size no longer follows the (now-removed) relations table -- fixes
+	// it to whatever the remaining groups/buttons need (P14 point 2, same SetFixedSize approach
+	// as SeededPlaneDialog).
+	mainLayout->setSizeConstraint(QLayout::SetFixedSize);
 
 	connect(m_computeButton, &QPushButton::clicked, this, &PlaneRelationsDialog::computeRequested);
 	connect(m_updateCornersButton, &QPushButton::clicked, this, &PlaneRelationsDialog::updateCornersRequested);
@@ -200,7 +198,7 @@ PlaneRelationsDialog::PlaneRelationsDialog(QWidget* parent)
 	connect(m_undoButton, &QPushButton::clicked, this, &PlaneRelationsDialog::undoRequested);
 	connect(m_redoButton, &QPushButton::clicked, this, &PlaneRelationsDialog::redoRequested);
 	connect(m_exportDxfButton, &QPushButton::clicked, this, &PlaneRelationsDialog::exportDxfRequested);
-	connect(m_resultsToggleButton, &QToolButton::toggled, this, &PlaneRelationsDialog::setResultsExpanded);
+	connect(m_showRelationsButton, &QPushButton::clicked, this, &PlaneRelationsDialog::onShowRelationsClicked);
 
 	// R12a: Space (formerly toggling the now-removed Pick Pair mode, R9i/B8) is gone ersatzlos
 	// -- no rebind. With Pick & Trim and Close Corner as two equally-weighted modes, a single
@@ -220,12 +218,6 @@ PlaneRelationsDialog::PlaneRelationsDialog(QWidget* parent)
 	// R9c: the dialog opens passively (no auto-compute) -- make that explicit instead of
 	// showing a blank status line.
 	setStatusMessage(tr("No results yet -- click Compute Relations."));
-
-	// R12b: default collapsed -- Compute Relations/Update Corners/parameters stay visible, only
-	// the table itself starts hidden (design decision, projectPlan.md). Calling this (rather
-	// than just setChecked(false), the default anyway) also runs adjustSize() once, right after
-	// every widget above exists, so the dialog opens already sized for the collapsed state.
-	setResultsExpanded(false);
 }
 
 void PlaneRelationsDialog::setStatusMessage(const QString& message)
@@ -290,11 +282,37 @@ void PlaneRelationsDialog::setHidePlanesChecked(bool checked)
 	m_hidePlanesCheck->setChecked(checked);
 }
 
-void PlaneRelationsDialog::setResultsExpanded(bool expanded)
+void PlaneRelationsDialog::ensureRelationsTableWindow()
 {
-	m_table->setVisible(expanded);
-	m_resultsToggleButton->setArrowType(expanded ? Qt::DownArrow : Qt::RightArrow);
-	adjustSize();
+	if (m_relationsTableWindow)
+	{
+		return;
+	}
+
+	// T18 pattern (AGENTS.md): non-modal tool window, QDialog(parent, Qt::Tool). Parented to
+	// `this` so it closes together with this dialog (see closeEvent()'s explicit close() call,
+	// same V60b-precedent rationale as SeededPlaneDialog::ensureSeedTableWindow()).
+	m_relationsTableWindow = new QDialog(this, Qt::Tool);
+	m_relationsTableWindow->setWindowTitle(tr("Plane Relations"));
+	m_relationsTableWindow->setAttribute(Qt::WA_DeleteOnClose, false);
+
+	// U1: reparenting only (V60b precedent) -- m_table's existing signal/slot connections
+	// (there are none of its own besides itemSelectionChanged, which nothing here listens to)
+	// and its content-setting API (setRelationRows()) are completely unaffected.
+	auto* windowLayout = new QVBoxLayout(m_relationsTableWindow);
+	windowLayout->addWidget(m_table);
+
+	// Resizable and remembers its size for the session (P14 point 1) -- same "kept alive for
+	// the instance's lifetime" reasoning as SeededPlaneDialog's demand window.
+	m_relationsTableWindow->resize(640, 320);
+}
+
+void PlaneRelationsDialog::onShowRelationsClicked()
+{
+	ensureRelationsTableWindow();
+	m_relationsTableWindow->show();
+	m_relationsTableWindow->raise();
+	m_relationsTableWindow->activateWindow();
 }
 
 void PlaneRelationsDialog::setUndoEnabled(bool enabled)
@@ -309,6 +327,13 @@ void PlaneRelationsDialog::setRedoEnabled(bool enabled)
 
 void PlaneRelationsDialog::closeEvent(QCloseEvent* event)
 {
+	if (m_relationsTableWindow)
+	{
+		// U1: demand window closes together with this dialog (P14 point 1), same explicit-
+		// close() precedent as qSemiAutoReconPlugin::onDialogAboutToClose().
+		m_relationsTableWindow->close();
+	}
+
 	emit aboutToCloseWhileActive();
 	QDialog::closeEvent(event);
 }
@@ -353,9 +378,16 @@ void PlaneRelationsDialog::onUndoShortcutActivated()
 	}
 
 	QWidget* focused = QApplication::focusWidget();
+	// U1/regression fix: QWidget::isAncestorOf() only returns true within the SAME top-level
+	// window (Qt docs) -- m_table now lives in m_relationsTableWindow, its own top-level
+	// window, so m_table->isAncestorOf(focused) alone would silently stop blocking Ctrl+Z once
+	// that window exists. Explicitly check m_relationsTableWindow->isAncestorOf(focused) too
+	// (null-checked; nullptr until the user opens the window once) -- same fix as
+	// SeededPlaneDialog::onSpaceShortcutActivated().
+	const bool focusInRelationsTableWindow = focused && m_relationsTableWindow && m_relationsTableWindow->isAncestorOf(focused);
 	const bool blockedByInputWidget = focused
 	    && (qobject_cast<QAbstractSpinBox*>(focused) || qobject_cast<QLineEdit*>(focused)
-	        || focused == m_table || m_table->isAncestorOf(focused));
+	        || focused == m_table || m_table->isAncestorOf(focused) || focusInRelationsTableWindow);
 	if (blockedByInputWidget)
 	{
 		return;
@@ -372,9 +404,12 @@ void PlaneRelationsDialog::onRedoShortcutActivated()
 	}
 
 	QWidget* focused = QApplication::focusWidget();
+	// U1/regression fix: see onUndoShortcutActivated() above for the isAncestorOf/same-window
+	// rationale.
+	const bool focusInRelationsTableWindow = focused && m_relationsTableWindow && m_relationsTableWindow->isAncestorOf(focused);
 	const bool blockedByInputWidget = focused
 	    && (qobject_cast<QAbstractSpinBox*>(focused) || qobject_cast<QLineEdit*>(focused)
-	        || focused == m_table || m_table->isAncestorOf(focused));
+	        || focused == m_table || m_table->isAncestorOf(focused) || focusInRelationsTableWindow);
 	if (blockedByInputWidget)
 	{
 		return;

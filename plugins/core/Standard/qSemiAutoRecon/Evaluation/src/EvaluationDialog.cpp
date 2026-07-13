@@ -1,6 +1,7 @@
 #include "../include/EvaluationDialog.h"
 
 #include <QAbstractItemView>
+#include <QCloseEvent>
 #include <QColor>
 #include <QDoubleSpinBox>
 #include <QFontMetrics>
@@ -51,6 +52,8 @@ EvaluationDialog::EvaluationDialog(QWidget* parent)
 	, m_warnRmsSpin(makeDistanceSpinBox(this, 0.01))
 	, m_computeButton(new QPushButton(tr("Compute distances"), this))
 	, m_exportCsvButton(new QPushButton(tr("Export CSV..."), this))
+	, m_showMetricsTableButton(new QPushButton(tr("Show metrics..."), this))
+	, m_metricsTableWindow(nullptr)
 	, m_table(new QTableWidget(this))
 	, m_statusLabel(new QLabel(this))
 {
@@ -78,14 +81,23 @@ EvaluationDialog::EvaluationDialog(QWidget* parent)
 	// PlaneRelationsDialog (B26).
 	m_statusLabel->setSizePolicy(QSizePolicy::Ignored, m_statusLabel->sizePolicy().verticalPolicy());
 
+	// U1: m_table is constructed above (still parented to `this` for now, member-initializer
+	// list) but not added to `mainLayout` below -- it's reparented into m_metricsTableWindow the
+	// first time ensureMetricsTableWindow() runs (lazily, on the button click below).
+
 	QVBoxLayout* mainLayout = new QVBoxLayout(this);
 	mainLayout->addWidget(paramGroup);
 	mainLayout->addLayout(buttonLayout);
-	mainLayout->addWidget(m_table);
+	mainLayout->addWidget(m_showMetricsTableButton);
 	mainLayout->addWidget(m_statusLabel);
+	// U1: this dialog's own size no longer follows the (now-removed) metrics table -- fixes it
+	// to whatever the remaining controls/buttons need (P14 point 2, same SetFixedSize approach
+	// as the other two tabs).
+	mainLayout->setSizeConstraint(QLayout::SetFixedSize);
 
 	connect(m_computeButton, &QPushButton::clicked, this, &EvaluationDialog::computeRequested);
 	connect(m_exportCsvButton, &QPushButton::clicked, this, &EvaluationDialog::exportCsvRequested);
+	connect(m_showMetricsTableButton, &QPushButton::clicked, this, &EvaluationDialog::onShowMetricsTableClicked);
 	// P09: the warn threshold is re-read live (no separate "apply" step) -- changing it
 	// re-highlights the CURRENT table immediately, same on-demand-read spirit as
 	// PlaneRelationsDialog's trimBothSides()/trimAllSurfaces() but for a value that visibly
@@ -170,4 +182,48 @@ void EvaluationDialog::resizeEvent(QResizeEvent* event)
 {
 	QDialog::resizeEvent(event);
 	updateStatusLabelDisplay();
+}
+
+void EvaluationDialog::closeEvent(QCloseEvent* event)
+{
+	if (m_metricsTableWindow)
+	{
+		// U1: demand window closes together with this dialog (P14 point 1), same explicit-
+		// close() precedent as SeededPlaneDialog/PlaneRelationsDialog.
+		m_metricsTableWindow->close();
+	}
+
+	QDialog::closeEvent(event);
+}
+
+void EvaluationDialog::ensureMetricsTableWindow()
+{
+	if (m_metricsTableWindow)
+	{
+		return;
+	}
+
+	// T18 pattern (AGENTS.md): non-modal tool window, QDialog(parent, Qt::Tool). Parented to
+	// `this` so it closes together with this dialog (see closeEvent() above, same V60b-precedent
+	// rationale as the other two tabs' demand windows).
+	m_metricsTableWindow = new QDialog(this, Qt::Tool);
+	m_metricsTableWindow->setWindowTitle(tr("Evaluation Metrics"));
+	m_metricsTableWindow->setAttribute(Qt::WA_DeleteOnClose, false);
+
+	// U1: reparenting only (V60b precedent) -- m_table's existing content-setting API
+	// (setTableRows()/refreshWarnHighlighting()) is completely unaffected.
+	auto* windowLayout = new QVBoxLayout(m_metricsTableWindow);
+	windowLayout->addWidget(m_table);
+
+	// Resizable and remembers its size for the session (P14 point 1) -- same "kept alive for
+	// the instance's lifetime" reasoning as the other two tabs' demand windows.
+	m_metricsTableWindow->resize(640, 320);
+}
+
+void EvaluationDialog::onShowMetricsTableClicked()
+{
+	ensureMetricsTableWindow();
+	m_metricsTableWindow->show();
+	m_metricsTableWindow->raise();
+	m_metricsTableWindow->activateWindow();
 }

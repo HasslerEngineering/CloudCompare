@@ -23,7 +23,6 @@
 #include <QHBoxLayout>
 #include <QFormLayout>
 #include <QGridLayout>
-#include <QToolButton>
 #include <QWidget>
 
 SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
@@ -32,8 +31,8 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 	, m_statusLabel(new QLabel(this))
 	, m_dwellAnalysisLabel(new QLabel(this))
 	, m_lastUsedNormalDistanceLabel(new QLabel(this))
-	, m_detailsToggleButton(new QToolButton(this))
-	, m_detailsWidget(new QWidget(this))
+	, m_showSeedTableButton(new QPushButton(tr("Show seed table..."), this))
+	, m_seedTableWindow(nullptr)
 	, m_captureButton(new QPushButton(tr("Capture Seed"), this))
 	, m_runFitButton(new QPushButton(tr("Update Fits"), this))
 	, m_refitAllButton(new QPushButton(tr("Refit All"), this))
@@ -60,7 +59,10 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 {
 	setWindowTitle(tr("Seeded Plane Tool"));
 	setAttribute(Qt::WA_DeleteOnClose, false);
-	resize(760, 260);
+	// U1: no more explicit resize(760, 260) here -- the seed table (this dialog's former
+	// size driver) now lives in its own on-demand window (m_seedTableWindow, see
+	// ensureSeedTableWindow()); this dialog's own size is fixed to its (now much smaller)
+	// layout's natural size instead (QLayout::SetFixedSize, set on `layout` below).
 
 	m_seedTable->setColumnCount(6);
 	m_seedTable->setHorizontalHeaderLabels(
@@ -162,11 +164,6 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 	m_dwellAnalysisLabel->setWordWrap(true);
 	m_lastUsedNormalDistanceLabel->setWordWrap(true);
 	m_lastUsedNormalDistanceLabel->setText(tr("Last used normal distance: -"));
-	m_detailsToggleButton->setText(tr("Debug Details"));
-	m_detailsToggleButton->setCheckable(true);
-	m_detailsToggleButton->setChecked(false);
-	m_detailsToggleButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-	m_detailsToggleButton->setArrowType(Qt::RightArrow);
 
 	m_removeSeedButton->setEnabled(false);
 	m_keepResultsButton->setEnabled(false);
@@ -197,14 +194,12 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 	buttonLayout->addWidget(m_undoButton, 1, 1);
 	buttonLayout->setColumnStretch(4, 1);
 
-	auto* detailsLayout = new QVBoxLayout(m_detailsWidget);
-	detailsLayout->setContentsMargins(0, 0, 0, 0);
-	detailsLayout->addWidget(m_seedTable);
-
-	auto* detailsButtonLayout = new QHBoxLayout();
-	detailsButtonLayout->addWidget(m_removeSeedButton);
-	detailsButtonLayout->addStretch(1);
-	detailsLayout->addLayout(detailsButtonLayout);
+	// U1: m_seedTable/m_removeSeedButton are constructed above (still parented to `this` for
+	// now, see the member-initializer list) but NOT added to `layout` below anymore -- they're
+	// reparented into m_seedTableWindow the first time ensureSeedTableWindow() runs (lazily, on
+	// the button click below). Until then they simply exist, unparented-into-any-layout,
+	// invisible children of `this` (harmless; QTableWidget/QPushButton don't need to be in a
+	// layout to exist).
 
 	auto* layout = new QVBoxLayout(this);
 	layout->addWidget(m_activeCloudLabel);
@@ -212,8 +207,14 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 	layout->addLayout(buttonLayout);
 	layout->addWidget(m_statusLabel);
 	layout->addWidget(m_dwellAnalysisLabel);
-	layout->addWidget(m_detailsToggleButton);
-	layout->addWidget(m_detailsWidget);
+	layout->addWidget(m_showSeedTableButton);
+	// U1: this dialog's own size no longer follows the (now-removed) seed table -- fixes it to
+	// whatever the remaining controls/buttons need, and keeps it there even if a later status
+	// message or table content elsewhere temporarily wants more room (SetFixedSize re-derives the
+	// fixed size from the layout's sizeHint() on every relayout, so it still tracks legitimate
+	// content changes -- e.g. a longer translated button label -- without ever becoming
+	// user-resizable, per P14 point 2: prefer this over a hard setFixedSize()).
+	layout->setSizeConstraint(QLayout::SetFixedSize);
 
 	connect(m_captureButton, &QPushButton::clicked, this, &SeededPlaneDialog::captureSeedRequested);
 	connect(m_runFitButton, &QPushButton::clicked, this, &SeededPlaneDialog::runFitForAllSeedsRequested);
@@ -226,7 +227,7 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 	connect(m_sphereColorModeComboBox, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &SeededPlaneDialog::onSphereColorModeIndexChanged);
 	connect(m_seedRadiusSpinBox, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, &SeededPlaneDialog::seedRadiusChanged);
 	connect(m_seedTable, &QTableWidget::itemSelectionChanged, this, &SeededPlaneDialog::updateRemoveButtonState);
-	connect(m_detailsToggleButton, &QToolButton::toggled, this, &SeededPlaneDialog::setDetailsExpanded);
+	connect(m_showSeedTableButton, &QPushButton::clicked, this, &SeededPlaneDialog::onShowSeedTableClicked);
 
 	// T23: fires regardless of whether the 3D view or the dialog itself has OS focus (same
 	// mechanism documented for qPlaneRelations R9i in AGENTS.md), guarded in the slot so it
@@ -238,7 +239,6 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 	setActiveCloudName(QString());
 	setCaptureMode(false);
 	clearDwellAnalysis();
-	setDetailsExpanded(false);
 }
 
 void SeededPlaneDialog::setActiveCloudName(const QString& cloudName)
@@ -449,28 +449,85 @@ void SeededPlaneDialog::onSpaceShortcutActivated()
 	}
 
 	QWidget* focused = QApplication::focusWidget();
+	// U1/regression fix: QWidget::isAncestorOf() only returns true for a child WITHIN THE SAME
+	// WINDOW as the (supposed) ancestor (Qt docs: "and both widgets are within the same
+	// window") -- since m_seedTable now lives inside m_seedTableWindow (its own top-level
+	// window, see ensureSeedTableWindow()), m_seedTable->isAncestorOf(focused) would silently
+	// return false for the table's own viewport/cells once that window exists, even though the
+	// table is still visually and logically "the same input widget" it always was. Guard against
+	// that by ALSO checking m_seedTableWindow->isAncestorOf(focused) explicitly (the demand
+	// window itself is `focused`'s real same-window ancestor now) -- m_seedTableWindow is
+	// nullptr until the user opens it once, so this is null-checked.
+	const bool focusInSeedTableWindow = focused && m_seedTableWindow && m_seedTableWindow->isAncestorOf(focused);
 	if (focused
 		&& (qobject_cast<QAbstractSpinBox*>(focused)
 			|| qobject_cast<QLineEdit*>(focused)
-			|| m_seedTable->isAncestorOf(focused)))
+			|| m_seedTable->isAncestorOf(focused)
+			|| focusInSeedTableWindow))
 	{
 		// Space must keep its normal meaning (step/type a value, table navigation) while
-		// editing an input widget inside this dialog.
+		// editing an input widget inside this dialog OR its seed-table demand window.
 		return;
 	}
 
 	emit captureSeedRequested();
 }
 
-void SeededPlaneDialog::setDetailsExpanded(bool expanded)
+void SeededPlaneDialog::ensureSeedTableWindow()
 {
-	m_detailsWidget->setVisible(expanded);
-	m_detailsToggleButton->setArrowType(expanded ? Qt::DownArrow : Qt::RightArrow);
-	adjustSize();
+	if (m_seedTableWindow)
+	{
+		return;
+	}
+
+	// T18 pattern (AGENTS.md): non-modal tool window, QDialog(parent, Qt::Tool). Parented to
+	// `this` so it closes automatically when this dialog closes (Qt destroys/hides child
+	// top-level windows along with their parent -- see closeEvent() below for the explicit
+	// close() call, which additionally makes the teardown order deterministic rather than
+	// relying only on Qt's implicit parent-child window cleanup).
+	m_seedTableWindow = new QDialog(this, Qt::Tool);
+	m_seedTableWindow->setWindowTitle(tr("Seed Table"));
+	m_seedTableWindow->setAttribute(Qt::WA_DeleteOnClose, false);
+
+	// U1: reparenting only (QTabWidget::insertTab()-style move, V60b precedent) -- neither
+	// m_seedTable's nor m_removeSeedButton's existing signal/slot connections are touched by
+	// this, Qt connections are independent of widget-tree position.
+	auto* windowLayout = new QVBoxLayout(m_seedTableWindow);
+	windowLayout->addWidget(m_seedTable);
+
+	auto* buttonLayout = new QHBoxLayout();
+	buttonLayout->addWidget(m_removeSeedButton);
+	buttonLayout->addStretch(1);
+	windowLayout->addLayout(buttonLayout);
+
+	// Resizable and remembers its size for the session (P14 point 1): no fixed-size constraint
+	// here, and since m_seedTableWindow is created once and kept alive (hidden, not deleted)
+	// for the rest of this SeededPlaneDialog instance's lifetime, Qt naturally preserves
+	// whatever size the user last resized it to across repeated show()/hide() cycles of this
+	// SAME instance -- no separate QSize bookkeeping needed.
+	m_seedTableWindow->resize(640, 320);
+}
+
+void SeededPlaneDialog::onShowSeedTableClicked()
+{
+	ensureSeedTableWindow();
+	m_seedTableWindow->show();
+	m_seedTableWindow->raise();
+	m_seedTableWindow->activateWindow();
 }
 
 void SeededPlaneDialog::closeEvent(QCloseEvent* event)
 {
+	if (m_seedTableWindow)
+	{
+		// U1: demand windows close together with this dialog (P14 point 1) -- explicit close()
+		// rather than relying purely on Qt's parent-child window teardown, same rationale as
+		// qSemiAutoReconPlugin::onDialogAboutToClose()'s explicit close() calls on the embedded
+		// tab dialogs (V60b precedent: QWidget::close() works fine on a widget that isn't the
+		// window currently receiving the OS close event).
+		m_seedTableWindow->close();
+	}
+
 	emit dialogClosed();
 	QDialog::closeEvent(event);
 }

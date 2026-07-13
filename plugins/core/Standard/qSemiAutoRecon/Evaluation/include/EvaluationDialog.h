@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <vector>
 
+class QCloseEvent;
 class QDoubleSpinBox;
 class QLabel;
 class QPushButton;
@@ -65,17 +66,31 @@ signals:
 
 protected:
 	void resizeEvent(QResizeEvent* event) override;
+	//! U1: closes the on-demand metrics-table window (if it was ever opened) together with this
+	//! dialog -- same pattern/rationale as SeededPlaneDialog/PlaneRelationsDialog's closeEvent().
+	void closeEvent(QCloseEvent* event) override;
 
 private:
 	void updateStatusLabelDisplay();
 	//! Re-applies warn-threshold highlighting to the current rows (called after either the table
 	//! or the threshold spinbox changes).
 	void refreshWarnHighlighting();
+	//! U1: creates (once, lazily) the on-demand "Show metrics..." window and reparents m_table
+	//! into it -- see this class' header doc comment above m_metricsTableWindow.
+	void ensureMetricsTableWindow();
+	void onShowMetricsTableClicked();
 
 	QDoubleSpinBox* m_maxDistanceSpin;
 	QDoubleSpinBox* m_warnRmsSpin;
 	QPushButton* m_computeButton;
 	QPushButton* m_exportCsvButton;
+	QPushButton* m_showMetricsTableButton;
+	//! U1: on-demand, non-modal window (QDialog(this, Qt::Tool), T18 pattern) that hosts m_table
+	//! once opened -- lazily created on first click of m_showMetricsTableButton (nullptr until
+	//! then), kept alive (hidden, not deleted) afterwards for the rest of the session so its
+	//! user-resized size is remembered across repeated show()/hide() cycles of this SAME
+	//! instance. Resizable and closes automatically when this dialog closes.
+	QDialog* m_metricsTableWindow;
 	QTableWidget* m_table;
 	QLabel* m_statusLabel;
 	QString m_fullStatusMessage;

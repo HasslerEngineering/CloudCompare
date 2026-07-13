@@ -16,8 +16,6 @@ class QKeyEvent;
 class QDoubleSpinBox;
 class QSpinBox;
 class QShortcut;
-class QToolButton;
-class QWidget;
 
 struct SeedRegion;
 struct FittedPlane;
@@ -105,7 +103,11 @@ private:
 	const FittedPlane* findPlaneForSeed(int seedId, int groupId, const std::vector<FittedPlane>& fittedPlanes) const;
 	void onRemoveSeedClicked();
 	void updateRemoveButtonState();
-	void setDetailsExpanded(bool expanded);
+	//! U1: creates (once, lazily) the on-demand "Show seed table..." window and reparents
+	//! m_seedTable/m_removeSeedButton into it -- see this class' header doc comment above
+	//! m_seedTableWindow for the full rationale.
+	void ensureSeedTableWindow();
+	void onShowSeedTableClicked();
 	//! T23: Space toggles capture, exactly like clicking m_captureButton (same
 	//! captureSeedRequested() signal), except while an input widget (spinbox, table) has
 	//! focus, and only while the dialog is actually visible.
@@ -119,8 +121,16 @@ private:
 	QLabel* m_statusLabel;
 	QLabel* m_dwellAnalysisLabel;
 	QLabel* m_lastUsedNormalDistanceLabel;
-	QToolButton* m_detailsToggleButton;
-	QWidget* m_detailsWidget;
+	QPushButton* m_showSeedTableButton;
+	//! U1: on-demand, non-modal window (QDialog(this, Qt::Tool), T18 pattern) that hosts
+	//! m_seedTable + m_removeSeedButton once opened -- lazily created on first click of
+	//! m_showSeedTableButton (nullptr until then), kept alive (hidden, not deleted) afterwards
+	//! for the rest of the session so its user-resized size is remembered (Qt keeps a hidden
+	//! QWidget's size across hide()/show() on the SAME instance -- no separate QSize bookkeeping
+	//! needed, same "instance kept alive across sessions" precedent as SeededPlaneDialog itself,
+	//! see SeededPlanePlugin::activateForEmbedding()). Resizable (no fixed-size constraint of its
+	//! own) and closes automatically when this dialog closes (see closeEvent()).
+	QDialog* m_seedTableWindow;
 	QPushButton* m_captureButton;
 	QPushButton* m_runFitButton;
 	QPushButton* m_refitAllButton;

@@ -15,7 +15,6 @@ class QPushButton;
 class QResizeEvent;
 class QShowEvent;
 class QTableWidget;
-class QToolButton;
 
 //! Presentation-only row for the relation table (one row per pair from computeRelations()).
 struct RelationTableRow
@@ -149,17 +148,19 @@ private slots:
 	//! V27 for Ctrl+Z -- free to bind). Same focus/visibility guards as
 	//! onUndoShortcutActivated(); checks m_redoButton->isEnabled() (set via setRedoEnabled()).
 	void onRedoShortcutActivated();
-	//! R12b: same collapsible-details mechanism as SeededPlaneDialog::setDetailsExpanded()
-	//! (checkable QToolButton -> arrow direction + widget visibility + adjustSize()) -- applied
-	//! here to the results table instead of a debug-details panel. Default collapsed (see the
-	//! constructor's own call at the end).
-	void setResultsExpanded(bool expanded);
+	//! U1: opens (creating once, lazily) the on-demand "Show relations..." window that now
+	//! hosts m_table -- replaces the former in-place collapsible-results mechanism (R12b).
+	void onShowRelationsClicked();
 
 private:
 	//! B26: elides `m_fullStatusMessage` to m_statusLabel's CURRENT width and applies it (text +
 	//! tooltip). Called from setStatusMessage() (new message) and resizeEvent() (same message,
 	//! new width).
 	void updateStatusLabelDisplay();
+	//! U1: creates (once, lazily) the on-demand "Show relations..." window and reparents
+	//! m_table into it -- see this class' header doc comment above m_relationsTableWindow for
+	//! the full rationale.
+	void ensureRelationsTableWindow();
 
 	QDoubleSpinBox* m_proximityGateSpin;
 	QDoubleSpinBox* m_parallelAngleSpin;
@@ -180,7 +181,13 @@ private:
 	QPushButton* m_undoButton;
 	QPushButton* m_redoButton;
 	QPushButton* m_exportDxfButton;
-	QToolButton* m_resultsToggleButton;
+	QPushButton* m_showRelationsButton;
+	//! U1: on-demand, non-modal window (QDialog(this, Qt::Tool), T18 pattern) that hosts m_table
+	//! once opened -- lazily created on first click of m_showRelationsButton (nullptr until
+	//! then), kept alive (hidden, not deleted) afterwards for the rest of the session so its
+	//! user-resized size is remembered across repeated show()/hide() cycles of this SAME
+	//! instance. Resizable and closes automatically when this dialog closes (see closeEvent()).
+	QDialog* m_relationsTableWindow;
 	QTableWidget* m_table;
 	QLabel* m_statusLabel;
 	//! B26: the last message passed to setStatusMessage(), UNELIDED -- what the tooltip shows,
