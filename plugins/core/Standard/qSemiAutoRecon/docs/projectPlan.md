@@ -258,6 +258,7 @@ consistently -- do not introduce synonyms for the same concept in new UI strings
 | Entity | Generic term for any planar source (`ccPlane`/`ccFacet`) collected by `PlanarEntityAdapter`. |
 | Relation | A pairwise classification between two entities (coplanar/parallel/intersecting), optionally with a computed edge. |
 | Group | A set of Seeds (Tab 1) fitted together as one shared plane (`SeedRegion::groupId`); user-assignable via Ctrl+Click at capture time or "Assign group..." in the seed table (T28), with its own display color (D12 palette). |
+| Hole | A user-marked opening/penetration in a Facet ("Mark Hole" gesture, R16): a circle + center point + a short normal-direction line, grouped under a "Holes" folder, exported to a dedicated DXF layer + CSV companion. |
 
 M3 also translated the two remaining German-language user-visible strings repo-wide (a
 `QMessageBox` confirmation in `SeededPlanePlugin::clearSeeds()` and the Compute-Relations status/

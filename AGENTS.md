@@ -394,6 +394,23 @@ da `ccOctree : public QObject, public CCCoreLib::DgmOctree`), ohne dass RegionGr
   Selektionsbuchführung) müssen dort registriert werden, sonst droht dieselbe Fehlerklasse
   wie B20/B27 (Use-after-free nach Plugin-Löschung).
 
+### dxflib-CIRCLE-Fakt (aus R16, 2026-07-13)
+
+- `DL_Dxf::writeCircle()`/`DL_CircleData` (vendored `dxflib`, `dl_entities.h`/`dl_dxf.cpp`)
+  unterstützt **keine Extrusion/OCS** — die geschriebene Kreis-Entity liegt immer in der
+  Welt-XY-Ebene (nur `cx/cy/cz` + `radius`, kein Normalenvektor-Parameter). Ein Kreis auf einer
+  gekippten Fläche (z. B. eine Bohrung in einer Wand) lässt sich damit NICHT korrekt als
+  native DXF-`CIRCLE`-Entity schreiben. Workaround (R16-Präzedenz, `DxfExporter.cpp`s
+  HOLES-Layer): geschlossene 3D-Polylinie als Kreisapproximation (`writePolyline`/
+  `writeVertex`, `DL_PolylineData(n, 0,0, 1|8)` closed+3D) — dieselbe Technik, die der
+  bestehende OUTLINES-Layer für Facet-Konturen bereits nutzt. Gilt für jeden künftigen
+  Export-Task, der einen Kreis/Bogen auf einer nicht-Welt-XY-Ebene schreiben will.
+- `RelationEngine::intersectRayWithPlane()`/`RelationEngine::orientNormalTowardViewer()`
+  (`RelationEngine.h/.cpp`, neu in R16) sind die geteilten CC-freien Bausteine für
+  "Kamerastrahl gegen Ebene schneiden" bzw. "Normale Richtung Betrachter orientieren" —
+  von der Roadmap als "R16-Muster" referenziert für spätere Wiederverwendung (S2/K1), nicht
+  duplizieren.
+
 ## Arbeitsregeln
 
 1. **Tasks einzeln ODER als Batch-Session gemäß Auftrag.** In Batch-Sessions gilt: ein

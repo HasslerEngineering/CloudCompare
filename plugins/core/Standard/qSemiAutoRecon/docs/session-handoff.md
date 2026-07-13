@@ -15,6 +15,12 @@ Zwei-Plugin-Stand vor diesem Merge).
 und bestaetigt ("Logo ist auch drin"). Upstream-Formalie Nr. 2 (statusAnalysis Abschn. 5)
 damit erledigt.
 
+**R16 umgesetzt (2026-07-13, P10-Session):** Bohrungsmarker ("Mark Hole", dritter
+Interaktionsmodus in Reiter 2) -- Cursor-Ring-Vorschau, Kreis+Zentrumspunkt+20-mm-
+Normalenlinie je Bohrung, DXF-HOLES-Layer + eigene `_holes.csv`-Companion-Datei. Details/
+Pruefliste s. Abschnitt "R16 umgesetzt" weiter unten. Manuelle Abnahme durch Johannes noch
+ausstehend (Pruefliste dort).
+
 **Neue Befunde/Tasks (Prompts folgen der Nummerierung in `docs/prompts/README.md`):**
 
 - **B34 (behoben, s. Abschnitt weiter unten):** Die Seed-Kugel behielt beim Seed Capturing
@@ -2566,3 +2572,224 @@ CloudCompare.exe`), eine Punktwolke laden und selektieren, Plugin ueber das Menu
   die Position; fuer die Bedarfsfenster-Groessen war Session-nah gefordert, nicht mehr.
   Kein bestehendes `QSettings`-Muster im Repo, muesste neu eingefuehrt werden -- bewusst
   nicht in diesem Task.
+
+## R16 umgesetzt (2026-07-13): Bohrungsmarker (Hole Markers)
+
+Dritter exklusiver Interaktionsmodus in Reiter 2 (Trim & Relations), analog Pick & Trim/Close
+Corner: "Mark Hole" platziert einen Bohrungsmarker (Kreis + Zentrumspunkt + 20-mm-Normalenlinie
+Richtung Betrachter) auf einem Facet/einer Ebene, mit Cursor-Ring-Vorschau. Alle Zeilenangaben:
+`TrimRelations/src/qPlaneRelations.cpp` bzw. `TrimRelations/include/qPlaneRelations.h` auf diesem
+Stand.
+
+### Gewaehlter Hover-/Ring-Weg (Zeit-Gate-Nachweis)
+
+**Kein `ccPickingHub`-Pick pro Hover-Event** -- stattdessen direkte Ray-Ebenen-Schnitte
+(`RelationEngine::intersectRayWithPlane()`, neu) gegen die Ebenen der aktuell SELEKTIERTEN
+planaren Entities (`PlanarEntityAdapter::collect()`, dieselbe Menge wie Compute Relations/DXF-
+Export), analog zum qBroom-Vorbild aus AGENTS.md ("Ebenen-Intersection statt Cloud-Pick"). Der
+Klick-Strahl wird ueber `camera.unproject()` bei z=0/z=1 (`toCornerGLCoordinates()`) gebildet --
+kein Octree, kein `pointPicking()`, kein async PickingHub-Roundtrip pro Bewegung, da die Anzahl
+selektierter Facets typischerweise klein ist (billiger als jede Pick-Variante). Nur der Treffer
+INNERHALB der Facet-Kontur zaehlt (`RelationEngine::isPointInsideConvexPolygon()`, mit
+`proximityGate` als Toleranz wiederverwendet). Zeit-Gate von Anfang an eingebaut (P10-Vorgabe):
+`m_holeRingPreviewThrottle` (`QElapsedTimer`), 30 ms (`kHoleRingPreviewMinIntervalMs`, dieselbe
+Konstante wie `kSeedPreviewMinIntervalMs`-Praezedenz aus T4b) -- `updateHoleRingPreview()`
+(.cpp, im Mark-Hole-Zweig von `onInteractiveMouseMoved()`) verwirft Events unterhalb des
+Intervalls VOR jedem Ray-Ebenen-Test. `INTERACT_SIG_MOUSE_MOVED` additiv gesetzt/restauriert
+ueber dieselbe `startInteractiveMode()`/`stopInteractiveMode()`-Maschinerie wie die beiden
+Bestandsmodi -- kein separater Pfad. Ring-Overlay via `addToOwnDB()`/`setEnabled()`/Vertex-Update
+(kein `setGLTransformation()`, da die Kreis-Geometrie selbst -- nicht nur ihre Position -- sich
+mit der live editierbaren Durchmesser-Spinbox aendert; Vertices werden pro Update neu projiziert,
+analog `updateOverlay()`s Rubberband-Technik).
+
+### Interaktion (Reiter 2)
+
+- Neuer Button "Mark Hole (Esc)" (`PlaneRelationsDialog`), dritte Zeile der "Interactive"-Gruppe,
+  neben einer neuen "Hole diameter"-Spinbox (mm-Anzeige, Bereich 1-2000 mm, Default 100 mm,
+  `PlaneRelationsDialog.cpp`s `makeHoleDiameterSpinBox()`). `holeDiameterMeters()` liest die
+  Spinbox und konvertiert ueber `DxfUnits::millimetersToMeters()` -- die GENAU-EINE-Stelle
+  (R19-Praezedenz) fuer die mm<->m-Umrechnung, jetzt beidseitig (`toMillimeters()` fuer den
+  DXF-Export, `millimetersToMeters()`/`holeNormalLineLengthMeters()` neu fuer diese Richtung).
+- `InteractiveGesture::MarkHole` als dritter Enum-Wert (`qPlaneRelations.h`). Exklusivitaet ueber
+  dieselbe `stopInteractiveMode()`-vor-`startInteractiveMode()`-Disziplin wie Pick & Trim/Close
+  Corner (`onMarkHoleButtonClicked()`, analog `onPickTrimButtonClicked()`/
+  `onCloseCornerButtonClicked()`). Mark Hole ist ein EIN-Klick-Gesture -- kein Zwischenzustand
+  "Geste abbrechen" (anders als die beiden Zwei-/Drei-Klick-Modi): ein zweiter Klick auf den
+  Button waehrend aktivem Modus beendet ihn direkt.
+- `abortActiveGestureForTabSwitch()` deckt Mark Hole automatisch mit ab -- die Methode ruft
+  unveraendert `stopInteractiveMode()` auf, das ueber `m_interactiveModeActive` laeuft (kein
+  gestenspezifischer Sonderfall im Tab-Wechsel-Pfad noetig, verifiziert).
+- ESC-Leiter unveraendert: Stufe 1 (Geste abbrechen) ist fuer Mark Hole ein No-op auf
+  Anker-Ebene (kein Anker existiert), Stufe 2 (`stopInteractiveMode()`) beendet den Modus wie bei
+  den anderen beiden.
+- Facet-Picks steigen zum Facet-Vorfahren auf (`resolveFacetAncestor()`, dieselbe Invariante wie
+  Pick & Trim/Close Corner) -- sowohl im Klick-Handler (`handleMarkHolePick()`) als auch
+  implizit im Ring-Hover (der direkt gegen `PlanarEntityAdapter::collect()`-Ebenen rechnet, keine
+  Mesh-Kind-Picks involviert).
+
+### Ergebnis-Entities und Metadaten (X0-Schnittstellen-Dokument)
+
+Struktur: EIN "Holes"-Gruppenknoten direkt unter dem bestehenden Results-Root (Wiedererkennung
+ueber `PlaneRelations.CollectionType == "HoleResults"`, `findOrCreateHolesRoot()`, analog
+`findOrCreateInteractiveGroup()`s Metadaten-Erkennung statt Namenserkennung), darunter je
+Bohrung eine Gruppe `Hole NN` (zweistellig, 1-basiert, `nextHoleNumber()` liest die aktuelle
+Kinderzahl des Holes-Root -- keine separate Zaehler-Buchfuehrung, keine Neuvergabe bei
+Loeschungen, T6-Praezedenz "keine Re-Nummerierung") mit drei Kind-Entities:
+- `Hole NN Circle` -- geschlossene Polyline (32-Segment-Kreisapproximation, `buildCirclePolygon()`,
+  neu, statisch, geteilt zwischen Platzierung und Ring-Vorschau) in der Facet-Ebene am Klickpunkt.
+- `Hole NN Center` -- `ccPointCloud` mit einem Punkt (Zentrum), gleiche Darstellung wie
+  Corner-Punkte (Groesse/Farbe `kCornerPointSize`/`kCornerColor`, magenta).
+- `Hole NN Normal` -- offene 2-Punkt-Polyline, 20 mm lang (`DxfUnits::holeNormalLineLengthMeters()`,
+  neue Konstante in `DxfUnits.h`, dieselbe isolierte Datei wie `kMetersToMillimeters`/
+  `toMillimeters()`, R19-Vorgabe des Prompts explizit befolgt), Richtung
+  `RelationEngine::orientNormalTowardViewer()` (neu, `RelationEngine.h/.cpp`) -- flippt die
+  Facet-Normale bei Bedarf, sodass sie zur Kameraposition ZUM KLICKZEITPUNKT zeigt
+  (`ccGLWindowInterface::getViewportParameters().getCameraCenter()`).
+
+**Metadaten je Hole-Gruppe** (`PlaneRelations.*`-Namespace, wie ueberall in dieser Klasse):
+- `PlaneRelations.SchemaVersion` -- wie bei jeder anderen Entity dieser Klasse.
+- `PlaneRelations.Type` = `"Hole"` (neuer Wert im bestehenden Type-Key, unterscheidet von
+  `InteractiveEdge`/`CornerPoint`/etc.).
+- `PlaneRelations.HoleSourceFacetUniqueID` -- Lineage-UID des Quell-Facets ZUM
+  PLATZIERUNGSZEITPUNKT (Rewrite-Anschluss s. u.).
+- `PlaneRelations.HoleSourceFacetName` -- Anzeigename des Quell-Facets (informativ).
+- `PlaneRelations.HoleCenterX/Y/Z` -- Zentrum in LOKALEN Koordinaten (derselben Frame wie die
+  Kind-Entities' eigene Punkte -- Global-Shift-Konvertierung passiert erst beim DXF-/CSV-Export,
+  wie bei den Gesten-Kanten auch).
+- `PlaneRelations.HoleDiameter` -- Durchmesser in METERN (Projekteinheit).
+- `PlaneRelations.HoleNormalX/Y/Z` -- die bereits Richtung-Betrachter orientierte Normale.
+
+Zugeklappt eingefuegt (R17: `attachResultsRoot(holeGroup, holesRoot, /*autoExpand=*/false)`,
+dieselbe Konvention wie eine getrimmte Facet-Kontur).
+
+### UID-Rewrite-Anschluss (rewriteUidEverywhere-Muster aus R16, wie in der Roadmap referenziert)
+
+**Kein STOPP noetig** -- der Anschluss blieb klein genug fuer eine direkte Umsetzung:
+`rewriteUidEverywhere(oldUid, newUid)` (bestehende Methode, bisher nur fuer
+Undo/Redo-Stack-Eintraege) bekommt einen zusaetzlichen Block: ein DB-weiter Scan (Metadaten-Suche
+`PlaneRelations.Type == "Hole"`, analog dem bestehenden `collectObstructingClouds()`-Scan-Stil)
+findet jede Hole-Gruppe, deren `PlaneRelations.HoleSourceFacetUniqueID` == `oldUid` ist, und
+schreibt sie auf `newUid` um. Aufgerufen wird `rewriteUidEverywhere()` ausschliesslich aus
+`onUndoRequested()`/`onRedoRequested()` beim Wiederherstellen eines geloeschten Facets unter
+neuer UID (`restoreDeletedFacet()`) -- also GENAU dann, wenn ein Quell-Facet durch Undo/Redo eine
+neue UID bekommt, exakt der P10-Anschlusspunkt.
+
+**Bewusst NICHT abgedeckt (dokumentierte Grenze, P10 explizit erwartet):** Der NORMALE Pick & Trim/
+Close-Corner-Pfad (kein Undo/Redo, sondern eine neue Geste auf einem bereits Bohrungs-markierten
+Facet) rewritet die UID NICHT -- `supersedeSource()`/`createTrimmedFacetEntity()` kennen die
+Hole-Lineage nicht. Genau das ist die in P10 vorab dokumentierte bekannte Grenze: "Bohrung auf
+einem SPAETER getrimmten Facet bleibt bestehen" -- der Marker bleibt an seiner urspruenglichen
+3D-Position liegen (kein Crash, keine automatische Entfernung/Nachfuehrung), verweist aber nach
+so einem Trim auf eine jetzt Superseded/geloeschte Facet-UID in seinen Metadaten. Erst ein
+anschliessender UNDO dieses Trims wuerde die Lineage (ueber den oben beschriebenen Mechanismus)
+wieder korrekt auf die (dann wiederhergestellte) Original-UID zurueckschreiben.
+
+### Etabliertes Ray-Ebenen-Schnitt-Muster ("R16-Muster")
+
+`RelationEngine::intersectRayWithPlane(rayOrigin, rayDirection, normal, d, outPoint)` (neu,
+CC-frei, `RelationEngine.h/.cpp`) -- generischer Kamerastrahl-gegen-Ebene-Schnitt, false bei
+(quasi-)parallelem Strahl. Verwendet sowohl im Ring-Hover (`updateHoleRingPreview()`) als auch im
+Klick-Handler (`handleMarkHolePick()`, re-projiziert den PickingHub-Treffer erneut durch dieselbe
+Funktion, damit Vorschau- und Platzierungs-Zentrum niemals durch Gleitkomma-Rauschen
+auseinanderlaufen). Roadmap-Referenz fuer S2/K1: dieselbe Funktion direkt wiederverwendbar, kein
+Duplikat noetig -- `RelationEngine.h` ist bereits die geteilte CC-freie Schicht.
+`RelationEngine::orientNormalTowardViewer(normal, pointOnPlane, viewerPosition)` (neu, CC-frei)
+ist das zweite wiederverwendbare Muster (Normalen-Flip Richtung Betrachter).
+
+### Export
+
+- **DXF:** neuer Layer `HOLES` in `DxfExporter::WriteDxf()` (Signatur erweitert um
+  `const std::vector<DxfCsvBuilder::ExportHole>& holes`). Bewusst KEINE native dxflib
+  `CIRCLE`-Entity (`DL_CircleData`/`writeCircle()` unterstuetzt keine Extrusion/OCS -- nur
+  XY-Ebene, verifiziert durch Lesen von `dl_entities.h`/`dl_dxf.cpp` -- eine Bohrung auf einer
+  gekippten Wand waere damit falsch dargestellt) -- stattdessen dieselbe Technik wie der
+  bestehende OUTLINES-Layer: geschlossene 3D-Polylinie als Kreisapproximation
+  (`buildCirclePolygon()`, in `DxfExporter.cpp` bewusst dupliziert statt geteilt, da
+  `qPlaneRelations.cpp`s eigene Version eine private Memberfunktion ist und `DxfExporter.cpp`
+  dxflib-/Qt-gebunden bleiben muss -- Begruendung im Code-Kommentar). Farbe Cyan (`DL_Codes::cyan`),
+  unterscheidet sich von EDGES/CORNERS/OUTLINES. mm-Skalierung ueber DIESELBE
+  `DxfUnits::toMillimeters()`-Konstante wie die drei Bestandslayer (R19-Vorgabe des Prompts
+  explizit befolgt, keine zweite Konstante).
+- Hole-Entities sind GESTEN-Ergebnisse: `onExportDxfRequested()` liest sie aus der DB (Holes-Root
+  unter dem Results-Root des aktuellen Selektions-Scopes, gleiche Scoping-Konvention wie die
+  Gesten-Kanten), NICHT live neu berechnet -- konsistent mit R18 (Gesten aus DB, nur Auto-Inhalte
+  live). Global-Shift ueber `toGlobal3d()` auf dem Kreis-Kind-Entity (dieselbe lokale Metadaten-
+  Frame-Annahme wie bei den anderen Gesten-Kanten).
+- **CSV:** neue eigene Companion-Datei `<basename>_holes.csv` (eigenes Spaltenschema, daher NICHT
+  in dieselbe Datei wie die Facet-CSV gemischt) -- `DxfCsvBuilder::buildHoleCsv()` (neu), Spalten
+  exakt wie im Prompt gefordert: Name, FacetName, FacetUniqueID, CenterX/Y/Z, Diameter,
+  NormalX/Y/Z. RFC-4180-Quoting + `setprecision(17)`, dieselben Konventionen wie
+  `buildFacetCsv()`. Geschrieben sobald Holes existieren (nicht an die "Export CSV
+  companion"-Checkbox gekoppelt -- die gilt nur fuer die Facet-CSV; Holes sind Gesten-Ergebnisse,
+  die immer neben ihrem DXF-Layer exportiert werden, analog EDGES/CORNERS, die auch nie ein
+  eigenes Opt-out hatten). Bleibt in METERN (R19-Konvention: CSV ist Datengrundlage, keine
+  CAD-Zeichnung).
+
+### Tests
+
+`RelationEngine::intersectRayWithPlane()`: 4 Faelle (frontal, schraeg, Strahl parallel zur Ebene
+-> false, degenerierte Nullrichtung -> false). `RelationEngine::orientNormalTowardViewer()`: 3
+Faelle (bereits Richtung Betrachter, muss flippen, schraege Betrachterposition mit
+allgemeinem Skalarprodukt-Vorzeichentest). `DxfUnits::millimetersToMeters()`/
+`holeNormalLineLengthMeters()`: 3 Faelle (Rundtrip, 100-mm-Default, 20-mm-Konstante).
+`DxfCsvBuilder::buildHoleCsv()`: 4 Faelle (Header, leere Liste, alle Felder in einer Zeile,
+mehrere Zeilen). Insgesamt **14 neue Tests**, macht `qPlaneRelationsTests` **82/82** (vorher 68).
+`SeededPlanePluginTests` **22/22** und `EvaluationEngineTests` **8/8** unveraendert gruen.
+
+### Build-/Test-/Install-Nachweis (2026-07-13)
+
+`cmake --build CloudCompare-build --config Release --parallel` -- exit 0, keine Fehler (voller
+Log durchsucht, nur die bereits vorbestehende AutoMoc-Warnung zu `Q_INTERFACES`
+unveraendert -- keine neue Warnung/keinen neuen Fehler durch diesen Task). Testzahlen:
+`SeededPlanePluginTests.exe` 22/22, `qPlaneRelationsTests.exe` 82/82 (+14 neue R16-Tests),
+`EvaluationEngineTests.exe` 8/8. `cmake --install CloudCompare-build --config Release`
+erfolgreich. Stale-DLL-Check: `CloudCompare-install/CloudCompare/plugins/` enthaelt genau EINE
+`qSemiAutoRecon.dll` (749568 Bytes, Zeitstempel identisch zur frisch gebauten Build-DLL) plus
+`QCORE_IO_PLUGIN.dll` -- kein `SeededPlanePlugin.dll`/`qPlaneRelations.dll` gefunden.
+
+### Manuelle Pruefung (R16)
+
+Vorher: installierte qCC-Instanz mit diesem Stand starten (`CloudCompare-install/CloudCompare/
+CloudCompare.exe`), eine Szene mit mindestens einem Facet/einer Ebene laden und selektieren,
+Reiter 2 (Trim & Relations) aktivieren.
+
+1. **Ring-Vorschau + Zeit-Gate:** "Mark Hole" klicken, Cursor ueber ein selektiertes Facet
+   bewegen -- ein oranger Ring folgt dem Cursor in der eingestellten Groesse, nur solange der
+   Cursor ueber der Facet-Kontur liegt (verschwindet ausserhalb). Durchmesser-Spinbox aendern
+   waehrend der Ring sichtbar ist -- Ring passt sich sofort an. Auf einer grossen Punktwolke:
+   kein spuerbarer Hover-Lag (Mausbewegung fuehlt sich genauso fluessig an wie ohne aktiven
+   Modus). Fehlschlag: Ring erscheint nicht/falsch positioniert, oder deutlicher Lag beim
+   Bewegen.
+2. **Klick platziert:** Klick auf das Facet -- `Hole 01` erscheint ZUGEKLAPPT im "Holes"-Ordner
+   (unter dem Results-Root der aktuellen Selektion); aufgeklappt zeigt es `Hole 01 Circle`
+   (Kreis in der Facet-Ebene am Klickpunkt), `Hole 01 Center` (Zentrumspunkt), `Hole 01 Normal`
+   (kurze Linie, die zur Kameraposition beim Klick zeigt -- Kamera drehen und erneut klicken:
+   die naechste Linie zeigt in eine ANDERE Richtung, passend zur neuen Kameraposition).
+   Fehlschlag: Gruppe fehlt/aufgeklappt, Kreis nicht in der Ebene, Linie zeigt von der Kamera
+   weg statt zu ihr.
+3. **Modus-Exklusivitaet + ESC + Tab-Wechsel:** "Mark Hole" aktiv, "Pick & Trim" klicken --
+   Mark Hole endet, Pick & Trim startet (und umgekehrt; ebenso mit "Close Corner"). ESC bei
+   aktivem Mark Hole beendet den Modus (Statuszeile "Mark Hole mode ended."). Waehrend Mark
+   Hole aktiv ist, zu Reiter 1 wechseln -- Modus bricht sauber ab (Statuszeile "Interactive mode
+   stopped (switched tab)." + Konsolen-Eintrag), kein Crash. Fehlschlag: Modi ueberlappen sich,
+   ESC schliesst den ganzen Dialog statt nur den Modus zu beenden, oder Tab-Wechsel crasht/lässt
+   den Ring haengen.
+4. **Mehrere Bohrungen + Undo:** mindestens zwei Bohrungen auf demselben oder verschiedenen
+   Facets setzen (`Hole 01`, `Hole 02`, ... fortlaufend nummeriert). Ctrl+Z (Undo) NACH einer
+   anderen interaktiven Aktion (Pick & Trim/Close Corner) -- der Bohrungsmarker selbst bleibt
+   unangetastet (Mark Hole ist NICHT an die Undo-Stack-Maschinerie angeschlossen, Bohrungen
+   werden in R16 nicht rueckgaengig gemacht -- nur die Trim/Corner-Aktion selbst wird
+   zurueckgenommen). Fehlschlag: Bohrungsmarker verschwindet durch ein unabhaengiges Undo, oder
+   Nummerierung springt/kollidiert.
+5. **DXF-Export:** "Export DXF..." mit mindestens einer platzierten Bohrung -- HOLES-Layer mit
+   Kreisen an den korrekten Positionen (in einem DXF-Viewer/CAD pruefen, z. B. LibreCAD/
+   SolidWorks); eine zusaetzliche `<dateiname>_holes.csv`-Datei erscheint neben der DXF-Datei
+   mit einer Zeile pro Bohrung (Facet-Name, Facet-UID, Zentrum X/Y/Z, Durchmesser, Normale
+   X/Y/Z). Werte pruefen: DXF-Kreise in MILLIMETERN (x1000 gegenueber der Szene), CSV-Werte in
+   METERN (Rohwerte der Szene, keine Skalierung). Fehlschlag: HOLES-Layer fehlt/falsch
+   positioniert, CSV fehlt oder Werte falsch skaliert.
+6. **Bekannte Grenze -- Facet nach Markierung trimmen:** ein Facet mit einer Bohrung markieren,
+   dann per Pick & Trim/Close Corner DASSELBE Facet trimmen. Erwartet: der Bohrungsmarker BLEIBT
+   an seiner urspruenglichen Position stehen (keine automatische Entfernung/Nachfuehrung, keine
+   Fehlermeldung, kein Crash) -- das ist die in P10 dokumentierte bekannte Grenze, kein Fehler.
+   Fehlschlag: Crash, oder eine unerwartete automatische Aenderung/Entfernung des Markers.
