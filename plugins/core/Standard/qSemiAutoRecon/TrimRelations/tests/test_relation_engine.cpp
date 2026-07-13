@@ -1824,3 +1824,110 @@ TEST_CASE(RelationEngine_IsPointInsideConvexPolygon_IrregularPentagon)
 	CHECK(RelationEngine::isPointInsideConvexPolygon(CCVector3d(0, 0, 0), pentagonReversed, kTolerance),
 	      "winding order must not affect the inside/outside result");
 }
+
+// --- R16 (Bohrungsmarker/hole markers): intersectRayWithPlane()/orientNormalTowardViewer() -----
+//
+// The "R16-Muster" the roadmap references for later reuse (S2/K1): a camera ray through a click,
+// cut against the picked facet/plane, plus flipping the facet's (arbitrarily oriented) normal to
+// point back toward the viewer for the 20 mm marker line. At least 4 cases per P10's own
+// Selbsttest section: frontal, oblique, ray-parallel-to-plane (no intersection), and a normal
+// that starts pointing away from the viewer (must flip).
+
+// Case 1: frontal ray (camera looking straight down -Z) hitting the z=0 plane.
+TEST_CASE(RelationEngine_IntersectRayWithPlane_Frontal)
+{
+	const CCVector3d rayOrigin(0, 0, 10);
+	const CCVector3d rayDirection(0, 0, -1);
+	const CCVector3d planeNormal(0, 0, 1);
+	const double planeD = 0.0; // z = 0
+
+	CCVector3d hit;
+	CHECK(RelationEngine::intersectRayWithPlane(rayOrigin, rayDirection, planeNormal, planeD, hit),
+	      "a frontal ray straight at the plane must intersect");
+	CHECK(approxVec(hit, CCVector3d(0, 0, 0)), "frontal hit point must be the plane origin");
+}
+
+// Case 2: oblique ray (not perpendicular to the plane) hitting a plane offset from the origin.
+TEST_CASE(RelationEngine_IntersectRayWithPlane_Oblique)
+{
+	// Plane x=5 (normal +X, d=5). Ray starts at (0,0,0), direction (1,1,0) (45 degrees, not
+	// perpendicular to the plane) -- must hit at x=5, y=5 (t=5 along the direction (1,1,0)).
+	const CCVector3d rayOrigin(0, 0, 0);
+	const CCVector3d rayDirection(1, 1, 0);
+	const CCVector3d planeNormal(1, 0, 0);
+	const double planeD = 5.0;
+
+	CCVector3d hit;
+	CHECK(RelationEngine::intersectRayWithPlane(rayOrigin, rayDirection, planeNormal, planeD, hit),
+	      "an oblique ray that actually crosses the plane must intersect");
+	CHECK(approxVec(hit, CCVector3d(5, 5, 0)), "oblique hit point must satisfy both the ray and plane equations");
+}
+
+// Case 3: ray parallel to the plane -- no intersection (false, not a crash/NaN).
+TEST_CASE(RelationEngine_IntersectRayWithPlane_ParallelMisses)
+{
+	// Plane z=0 (normal +Z). Ray travels entirely within a z=3 plane (direction has no Z
+	// component) -- never reaches z=0, regardless of length.
+	const CCVector3d rayOrigin(0, 0, 3);
+	const CCVector3d rayDirection(1, 0, 0);
+	const CCVector3d planeNormal(0, 0, 1);
+	const double planeD = 0.0;
+
+	CCVector3d hit;
+	CHECK(!RelationEngine::intersectRayWithPlane(rayOrigin, rayDirection, planeNormal, planeD, hit),
+	      "a ray parallel to the plane must report no intersection");
+}
+
+// Case 4: degenerate ray direction (zero vector) -- also must fail closed, not divide by zero.
+TEST_CASE(RelationEngine_IntersectRayWithPlane_DegenerateDirectionMisses)
+{
+	const CCVector3d rayOrigin(1, 2, 3);
+	const CCVector3d rayDirection(0, 0, 0);
+	const CCVector3d planeNormal(0, 0, 1);
+	const double planeD = 0.0;
+
+	CCVector3d hit;
+	CHECK(!RelationEngine::intersectRayWithPlane(rayOrigin, rayDirection, planeNormal, planeD, hit),
+	      "a zero-length ray direction must report no intersection, not divide by zero");
+}
+
+// Case 5: normal already points toward the viewer -- must stay unchanged (aside from
+// normalization).
+TEST_CASE(RelationEngine_OrientNormalTowardViewer_AlreadyFacingViewer)
+{
+	const CCVector3d pointOnPlane(0, 0, 0);
+	const CCVector3d normal(0, 0, 2); // non-unit on purpose -- must come back normalized
+	const CCVector3d viewerPosition(0, 0, 10); // viewer is on the +Z side, same side as normal
+
+	const CCVector3d oriented = RelationEngine::orientNormalTowardViewer(normal, pointOnPlane, viewerPosition);
+	CHECK(approxVec(oriented, CCVector3d(0, 0, 1)), "an already-viewer-facing normal must be returned unit-length and unflipped");
+}
+
+// Case 6: normal points away from the viewer -- must flip.
+TEST_CASE(RelationEngine_OrientNormalTowardViewer_FlipsAwayFacingNormal)
+{
+	const CCVector3d pointOnPlane(0, 0, 0);
+	const CCVector3d normal(0, 0, 1); // points toward +Z
+	const CCVector3d viewerPosition(0, 0, -10); // viewer is on the -Z side -- opposite of normal
+
+	const CCVector3d oriented = RelationEngine::orientNormalTowardViewer(normal, pointOnPlane, viewerPosition);
+	CHECK(approxVec(oriented, CCVector3d(0, 0, -1)), "a normal facing away from the viewer must be flipped toward them");
+}
+
+// Case 7: oblique viewer position, non-axis-aligned plane normal -- exercises the general dot-
+// product sign test, not just the axis-aligned special cases above.
+TEST_CASE(RelationEngine_OrientNormalTowardViewer_ObliqueViewer)
+{
+	const CCVector3d pointOnPlane(1, 1, 1);
+	CCVector3d normal(1, 1, 0);
+	normal.normalize();
+	// Viewer sits on the side the normal already points toward (positive X/Y direction, offset).
+	const CCVector3d viewerFacingSide(1 + 5, 1 + 5, 1);
+	const CCVector3d orientedFacing = RelationEngine::orientNormalTowardViewer(normal, pointOnPlane, viewerFacingSide);
+	CHECK(approx(orientedFacing.dot(normal), 1.0), "viewer on the normal's own side must not flip it");
+
+	// Viewer sits on the opposite side -- must flip.
+	const CCVector3d viewerOppositeSide(1 - 5, 1 - 5, 1);
+	const CCVector3d orientedOpposite = RelationEngine::orientNormalTowardViewer(normal, pointOnPlane, viewerOppositeSide);
+	CHECK(approx(orientedOpposite.dot(normal), -1.0), "viewer on the opposite side must flip the normal");
+}

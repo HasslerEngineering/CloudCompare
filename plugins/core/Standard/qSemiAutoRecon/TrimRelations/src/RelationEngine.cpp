@@ -1503,4 +1503,42 @@ namespace RelationEngine
 		}
 		return true;
 	}
+
+	bool intersectRayWithPlane(const CCVector3d& rayOrigin, const CCVector3d& rayDirection,
+	                          const CCVector3d& normal, double d, CCVector3d& outPoint)
+	{
+		CCVector3d unitNormal = normal;
+		const double normalLength = unitNormal.norm();
+		if (normalLength < kDegenerateEpsilon)
+		{
+			return false; // degenerate plane, nothing to intersect against
+		}
+		unitNormal /= normalLength;
+		// `d` was expressed against the ORIGINAL (possibly non-unit) `normal` -- rescale it the
+		// same way so normal.x = d still holds for the now-unit normal.
+		const double unitD = d / normalLength;
+
+		const double denom = unitNormal.dot(rayDirection);
+		if (std::abs(denom) < kDegenerateEpsilon)
+		{
+			return false; // ray (quasi-)parallel to the plane -- no (unique) intersection
+		}
+
+		const double t = (unitD - unitNormal.dot(rayOrigin)) / denom;
+		outPoint = rayOrigin + rayDirection * t;
+		return true;
+	}
+
+	CCVector3d orientNormalTowardViewer(const CCVector3d& normal, const CCVector3d& pointOnPlane,
+	                                    const CCVector3d& viewerPosition)
+	{
+		const double normalLength = normal.norm();
+		if (normalLength < kDegenerateEpsilon)
+		{
+			return normal; // degenerate -- nothing sensible to flip
+		}
+		const CCVector3d unitNormal = normal * (1.0 / normalLength);
+		const CCVector3d towardViewer = viewerPosition - pointOnPlane;
+		return (unitNormal.dot(towardViewer) >= 0.0) ? unitNormal : -unitNormal;
+	}
 }

@@ -30,4 +30,26 @@ namespace DxfUnits
 		                   metersPoint.y * kMetersToMillimeters,
 		                   metersPoint.z * kMetersToMillimeters);
 	}
+
+	//! R16 (Bohrungsmarker/hole markers): converts a millimeter value (as entered/displayed in the
+	//! plugin's "Hole diameter" spinbox, P10 spec: "Anzeige in mm, intern Projekteinheit Meter") to
+	//! the project's native unit (meters) -- the mirror-image conversion of toMillimeters() above,
+	//! reusing the SAME single isolated constant (kMetersToMillimeters) so the mm<->m factor is
+	//! never duplicated as a second literal anywhere in the plugin (P10's explicit requirement:
+	//! "die Umrechnung an GENAU EINER Stelle isolieren").
+	inline double millimetersToMeters(double millimeters)
+	{
+		return millimeters / kMetersToMillimeters;
+	}
+
+	//! R16: the hole marker's normal-direction line length, 20 mm per the R16 spec ("LINIE entlang
+	//! der Facet-Normalen, 20 mm lang") -- expressed directly in the project's native unit (meters,
+	//! via millimetersToMeters() above) since every scene entity this plugin creates is built in
+	//! that unit. Named/isolated here (not a bare literal in qPlaneRelations.cpp) for the same
+	//! X0-Schnittstellen-Dokument reason as kMetersToMillimeters itself.
+	inline double holeNormalLineLengthMeters()
+	{
+		constexpr double kHoleNormalLineLengthMm = 20.0;
+		return millimetersToMeters(kHoleNormalLineLengthMm);
+	}
 }

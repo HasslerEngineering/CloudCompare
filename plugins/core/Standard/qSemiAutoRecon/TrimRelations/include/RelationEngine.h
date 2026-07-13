@@ -375,4 +375,29 @@ namespace RelationEngine
 	//!   no reliable normal/2D frame can be built) returns `false` -- never asserts/crashes.
 	bool isPointInsideConvexPolygon(const CCVector3d& point, const std::vector<CCVector3d>& polygon3D,
 	                                double tolerance);
+
+	//! R16 (Bohrungsmarker/hole markers): intersects a camera ray (`rayOrigin` + `rayDirection`,
+	//! direction need not be unit) with the plane `normal.x = d` (`normal` need not be unit --
+	//! normalized internally). This is the "R16-Muster" the roadmap references for later reuse
+	//! (S2/K1) -- a single, reusable ray/plane cut, deliberately factored out of any picking/
+	//! viewport code so it stays CC-/Qt-free and unit-testable here alongside the rest of
+	//! RelationEngine.
+	//! Returns false (leaving `outPoint` untouched) if the ray is (quasi-)parallel to the plane
+	//! (|dot(normal, rayDirection)| below a small fixed epsilon, same degeneracy-gate style as
+	//! computePairRelation()'s parallel check) -- a genuine "no intersection" case, not an error.
+	//! No sidedness/behind-the-camera check is performed here (callers that need "in front of the
+	//! viewer only" apply that separately) -- this is a pure infinite-ray/infinite-plane cut.
+	bool intersectRayWithPlane(const CCVector3d& rayOrigin, const CCVector3d& rayDirection,
+	                           const CCVector3d& normal, double d, CCVector3d& outPoint);
+
+	//! R16: returns `normal` (normalized) if it already points toward `viewerPosition` from
+	//! `pointOnPlane` (i.e. `dot(normal, viewerPosition - pointOnPlane) >= 0`), otherwise the
+	//! flipped normal -- so the result always points from the plane toward the side the viewer is
+	//! on. Used to orient the hole marker's 20 mm normal line "Richtung Betrachter" (toward the
+	//! viewpoint at the moment of the click), independent of whichever arbitrary orientation the
+	//! source facet/plane's own fitted normal happens to have (PlanarEntityAdapter's fromPlane()/
+	//! fromFacet() never guarantee an outward-facing convention, see their own doc comments).
+	//! Degenerate input (near-zero `normal`) returns `normal` unchanged (nothing sensible to flip).
+	CCVector3d orientNormalTowardViewer(const CCVector3d& normal, const CCVector3d& pointOnPlane,
+	                                    const CCVector3d& viewerPosition);
 }
