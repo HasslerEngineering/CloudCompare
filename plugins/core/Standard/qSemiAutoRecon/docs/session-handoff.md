@@ -8,7 +8,39 @@ Repo-Root (SeededPlanePlugin) und `plugins/core/Standard/qPlaneRelations/project
 Branch: `feature/merged-plugin`. Sicherheitsnetz: Git-Tag `pre-merge-r12-stable` (letzter stabiler
 Zwei-Plugin-Stand vor diesem Merge).
 
-## Aktueller Stand (2026-07-12, kombinierte manuelle Abnahme + Roadmap-Planung)
+## Aktueller Stand (2026-07-13, Abnahmen R19/Icon + neue Befunde/Tasks)
+
+**Abgenommen (Johannes, 2026-07-13):** R19 -- "DXF Export Skalierung passt jetzt!"
+(SolidWorks-Import mm-korrekt, B33 geschlossen). Icon -- eigenes 64x64-Logo eingebunden
+und bestaetigt ("Logo ist auch drin"). Upstream-Formalie Nr. 2 (statusAnalysis Abschn. 5)
+damit erledigt.
+
+**Neue Befunde/Tasks (Prompts folgen der Nummerierung in `docs/prompts/README.md`):**
+
+- **B34 (Befund):** Die Seed-Kugel behaelt beim Seed Capturing ihre Farbe unabhaengig vom
+  RMS-Wert -- die T26-RMS-Faerbung aktualisiert waehrend der Capture-/Refit-Kadenz nicht.
+  Verdacht (unverifiziert): T27-Regression -- `SeedVisualizationManager` cached seit T27
+  die RMS-Farbe je Seed (`m_lastRmsColorBySeed`) und wendet Farben ueber
+  `applyColorModeToSphere()` an; moeglicherweise wird der Cache im Refit-Pfad waehrend
+  aktiver Capture nicht aktualisiert/angewendet. Alternativ war das Verhalten schon vor
+  T27 so (T26-Luecke) -- gegen Commit c5d47623^ pruefen. -> Prompt P13.
+- **U1 (neuer Task, Fenster-UX, Nutzeranforderung 2026-07-13):** (a) Das Pluginfenster
+  soll NICHT groessenveraenderbar sein (fix); die Tabellen, die heute die Vergroesserung
+  noetig machen, sollen BEI BEDARF in einem eigenen kleinen Fenster oeffnen. (b) Das
+  Pluginfenster soll standardmaessig UEBER der DB-Tree-Seitenleiste oeffnen (dort werden
+  die Optionen waehrend der Plugin-Nutzung nicht gebraucht; Wegziehen bleibt moeglich) --
+  aktuell muss es jedes Mal beiseite gezogen werden, um den 3D-Bereich zu sehen.
+  -> Prompt P14.
+- **S1-Anforderung (Nutzerentscheidung 2026-07-13, in Roadmap S1 eingetragen):**
+  Snap-Winkeltoleranz als EIN +/--Toleranzwert (z. B. +/-1 Grad), Ober-/Untergrenzen
+  daraus berechnet; aenderbar zur Laufzeit UND ueber eine JSON-Datei "wie andere
+  Grenzwerte". ACHTUNG Diskrepanz, bei S1-Spec klaeren: Im Plugin existiert bisher KEIN
+  JSON-Parameter-Mechanismus (alle Grenzwerte sind Dialog-Spinboxen mit Code-Defaults,
+  z. B. `RelationEngine.h:34-36` + `PlaneRelationsDialog::relationParams()`) -- entweder
+  fuehrt S1 einen kleinen JSON-Config-Mechanismus neu ein (dann fuer ALLE Grenzwerte
+  konsistent andenken) oder Johannes meinte ein anderes Werkzeug.
+
+## Vorheriger Stand (2026-07-12, kombinierte manuelle Abnahme + Roadmap-Planung)
 
 **Johannes hat die kombinierte Abnahme (Bloecke A-F aus `acceptanceChecklist-2026-07-11.md`,
 deckt M1-P1-P4, M2-P1-P4 und M3-P1-P2 ab) durchgefuehrt. Ergebnis: A, B, D, F bestanden;

@@ -47,6 +47,8 @@ Abnahme vom 2026-07-12 (Befunde B30/B31/B32, R17) und `docs/Roadmap.md`.
 | P10 | `P10-r16-bohrungsmarker.md` | R16: Bohrungsmarker (Spec von Johannes 2026-07-13) | P01-P09 erledigt | Feature, mittel |
 | P11 | `P11-r19-dxf-einheiten.md` | R19/B33: DXF in mm + $INSUNITS (SolidWorks-Faktor-39-Befund) | -- (vor P10 sinnvoll) | Bugfix, klein |
 | P12 | `P12-t28-seed-verwaltung.md` | T28: Seed-Gruppierung/-Farben/Sync (D12/D13 entschieden) | T27 (erledigt) | Feature, mittel |
+| P13 | `P13-b34-kugel-rms-farbe-capture.md` | B34: RMS-Farbe aktualisiert waehrend Capture nicht | T26/T27 (erledigt) | Bugfix, klein |
+| P14 | `P14-u1-fenster-geometrie.md` | U1: Fenster fix, Tabellen als Bedarfsfenster, Default-Position | vor P12 sinnvoll (Tabellen-Umbau) | UX, mittel |
 
 Empfohlene Ausfuehrung: P01 -> P02 -> P03 -> P04 -> P05 -> P06 -> P07 -> P08 -> P09,
 strikt sequentiell im selben Working Tree (Build muss nach jedem Prompt gruen sein).

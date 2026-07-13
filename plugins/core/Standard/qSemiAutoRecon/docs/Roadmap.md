@@ -102,6 +102,13 @@ Geometrie.
   (bzw. zum aktiven Arbeits-KS aus S2, sobald vorhanden).
 - Winkeltoleranz als Parameter (Default-Vorschlag 1,5°, mit R13-Empirie kalibrieren);
   getrennte Toleranz für Lot/Waage denkbar.
+- **Nutzeranforderung (2026-07-13):** Toleranz als EIN ±-Wert (z. B. ±1°) — keine
+  getrennten Ober-/Untergrenzen in der UI, die werden aus dem Toleranzwert berechnet.
+  Änderbar zur Laufzeit UND über eine JSON-Konfigurationsdatei "wie andere Grenzwerte".
+  *Hinweis Planungsebene:* Ein JSON-Parameter-Mechanismus existiert im Plugin bisher
+  NICHT (Grenzwerte sind Dialog-Spinboxen mit Code-Defaults) — S1 führt ihn ein; dabei
+  konsistent für die übrigen Grenzwerte mitdenken (eine Datei, ein Lade-/Speicherpfad).
+  Vor S1-Spec kurz mit Johannes klären, ob eine bestehende JSON-Datei gemeint war.
 - **Abweichungsreport ist Pflicht:** Tabelle "Ebene / Snap-Ziel / Winkelabweichung vor
   Snap / angewendet ja-nein". Der Anwender muss unterscheiden können, ob 89,6° Rauschen
   oder echte Bauwerksschiefe ist — Snapping einzelner Ebenen abwählbar.
