@@ -178,7 +178,13 @@ void EvaluationController::onComputeRequested()
 	if (m_app)
 	{
 		m_app->dispToConsole(QStringLiteral("[EvaluationController] ") + msg, ccMainAppInterface::STD_CONSOLE_MESSAGE);
+		// B36: refreshAll() only repaints windows whose 'toBeRefreshed' flag was set -- now true for
+		// every touched cloud thanks to EvaluationAdapter::evaluateSelectedFacets()'s new
+		// prepareDisplayForRefresh() call (see that function's B36 comment). updateUI() additionally
+		// refreshes the Properties panel/DB tree so a currently-displayed "Meta data"/SF entry for a
+		// touched cloud doesn't lag behind either.
 		m_app->refreshAll();
+		m_app->updateUI();
 	}
 }
 

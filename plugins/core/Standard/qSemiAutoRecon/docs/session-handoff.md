@@ -3366,3 +3366,84 @@ existiert).
    Schritt 2 unterscheiden (gelb oder rot, nicht wieder gruen mit aehnlichem RMS-Wert wie eine
    echte Ebene). Fehlschlag: beide Flaechen landen trotz sichtbar unterschiedlicher Qualitaet in
    derselben Farbe (das war das strukturelle B34b-Symptom).
+
+## B36 umgesetzt (2026-07-13, P18-Session Task 2): Evaluation-SF sofort sichtbar
+
+Befund von Johannes (faellt beim Ausblenden der Flaechen auf): "Das Evaluieren aendert zwar die
+Punktwolke, das wird aber erst nach einem Neuaufbau des 3D-Bereichs angezeigt."
+
+### Wurzelursache (verifiziert)
+
+`ccMainAppInterface::refreshAll(only2D=false)` (`MainWindow::refreshAll()`,
+`qCC/mainwindow.cpp:11443-11449`) ruft fuer jedes MDI-Fenster `ccGLWindowInterface::refresh()`
+auf -- und `refresh()` (`ccGLWindowInterface.cpp:895-897`) tut nur dann etwas, wenn
+`m_shouldBeRefreshed` gesetzt ist. Dieses Flag wird AUSSCHLIESSLICH durch
+`ccGLWindowInterface::toBeRefreshed()` gesetzt (`ccGLWindowInterface.cpp:1192-1194`), aufgerufen
+ueber `ccDrawableObject::prepareDisplayForRefresh()` (`ccDrawableObject.cpp:67-71`). Vor diesem
+Fix rief `EvaluationAdapter::evaluateSelectedFacets()` nach dem SF-Schreiben (`computeMinAndMax()`
+/ `setSymmetricalScale()` / `setCurrentDisplayedScalarField()` / `showSF(true)`) KEINEN einzigen
+dieser Aufrufe auf -- das bestehende `m_app->refreshAll()` in
+`EvaluationController::onComputeRequested()` (P09-Aufrufer, unveraendert) lief also jedes Mal
+gegen ein Fenster, dessen Refresh-Flag nie gesetzt wurde, und war dadurch wirkungslos. Sichtbar
+wurde die neue Faerbung erst, wenn ein SPAETERES, voellig unabhaengiges Ereignis (Ein-/Ausblenden
+einer Flaeche, Kamerabewegung) den 3D-Layer aus einem anderen Grund invalidierte.
+`qM3C2Process.cpp:1119` (`s_M3C2Params.outputCloud->prepareDisplayForRefresh();`, direkt nach
+demselben SF-Schreib-/Anzeige-Muster wie hier) ist der bestaetigte Praezedenzfall fuer die
+fehlende Zeile.
+
+### Fix (Datei:Zeile)
+
+- `Evaluation/src/EvaluationAdapter.cpp:299-320` (Ende von `evaluateSelectedFacets()`s
+  "finalize display state once per touched cloud"-Schleife, V70c-Block): nach
+  `cloud->showSF(true)` zusaetzlich `cloud->prepareDisplayForRefresh()` je beruehrter Wolke --
+  Pipeline faerbt, Pipeline refresht (Ort wie in P18 Punkt 2 empfohlen, kein Abweichen noetig:
+  der Adapter ist bereits die einzige Stelle, die weiss, WELCHE Wolken in diesem Lauf tatsaechlich
+  ein neues SF bekommen haben, `touchedThisCall`).
+- `Evaluation/src/EvaluationController.cpp:178-186` (`onComputeRequested()`, Ende): das bereits
+  bestehende `m_app->refreshAll()` (P09, unveraendert an dieser Stelle belassen) faengt jetzt
+  tatsaechlich Wirkung, weil das Flag oben gesetzt wird; zusaetzlich ergaenzt um
+  `m_app->updateUI()` (P18 Punkt 1: Properties-Panel/DB-Baum sollen bei einer gerade angezeigten
+  SF-Eigenschaft ebenfalls nicht nachhinken).
+
+Kein neuer Include noetig: `ccPointCloud.h` (bereits eingebunden) erbt von `ccDrawableObject`,
+das `prepareDisplayForRefresh()` deklariert.
+
+### Tests
+
+Kein neuer Unit-Test: reines Anzeige-/Redraw-Verhalten (Qt/OpenGL-Fensterzustand), gemaess
+Regel 3 der gemeinsamen Prompt-Regeln nicht automatisiert testbar -- daher Manuelle Pruefung
+unten. Alle drei bestehenden Suiten bleiben unveraendert gruen (s. Nachweis).
+
+### Build-/Test-/Install-Nachweis (2026-07-13, B36)
+
+- `cmake --build C:\AI\CloudCompare\CloudCompare-build --config Release --parallel`: gruen,
+  keine Fehler/Warnings zu diesem Fix.
+- `SeededPlanePluginTests`: 28/28 gruen (unveraendert gegenueber B34b).
+- `qPlaneRelationsTests`: 82/82 gruen (unveraendert).
+- `EvaluationEngineTests`: 15/15 gruen (unveraendert).
+- **Install: weiterhin AUSSTEHEND.** `tasklist` zeigt weiterhin dieselbe laufende
+  `CloudCompare.exe` (PID 43812) wie bei B34b -- `cmake --install` erneut uebersprungen. Siehe
+  Manuelle Pruefung (B36) Punkt 0 (identischer Nachhol-Schritt wie bei B34b, in einem Rutsch
+  erledigbar).
+
+### Manuelle Pruefung (B36)
+
+0. **Voraussetzung:** laufende alte qCC-Instanz schliessen, dann
+   `cmake --install C:\AI\CloudCompare\CloudCompare-build --config Release` nachholen (deckt
+   sowohl B34b als auch B36 ab, ein Install reicht fuer beide), erst danach neu starten und
+   testen.
+1. **Sofortige Faerbung ohne Neuaufbau:** mindestens ein Facet selektieren, "Compute distances"
+   klicken -- die Punktwolke muss SOFORT (ohne die Flaeche aus-/wieder einzublenden, ohne die
+   Kamera zu bewegen, ohne irgendeinen weiteren Klick) in der SASR_Deviation-Faerbung erscheinen.
+   Fehlschlag: die Wolke behaelt ihre alte Farbe/SF-Anzeige, bis ein unabhaengiges Ereignis
+   (Sichtbarkeits-Toggle, Kamera-Drag) den 3D-Bereich neu zeichnet.
+2. **Zweitlauf mit anderer Auswahl aktualisiert ebenfalls sofort:** eine andere
+   Facet-Auswahl treffen (z. B. ein zusaetzliches oder ein anderes Facet), erneut
+   "Compute distances" klicken -- das Farbbild aktualisiert sich wieder sofort, ohne
+   Zwischenschritt. Fehlschlag: nur der ERSTE Lauf faerbt sofort, ein zweiter Lauf braucht wieder
+   einen Neuaufbau (deutet auf ein falsch geflushtes/zurueckgesetztes Refresh-Flag hin).
+3. **Kein Regressionsverhalten bei leerer Auswahl:** ohne Facet-Auswahl "Compute distances"
+   klicken -- weiterhin nur die bestehende Statuszeilen-Meldung ("select at least one facet
+   first"), kein Absturz, keine unerwartete Neufaerbung irgendeiner Wolke. Fehlschlag: Fehler oder
+   unerwartetes Verhalten bei leerer Selektion (reine Regressionspruefung, P09-Verhalten
+   unveraendert).

@@ -308,6 +308,20 @@ namespace EvaluationAdapter
 			static_cast<ccScalarField*>(sf)->setSymmetricalScale(true);
 			cloud->setCurrentDisplayedScalarField(sfIdx);
 			cloud->showSF(true);
+
+			// B36: qM3C2Process.cpp's precedent (after writing/showing its output SF, it calls
+			// prepareDisplayForRefresh() on the output cloud, qM3C2Process.cpp:1119) does exactly
+			// what was missing here. AGENTS.md's Redraw-Queue-Fakt (B34a) explains why this is
+			// required, not optional: ccMainAppInterface::refreshAll() (called once by the P09 UI
+			// caller, EvaluationController::onComputeRequested(), after this function returns) only
+			// repaints windows whose 'toBeRefreshed' flag is set -- and that flag is set SOLELY by
+			// ccDrawableObject::prepareDisplayForRefresh() (-> ccGLWindowInterface::toBeRefreshed()).
+			// Without this call, refreshAll() silently does nothing for this cloud's window: the new
+			// SF values are correct in memory (showSF()/setCurrentDisplayedScalarField() above), but
+			// the VBO/3D layer never gets re-painted until some UNRELATED event (hide/show a facet,
+			// rotate the camera, a later action) incidentally deprecates the 3D layer -- exactly the
+			// "erst nach Neuaufbau sichtbar" symptom Johannes reported.
+			cloud->prepareDisplayForRefresh();
 		}
 
 		return outcomes;
