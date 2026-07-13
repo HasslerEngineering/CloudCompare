@@ -39,6 +39,15 @@ ausstehend (Pruefliste dort).
   Closure (`recolorMembers`), die bei jedem Aufruf `setSeedColorMarker()` (Cache-Update +
   Neufaerbung) erneut ausfuehrt. Details/Pruefliste s. Abschnitt "B34 (2026-07-13,
   erledigt)" weiter unten. -> Prompt P13.
+- **B34a (behoben, s. Abschnitt "B34a" weiter unten):** Nachbefund zu B34 -- der Fix war im
+  Binary, wirkte aber nicht sichtbar. Zwei unabhaengige Ursachen bestaetigt: **H-A**
+  (redraw() postet nur ein queued UpdateRequest, waehrend des synchronen grow() malt nie
+  jemand -> gedrosselter Sofort-Redraw `flushRefitRepaint()` mit
+  `processEvents(ExcludeUserInputEvents)` + Re-Entranz-Guard) und **H-C** (Schwellen-
+  Defaults 0.005/0.02 im Auto-NDT-Regime [0.5, 1.0] unerreichbar -> neue Defaults 0.6/0.85,
+  Mapping als CC-freies `SeedColorMapping.h` testbar geschnitten, 5 neue Tests,
+  Diagnose-Logzeile je Fit). Install noch AUSSTEHEND (Nutzer-qCC lief waehrend der
+  Session). -> Prompt P15.
 - **U1 (neuer Task, Fenster-UX, Nutzeranforderung 2026-07-13):** (a) Das Pluginfenster
   soll NICHT groessenveraenderbar sein (fix); die Tabellen, die heute die Vergroesserung
   noetig machen, sollen BEI BEDARF in einem eigenen kleinen Fenster oeffnen. (b) Das
@@ -54,6 +63,162 @@ ausstehend (Pruefliste dort).
   z. B. `RelationEngine.h:34-36` + `PlaneRelationsDialog::relationParams()`) -- entweder
   fuehrt S1 einen kleinen JSON-Config-Mechanismus neu ein (dann fuer ALLE Grenzwerte
   konsistent andenken) oder Johannes meinte ein anderes Werkzeug.
+
+## B34a (2026-07-13, P15-Session): Kugel-RMS-Farbe wirkt trotz B34-Fix nicht -- Nachbefund + Fix
+
+**Auftrag:** `docs/prompts/P15-b34a-kugel-farbe-nachbefund.md`. Nutzerbefund nach eigenem
+Build/Test des B34-Stands: "Die Kugelfarbe aendert sich noch immer nicht entsprechend des
+RMS-Werts." Alle drei Hypothesen H-A/H-B/H-C am Code geprueft; **H-A UND H-C treffen zu**
+(beide unabhaengig voneinander ausreichend, den Befund zu erklaeren), H-B verworfen.
+Der B34-Eintrag oben bleibt unveraendert gueltig (der RefitObserver-Mechanismus selbst
+funktioniert und wird von diesem Fix weiterverwendet).
+
+### H-A BESTAETIGT (Repaint-Problem): redraw() ist nur eine Queue-Anfrage, kein Paint
+
+- `SeedVisualizationManager::setSeedColorMarker()` ruft nach dem Umfaerben
+  `cloud->getDisplay()->redraw(false)` auf (`SeedVisualizationManager.cpp:115-118`) --
+  das ist bereits die "volle" 3D-Variante (kein only2D-Problem).
+- ABER: `ccGLWindowInterface::redraw()` (`libs/qCC_glWindow/src/ccGLWindowInterface.cpp:903-923`)
+  ruft am Ende nur `requestUpdate()` auf, und `ccGLWindow::requestUpdate()`
+  (`libs/qCC_glWindow/src/ccGLWindow.cpp:123-129`) ist ein blosses `QOpenGLWidget::update()`
+  -- das POSTET ein `QEvent::UpdateRequest` in die Event-Queue, malt aber selbst nichts.
+- `RegionGrower::grow()` laeuft vollstaendig SYNCHRON im GUI-Thread (AGENTS.md B34-Fakt);
+  zwischen den Observer-Aufrufen kehrt die Event-Loop nie zurueck. Alle vom B34-Observer
+  angestossenen Update-Requests stauen sich in der Queue und werden erst NACH Rueckkehr von
+  `grow()`/`fitSeedUnit()` verarbeitet -- Zwischenfarben konnten also prinzipiell nie
+  sichtbar werden, egal wie oft der Observer feuerte. Genau darum "wirkte" der B34-Fix
+  nicht, obwohl er im Binary war und die Farb-Caches korrekt aktualisierte. (Warum die
+  Hover-Vorschau trotzdem fluessig sichtbar ist: dort kommt jedes `mouseMoved`-Event einzeln
+  ueber die Event-Loop herein, d. h. zwischen zwei Redraw-Anfragen laeuft die Queue leer.)
+
+**Fix (gedrosselter Sofort-Redraw, maximal zulaessige Eingriffstiefe laut P15 -- KEIN
+grow()-Umbau, kein Threading):** neuer privater Helfer `SeededPlanePlugin::flushRefitRepaint()`
+(`SeededPlanePlugin.cpp:641-673`, Deklaration `SeededPlanePlugin.h:98-104`), aufgerufen am
+Ende BEIDER `recolorMembers`-Closures (`SeededPlanePlugin.cpp:1158` in `fitSeedUnit()`,
+`SeededPlanePlugin.cpp:1840` in `restoreVisualsFromSeedState()`):
+
+- **Sofort-Paint:** `QApplication::processEvents(QEventLoop::ExcludeUserInputEvents)` pumpt
+  die Queue (inkl. des gerade geposteten UpdateRequests) genau einmal --
+  `ExcludeUserInputEvents` haelt Maus-/Tastatur-Events draussen, damit waehrend des
+  synchronen grow() kein neuer Klick/Shortcut re-entrant verarbeitet wird.
+- **Zeit-Gate:** `m_refitRepaintThrottle` (`QElapsedTimer`, `SeededPlanePlugin.h:220`),
+  gleiche 30-ms-Konstante wie der Hover-Pfad (`kSeedPreviewMinIntervalMs` wiederverwendet,
+  P15 nennt "30-ms-Praezedenz" explizit) -- Refits koennen pro grow() dutzendfach feuern,
+  ungedrosselte Voll-Repaints wuerden die T4b-Lag-Klasse wieder einfuehren.
+- **Re-Entranz-Absicherung:** `m_inRefitRepaint`-Guard (`SeededPlanePlugin.h:230`, gesetzt
+  eng um den `processEvents()`-Aufruf): `processEvents()` kann JEDES anstehende Event
+  verarbeiten, auch eines, das erneut `runFitForAllSeedsImpl()`/`fitSeedUnit()` (und damit
+  einen VERSCHACHTELTEN grow()-Lauf mit eigenem Observer) startet, waehrend der aeussere
+  grow() noch auf dem Stack liegt. Der Guard laesst den verschachtelten Lauf seine Farben
+  weiterhin per `setSeedColorMarker()` setzen, ueberspringt aber dessen eigenen
+  `processEvents()`-Aufruf -- keine Rekursion in eine zweite Event-Pump-Ebene; gemalt wird
+  dann beim naechsten Flush des AEUSSEREN Laufs bzw. beim regulaeren Event-Loop-Turn.
+  Restrisiko dokumentiert: `ExcludeUserInputEvents` schuetzt nicht vor Timer-/Queued-
+  Signal-Events (z. B. Dwell-Timer); deren Slots laufen aber alle gegen konsistenten
+  Zustand (SeedManager/Maps werden in fitSeedUnit() erst NACH grow() gemutiert; die
+  `members`-Zeiger der Closure zeigen auf SeedManager-eigene, waehrend grow() nicht
+  umallozierte SeedRegions) -- kein weiterer Guard noetig.
+
+### H-C BESTAETIGT (Mapping/Schwellen): Defaults 0.005/0.02 im Auto-NDT-Fall unerreichbar
+
+- Farbe = `rms/ndt` gegen `greenFactor`/`redFactor` (`rmsFeedbackColor()`,
+  `SeededPlanePlugin.cpp:56-73`); Defaults waren Green<=0.005 / Red>=0.02
+  (`SeededPlaneDialog.cpp:194/200` vor diesem Fix).
+- Der NENNER ist die effektive Max. Normal Distance -- und die Spinbox "Max. Normal
+  Distance" steht per Default auf 0 = "Auto" (`SeededPlaneDialog.cpp:151-153`). Im
+  Auto-Fall gilt `ndt = max(2 * initialRMS, 1e-6)` (`SeededPlanePlugin.cpp:1113`, T9):
+  **per Konstruktion** startet `rms/ndt` damit bei ~0.5 und kann waehrend des Wachstums nur
+  Richtung 1.0 steigen (die Growing-Akzeptanzschwelle kappt Punkte ab Distanz `ndt` hart,
+  `RegionGrower.cpp:255`). Ratios von 0.005/0.02 sind in diesem Regime UNERREICHBAR --
+  jede Auto-NDT-Kugel landete konstant im Rot-Band, voellig unabhaengig von der realen
+  Flaechenqualitaet. Exakt der Nutzerbefund ("Farbe aendert sich nicht entsprechend RMS").
+- Historie (git-belegt, nicht geraten): T26 (`18f95322`) setzte Green<=0.5/Red>=1.0 --
+  das haette zum Auto-Regime [0.5, 1.0] sogar grob gepasst. Die Revision auf 0.005/0.02
+  (`ecd3ba93`, "T26: RMS-Farbschwellen ... revidiert") war laut eigener Commit-Message eine
+  reine Spinbox-Praezisions-/Wortlaut-Korrektur ("vorheriger Wortlaut war widerspruechlich
+  ueberlappend", "Reine Spinbox-Default-/Praezisionsaenderung, keine Logikaenderung") --
+  gegen die am SELBEN TAG eingefuehrte Auto-NDT-Formel wurde nie gegengerechnet.
+
+**Fix:**
+
+- Mapping-Funktion testbar geschnitten (P15-Selbsttest-Vorgabe): neuer CC-/Qt-freier Header
+  `SeededPlanes/include/SeedColorMapping.h` (Muster `DwellWarning.h`) mit
+  `SeedColorMapping::classify(rms, ndt, greenFactor, redFactor) -> Band{Green,Yellow,Red}`
+  und den neuen Default-Konstanten `kDefaultGreenFactor = 0.6` / `kDefaultRedFactor = 0.85`
+  (Begruendung als Doc-Kommentar direkt an den Konstanten). `rmsFeedbackColor()`
+  (`SeededPlanePlugin.cpp:56-73`) ist jetzt nur noch der duenne ccColor::Rgb-Wrapper darum.
+- Spinbox-Defaults auf diese Konstanten umgestellt (`SeededPlaneDialog.cpp:188-212`):
+  0.6/0.85 teilen das reale Auto-NDT-Arbeitsintervall [0.5, 1.0] in drei tatsaechlich
+  erreichbare Baender (nahe initialem RMS -> gruen; moderat gestiegen -> gelb; an der
+  Wachstums-Akzeptanzgrenze -> rot) und bleiben fuer manuell konfigurierte NDT gleich
+  sinnvoll ("wieviel der eigenen Toleranz hat der Fit verbraucht"). Semantik/Vergleiche
+  (<= gruen, < rot) unveraendert; Nutzer-konfigurierte Werte bleiben weiterhin frei
+  einstellbar (Range unveraendert 0.0001-10.0).
+- **5 neue Unit-Tests** (`tests/test_seed_color_mapping.cpp`, in
+  `tests/CMakeLists.txt` registriert): Ratio unter/zwischen/ueber den Schwellen (inkl.
+  beider Boundary-Faelle), Auto-NDT-Arbeitsbereich 0.5/0.7/0.95 -> Gruen/Gelb/Rot mit den
+  neuen Defaults, sowie "zwei Seeds mit deutlich unterschiedlichem RMS ergeben
+  unterschiedliche Baender" (der eigentliche Nutzeranspruch aus P15 Punkt 2).
+
+**Diagnose-Logzeile (P15 Punkt 3):** einmal pro abgeschlossenem Fit (NICHT pro
+Refit-Tick -- der Observer kann pro grow() vielfach feuern und wuerde die Konsole fluten),
+in BEIDEN Pfaden: `fitSeedUnit()` (`SeededPlanePlugin.cpp:1225-1240`) und
+`restoreVisualsFromSeedState()` (`SeededPlanePlugin.cpp:1874-1884`, mit "(undo restore)"
+markiert). Format: `[SeededPlanePlugin] Seed 3: rms=0.001234 ndt=0.002468 ratio=0.5000
+(green<=0.6000, red>=0.8500) -> yellow`. **Kanalwahl Konsole** (`ccLog::Print`), kein
+Trace-Kanal: feuert nur einmal pro nutzerausgeloester Fit-Aktion (gleiche Rate wie die
+bestehende Region-Growing-Summary-Zeile direkt daneben) -- zu selten, um ein Trace-Gate zu
+rechtfertigen, und der Nutzer soll die Zahlen beim naechsten Test OHNE Extraschritt sehen.
+
+### H-B VERWORFEN (falsche Entity)
+
+- Es gibt genau zwei Kugeln: die Hover-Vorschau `m_seedRadiusPreview` ("Seed Radius
+  Preview", `SeededPlanePlugin.cpp:683-687`) ist fest GELB + gestrichelt
+  (`enableStippling(true)`, `setTempColor(ccColor::yellow)`), fensterlokal
+  (`addToOwnDB`), und nur sichtbar, solange der Cursor vor dem Klick ueber der Wolke
+  schwebt (`hideSeedPreview()` bei Drag/Pick-Fehlschlag/Capture-Ende).
+- Die RMS-Farbkugel ("Seed RMS Color", `SeedVisualizationManager.cpp:103`) entsteht erst
+  MIT dem Fit am Anker und bleibt danach stehen. Beide sind gleichzeitig nur kurz sichtbar
+  und klar unterscheidbar (Stippling + Groesse: Vorschau = voller Seed-Radius, Marker =
+  0.2x). Eine Verwechslung erklaert den Befund "Endfarben konstant" nicht -- den erklaert
+  H-C vollstaendig; die fehlende Aenderung WAEHREND des Wachstums erklaert H-A. Kein Fix.
+
+### Build/Test/Install (2026-07-13)
+
+- `cmake --build ... --parallel` gruen (keine Fehler/Warnungen aus dem geaenderten Code).
+- `SeededPlanePluginTests.exe`: **27/27** (22 bestehende + 5 neue SeedColorMapping-Tests).
+- `qPlaneRelationsTests.exe`: **82/82**. `EvaluationEngineTests.exe`: **8/8**.
+- **Install AUSSTEHEND:** `cmake --install` schlug fehl, weil die Nutzer-qCC-Instanz lief
+  (CloudCompare.exe gesperrt, "Permission denied" auf CloudCompare.exe) -- bewusst NICHT
+  beendet. Vor dem naechsten Test: qCC schliessen, dann
+  `cmake --install C:\AI\CloudCompare\CloudCompare-build --config Release` ausfuehren und
+  den Stale-DLL-Check laut AGENTS.md machen (nur `qSemiAutoRecon.dll` in
+  `CloudCompare-install/CloudCompare/plugins/`).
+
+### Manuelle Pruefung (B34a)
+
+0. **Zuerst installieren:** qCC schliessen, `cmake --install C:\AI\CloudCompare\
+   CloudCompare-build --config Release` ausfuehren (+ Stale-DLL-Check), qCC neu starten --
+   der Fix ist erst dann im installierten Plugin.
+1. **Zwei Seeds auf unterschiedlich rauen Regionen** (glatte Wand vs. Kante/Kruemmung),
+   Region Growing an, "Max. Normal Distance" auf Default "Auto": Kugeln zeigen sichtbar
+   unterschiedliche Farben; die Konsole nennt pro Fit eine Zeile
+   `rms=... ndt=... ratio=... (green<=..., red>=...) -> <farbe>`. FEHLSCHLAG: beide Kugeln
+   gleichfarbig trotz deutlich unterschiedlicher ratio-Werte in der Konsole, oder keine
+   Diagnosezeile.
+2. **Continuous Capture / Wachstum beobachten:** Seed auf grosser, leicht unebener Flaeche
+   setzen (so dass das Growing sichtbar Zeit braucht). ERWARTET: die Kugel aktualisiert
+   ihre Farbe SICHTBAR WAEHREND des Wachstums (H-A-Nachweis), nicht erst nach Abschluss.
+   FEHLSCHLAG: Farbe springt erst am Ende um.
+3. **Schwellen-Spinboxen aendern** (z. B. Green 0.6 -> 0.9: mehr Kugeln gruen; Red 0.85 ->
+   0.55: mehr Kugeln rot), dann "Update Fits". ERWARTET: Farben reagieren entsprechend;
+   Diagnosezeile zeigt die neuen Schwellen. FEHLSCHLAG: Farben ignorieren die Spinboxen.
+4. **Uniform-/Group-Modus-Regressionsschutz (T27/T28):** "Sphere color mode" auf "Uniform"
+   -> alle Kugeln sofort weiss, bleiben weiss auch waehrend weiterer Fits (kein
+   RMS-Farb-Aufblitzen trotz des neuen Sofort-Redraws -- `applyColorModeToSphere()`
+   entscheidet weiterhin pro Paint ueber den Modus); auf "Group" -> Gruppenfarben; zurueck
+   auf "Fit quality (RMS)" -> AKTUELLE RMS-Farben. FEHLSCHLAG: Aufblitzen fremder Farben
+   oder veraltete Farbe nach Rueckwechsel.
 
 ## T28 umgesetzt (2026-07-13, P12-Session): Seed-Verwaltung -- Gruppierung, Gruppenfarben, Selektions-Sync
 

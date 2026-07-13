@@ -279,6 +279,25 @@ da `ccOctree : public QObject, public CCCoreLib::DgmOctree`), ohne dass RegionGr
   Regel für künftige Hover-Features mit Pick-pro-Event: Zeit-Gate von Anfang an einplanen,
   nicht erst bei spürbarem Lag nachrüsten.
 
+### Redraw-Queue-Fakt (aus B34a, 2026-07-13)
+
+- `ccGLWindowInterface::redraw()` **malt nicht selbst**: es setzt nur Invalidation-Flags
+  (`deprecate3DLayer()` bei `only2D=false`) und ruft `requestUpdate()` --
+  `ccGLWindow::requestUpdate()` ist ein blosses `QOpenGLWidget::update()`
+  (`ccGLWindowInterface.cpp:903-923`, `ccGLWindow.cpp:123-129`), das ein
+  `QEvent::UpdateRequest` in die Event-Queue POSTET. Gemalt wird erst, wenn die Event-Loop
+  wieder die Kontrolle hat. Konsequenz: Aus einer **synchron im GUI-Thread laufenden
+  Schleife** heraus (z. B. `RegionGrower::grow()` samt RefitObserver-Callbacks) sind
+  beliebig viele `redraw()`-Aufrufe wirkungslos fuer die sichtbare Anzeige -- alle
+  Zwischenzustaende erscheinen erst nach Rueckkehr der Schleife auf einmal. (Hover-Pfade
+  sind davon nicht betroffen, weil dort jedes Maus-Event einzeln durch die Event-Loop
+  laeuft.) Abhilfe-Muster (B34a, `SeededPlanePlugin::flushRefitRepaint()`): gedrosseltes
+  `QApplication::processEvents(QEventLoop::ExcludeUserInputEvents)` direkt nach dem
+  `redraw()` -- Zeit-Gate (30-ms-Praezedenz wie T4b) gegen Repaint-Flut, boolescher
+  Re-Entranz-Guard eng um den `processEvents()`-Aufruf, weil `processEvents()` auch
+  Timer-/Queued-Signal-Events pumpt, die re-entrant in denselben Fit-Pfad zurueckrufen
+  koennen; `ExcludeUserInputEvents` haelt nur Maus/Tastatur draussen, nicht Timer.
+
 ### Dwell-Analyse-Fakten (aus T5, 2026-07-03)
 
 - `PlaneFitter::fitPlane()` berechnet die Kovarianz-Eigenwertzerlegung ohnehin schon für die

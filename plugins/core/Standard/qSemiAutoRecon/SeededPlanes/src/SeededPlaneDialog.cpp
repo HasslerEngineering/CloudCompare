@@ -1,6 +1,7 @@
 #include "../include/SeededPlaneDialog.h"
 
 #include "../include/FittedPlane.h"
+#include "../include/SeedColorMapping.h"
 #include "../include/SeedGroupPalette.h"
 #include "../include/SeedRegion.h"
 
@@ -187,17 +188,24 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 
 	// T26: thresholds are ratios of RMS to the (per-unit) effective Max. Normal Distance, not
 	// hard-coded absolute values -- so they stay meaningful across presets/scans with very
-	// different noise levels. Defaults per Johannes' 2026-07-10 revision: green <= 0.005x,
-	// red >= 0.02x (was 0.5x/1.0x) -- 4 decimals/finer step so both remain enterable/visible.
+	// different noise levels. B34a: the 2026-07-10 revision (green <= 0.005x, red >= 0.02x) was a
+	// pure spinbox range/precision cleanup (commit ecd3ba93) that never re-checked those factors
+	// against the SAME DAY's auto Max. Normal Distance formula (ndt = 2 * initial rms when "Max.
+	// Normal Distance" is left at its "Auto" default of 0, see fitSeedUnit()) -- for that default
+	// path, rms/ndt starts at ~0.5 and can only rise toward 1.0 as growth proceeds, so 0.005/0.02
+	// were unreachable in practice and every auto-NDT fit landed in the Red band regardless of
+	// actual surface quality (the reported B34a symptom). Revised defaults (0.6 / 0.85, see
+	// SeedColorMapping.h) bracket that real [0.5, 1.0] operating range into three visually
+	// distinguishable bands; still equally meaningful for a manually configured (non-auto) NDT.
 	m_rmsColorGreenFactorSpinBox->setDecimals(4);
 	m_rmsColorGreenFactorSpinBox->setRange(0.0001, 10.0);
-	m_rmsColorGreenFactorSpinBox->setValue(0.005);
+	m_rmsColorGreenFactorSpinBox->setValue(SeedColorMapping::kDefaultGreenFactor);
 	m_rmsColorGreenFactorSpinBox->setSingleStep(0.001);
 	m_rmsColorGreenFactorSpinBox->setToolTip(tr("Seed color marker is green while RMS / Max. Normal Distance stays at or below this factor."));
 
 	m_rmsColorRedFactorSpinBox->setDecimals(4);
 	m_rmsColorRedFactorSpinBox->setRange(0.0001, 10.0);
-	m_rmsColorRedFactorSpinBox->setValue(0.02);
+	m_rmsColorRedFactorSpinBox->setValue(SeedColorMapping::kDefaultRedFactor);
 	m_rmsColorRedFactorSpinBox->setSingleStep(0.001);
 	m_rmsColorRedFactorSpinBox->setToolTip(tr("Seed color marker is red once RMS / Max. Normal Distance reaches this factor "
 		"(yellow in between the green and red factor)."));

@@ -1,6 +1,7 @@
 #include "../include/SeededPlanePlugin.h"
 #include "../include/SeededPlaneDialog.h"
 #include "../include/DwellWarning.h"
+#include "../include/SeedColorMapping.h"
 
 #include <ccColorTypes.h>
 #include <ccGenericGLDisplay.h>
@@ -53,18 +54,36 @@ namespace
 	//! T26: green/yellow/red from RMS relative to the effective Max. Normal Distance (NDT) used
 	//! for this fit -- thresholds are the dialog's configurable factors, never hard-coded, so
 	//! they stay meaningful across presets/scans with different noise levels (spec point 1).
+	//! B34a: the actual banding decision now lives in the CC-/Qt-free SeedColorMapping::classify()
+	//! (unit-tested in SeededPlanePluginTests) -- this wrapper only adds the ccColor::Rgb mapping,
+	//! which needs Qt/CC types and therefore can't live in that header.
 	ccColor::Rgb rmsFeedbackColor(double rms, double ndt, double greenFactor, double redFactor)
 	{
-		const double ratio = rms / ndt;
-		if (ratio <= greenFactor)
+		switch (SeedColorMapping::classify(rms, ndt, greenFactor, redFactor))
 		{
+		case SeedColorMapping::Band::Green:
 			return ccColor::Rgb(0, 200, 0);
-		}
-		if (ratio < redFactor)
-		{
+		case SeedColorMapping::Band::Yellow:
 			return ccColor::Rgb(220, 200, 0);
+		case SeedColorMapping::Band::Red:
+		default:
+			return ccColor::Rgb(220, 0, 0);
 		}
-		return ccColor::Rgb(220, 0, 0);
+	}
+
+	//! B34a (H-C diagnosis aid): human-readable band name for the console diagnostic line below.
+	const char* bandName(SeedColorMapping::Band band)
+	{
+		switch (band)
+		{
+		case SeedColorMapping::Band::Green:
+			return "green";
+		case SeedColorMapping::Band::Yellow:
+			return "yellow";
+		case SeedColorMapping::Band::Red:
+		default:
+			return "red";
+		}
 	}
 
 	//! T28: SeedGroupPalette is deliberately CC-/Qt-free (AGENTS.md) and therefore returns plain
@@ -129,6 +148,7 @@ SeededPlanePlugin::SeededPlanePlugin(QObject* parent)
 	, m_planeResultsRoot(nullptr)
 	, m_keptResultsCount(0)
 	, m_seedRadiusPreview(nullptr)
+	, m_inRefitRepaint(false)
 	, m_dwellTimer(new QTimer(this))
 	, m_lastHoverPoint(0, 0, 0)
 	, m_pendingClick(false)
@@ -618,6 +638,40 @@ bool SeededPlanePlugin::ensureCloudOctree(ccPointCloud* cloud) const
 	return true;
 }
 
+void SeededPlanePlugin::flushRefitRepaint()
+{
+	// Re-entrancy guard (B34a/H-A): processEvents() below can pump ANY pending event, including
+	// one that calls back into runFitForAllSeedsImpl() (e.g. a queued dialog signal) while the
+	// CURRENT grow() call is still on the stack. If that nested call is itself mid-growth and
+	// hits this function again, skip straight through -- its color update already happened via
+	// setSeedColorMarker() before this call, so nothing is lost, it just isn't force-painted
+	// again until the outermost call (or the next real event-loop turn) does it.
+	if (m_inRefitRepaint)
+	{
+		return;
+	}
+
+	// Same throttle window as the hover-preview pick gate (kSeedPreviewMinIntervalMs) -- this
+	// isn't a per-mouse-move hot path, but there's no reason to invent a second magic number:
+	// refits inside grow() can fire every refitEveryNPoints points / every BFS ring, potentially
+	// many times per second on a fast growth pass, and forcing a full immediate repaint on every
+	// single one would reintroduce the kind of lag T4b already had to fix once for hover picks.
+	if (m_refitRepaintThrottle.isValid() && m_refitRepaintThrottle.elapsed() < kSeedPreviewMinIntervalMs)
+	{
+		return;
+	}
+	m_refitRepaintThrottle.start();
+
+	m_inRefitRepaint = true;
+	// ExcludeUserInputEvents: only pump the paint/update machinery, not mouse/keyboard input --
+	// grow() runs synchronously in response to a single user action (Fit/Update Fits/Undo), and
+	// must not start processing a NEW click/key press re-entrantly while it's still executing
+	// (AGENTS.md Regel 3: no grow() architecture change, this stays a plain synchronous call with
+	// a deliberately narrow event pump around it, not a step toward async/threaded growth).
+	QApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+	m_inRefitRepaint = false;
+}
+
 bool SeededPlanePlugin::pickAnchorPoint(int x, int y, unsigned& pickedPointIndex, CCVector3& pickedPoint) const
 {
 	if (!m_selectedCloud || !m_captureWindow || !m_dialog || !ensureCloudOctree(m_selectedCloud))
@@ -1096,6 +1150,12 @@ void SeededPlanePlugin::fitSeedUnit(const std::vector<SeedRegion*>& members,
 			{
 				m_seedVisualizationManager.setSeedColorMarker(m_selectedCloud, member->id, member->anchorPoint, markerRadius, color);
 			}
+
+			// B34a (H-A fix): grow() runs fully synchronously -- without forcing a paint here, the
+			// recoloring above only ever gets flushed once grow() returns (setSeedColorMarker()'s
+			// own redraw() merely POSTS a queued repaint, see flushRefitRepaint()'s doc comment).
+			// Throttled + re-entrancy-guarded, so this stays cheap even at a fast refit cadence.
+			flushRefitRepaint();
 		};
 
 		// Growth starts from the union of all member seeds' original points as one FIFO
@@ -1153,13 +1213,31 @@ void SeededPlanePlugin::fitSeedUnit(const std::vector<SeedRegion*>& members,
 	// color (spec point 2) -- only the position (each member's own anchor) differs per marker.
 	if (plane.valid && usedParameters.effectiveNormalDistance > 0.0 && m_selectedCloud && m_dialog)
 	{
-		const ccColor::Rgb color = rmsFeedbackColor(plane.rmsError, usedParameters.effectiveNormalDistance,
-			m_dialog->rmsColorGreenFactor(), m_dialog->rmsColorRedFactor());
+		const double greenFactor = m_dialog->rmsColorGreenFactor();
+		const double redFactor = m_dialog->rmsColorRedFactor();
+		const ccColor::Rgb color = rmsFeedbackColor(plane.rmsError, usedParameters.effectiveNormalDistance, greenFactor, redFactor);
 		const double markerRadius = std::max(m_dialog->seedRadius() * kSeedColorMarkerRadiusFactor, 1.0e-6);
 		for (SeedRegion* member : members)
 		{
 			m_seedVisualizationManager.setSeedColorMarker(m_selectedCloud, member->id, member->anchorPoint, markerRadius, color);
 		}
+
+		// B34a (H-C diagnosis aid): one line per completed fit (NOT per intermediate refit tick --
+		// the RefitObserver above can fire many times per grow() call, which would flood the
+		// console) naming the exact numbers that decided the final color, so a user re-testing
+		// this can see WHY a sphere ended up green/yellow/red instead of just observing the color.
+		// Console (ccLog::Print), not a trace channel: this fires only once per user-triggered fit
+		// action (Fit/Update Fits/Refit All), same rate as the existing region-growing summary line
+		// a few lines above in this function -- not hot enough to need gating behind a trace flag.
+		ccLog::Print(QString("[SeededPlanePlugin] %1 %2: rms=%3 ndt=%4 ratio=%5 (green<=%6, red>=%7) -> %8")
+			.arg(groupId > 0 ? tr("Group") : tr("Seed"))
+			.arg(groupId > 0 ? groupId : primary.id)
+			.arg(plane.rmsError, 0, 'f', 6)
+			.arg(usedParameters.effectiveNormalDistance, 0, 'f', 6)
+			.arg(plane.rmsError / usedParameters.effectiveNormalDistance, 0, 'f', 4)
+			.arg(greenFactor, 0, 'f', 4)
+			.arg(redFactor, 0, 'f', 4)
+			.arg(bandName(SeedColorMapping::classify(plane.rmsError, usedParameters.effectiveNormalDistance, greenFactor, redFactor))));
 	}
 
 	if (m_selectedCloud)
@@ -1755,6 +1833,11 @@ void SeededPlanePlugin::restoreVisualsFromSeedState()
 				{
 					m_seedVisualizationManager.setSeedColorMarker(m_selectedCloud, member->id, member->anchorPoint, markerRadius, color);
 				}
+
+				// B34a (H-A fix): same throttled immediate-repaint flush as fitSeedUnit()'s
+				// recolorMembers() -- see flushRefitRepaint()'s doc comment for why setSeedColorMarker()'s
+				// own redraw() alone isn't enough while grow() is still executing synchronously.
+				flushRefitRepaint();
 			};
 
 			ccOctree::Shared octree = m_selectedCloud->getOctree();
@@ -1779,13 +1862,26 @@ void SeededPlanePlugin::restoreVisualsFromSeedState()
 		// relying on fitSeedUnit() having run.
 		if (plane.valid && primary.fitParameters.effectiveNormalDistance > 0.0 && m_selectedCloud && m_dialog)
 		{
-			const ccColor::Rgb color = rmsFeedbackColor(plane.rmsError, primary.fitParameters.effectiveNormalDistance,
-				m_dialog->rmsColorGreenFactor(), m_dialog->rmsColorRedFactor());
+			const double greenFactor = m_dialog->rmsColorGreenFactor();
+			const double redFactor = m_dialog->rmsColorRedFactor();
+			const ccColor::Rgb color = rmsFeedbackColor(plane.rmsError, primary.fitParameters.effectiveNormalDistance, greenFactor, redFactor);
 			const double markerRadius = std::max(m_dialog->seedRadius() * kSeedColorMarkerRadiusFactor, 1.0e-6);
 			for (SeedRegion* member : members)
 			{
 				m_seedVisualizationManager.setSeedColorMarker(m_selectedCloud, member->id, member->anchorPoint, markerRadius, color);
 			}
+
+			// B34a (H-C diagnosis aid): same one-line-per-completed-fit console diagnostic as
+			// fitSeedUnit() -- this is a separate code path (undo rebuild), so it needs its own line.
+			ccLog::Print(QString("[SeededPlanePlugin] %1 %2 (undo restore): rms=%3 ndt=%4 ratio=%5 (green<=%6, red>=%7) -> %8")
+				.arg(primary.groupId > 0 ? tr("Group") : tr("Seed"))
+				.arg(primary.groupId > 0 ? primary.groupId : primary.id)
+				.arg(plane.rmsError, 0, 'f', 6)
+				.arg(primary.fitParameters.effectiveNormalDistance, 0, 'f', 6)
+				.arg(plane.rmsError / primary.fitParameters.effectiveNormalDistance, 0, 'f', 4)
+				.arg(greenFactor, 0, 'f', 4)
+				.arg(redFactor, 0, 'f', 4)
+				.arg(bandName(SeedColorMapping::classify(plane.rmsError, primary.fitParameters.effectiveNormalDistance, greenFactor, redFactor))));
 		}
 
 		m_fittedPlanes.push_back(plane);

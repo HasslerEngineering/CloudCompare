@@ -56,11 +56,13 @@ public:
 	//! T25: 0 disables the seed-offset rollback check (only consulted when
 	//! regionGrowingAdaptiveRefit() is true).
 	double regionGrowingMaxSeedOffset() const;
-	//! T26: RMS/NDT ratio at or below which a seed's color marker is green (default 0.005,
-	//! revised 2026-07-10 -- was 0.5).
+	//! T26: RMS/NDT ratio at or below which a seed's color marker is green (default 0.6, see
+	//! SeedColorMapping.h's kDefaultGreenFactor doc comment for the B34a auto-NDT rationale;
+	//! was 0.005 2026-07-10 to 2026-07-13, was 0.5 before that).
 	double rmsColorGreenFactor() const;
-	//! T26: RMS/NDT ratio at or above which a seed's color marker is red (default 0.02, revised
-	//! 2026-07-10 -- was 1.0). Ratios strictly between the green and red factor are yellow.
+	//! T26: RMS/NDT ratio at or above which a seed's color marker is red (default 0.85, see
+	//! SeedColorMapping.h's kDefaultRedFactor doc comment; was 0.02 2026-07-10 to 2026-07-13, was
+	//! 1.0 before that). Ratios strictly between the green and red factor are yellow.
 	double rmsColorRedFactor() const;
 	//! T27: current sphere color mode selection (default RmsQuality).
 	SeedSphereColorMode sphereColorMode() const;

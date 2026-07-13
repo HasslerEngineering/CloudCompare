@@ -95,6 +95,13 @@ private:
 	void stopDwellTimer();
 	void performDwellAnalysis();
 	bool ensureCloudOctree(ccPointCloud* cloud) const;
+	//! B34a (H-A fix): throttled immediate flush of any pending GL repaint, called from the
+	//! RegionGrower::RefitObserver callbacks right after a color-marker update so the recolored
+	//! sphere is actually visible DURING synchronous growth, not only once grow() returns (see the
+	//! m_refitRepaintThrottle/m_inRefitRepaint doc comments in the header). No-op while a flush is
+	//! already in progress further up the call stack (re-entrancy guard) or while the throttle
+	//! window hasn't elapsed yet.
+	void flushRefitRepaint();
 	bool pickAnchorPoint(int x, int y, unsigned& pickedPointIndex, CCVector3& pickedPoint) const;
 	std::vector<CCVector3> captureSeedFromAnchorPoint(ccPointCloud* cloud, const CCVector3& pickedPoint, double seedRadius, std::vector<unsigned>& pointIndices) const;
 	void runFitForAllSeeds();
@@ -199,6 +206,28 @@ private:
 	int m_keptResultsCount;
 	ccSphere* m_seedRadiusPreview;
 	QElapsedTimer m_seedPreviewThrottle;
+	//! B34a (H-A fix): grow() runs fully synchronously on the GUI thread (AGENTS.md Regel 3 --
+	//! no threading), so setSeedColorMarker()'s own redraw(false) only ever POSTS a queued
+	//! QEvent::UpdateRequest; nothing paints it until the event loop regains control, i.e. not
+	//! until grow()/fitSeedUnit()/restoreVisualsFromSeedState() has already returned. The
+	//! RefitObserver callbacks (fitSeedUnit(), restoreVisualsFromSeedState()) therefore follow
+	//! each color-marker update with a throttled immediate
+	//! QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents) so the queued repaint
+	//! is actually flushed while growth is still in progress. m_refitRepaintThrottle gates this
+	//! the same way m_seedPreviewThrottle gates hover picks (same kSeedPreviewMinIntervalMs
+	//! constant is reused: this is not a hot per-mouse-move path, but there is no reason for a
+	//! second magic number either).
+	QElapsedTimer m_refitRepaintThrottle;
+	//! B34a: re-entrancy guard for the processEvents() call above. processEvents() can pump ANY
+	//! pending event, including e.g. a re-triggered dialog signal that would call back into
+	//! runFitForAllSeedsImpl()/fitSeedUnit() (which itself calls grow() with a NEW RefitObserver)
+	//! while the outer grow() call is still on the stack. Guarding with a simple bool (checked
+	//! and set immediately around the processEvents() call, not around the whole fit) keeps a
+	//! nested refit repaint from recursing into ANOTHER processEvents() call -- the nested call
+	//! simply skips its own immediate repaint, its color update is still applied via
+	//! setSeedColorMarker() and gets painted whenever the OUTERMOST processEvents()/next real
+	//! event-loop turn runs.
+	bool m_inRefitRepaint;
 	QTimer* m_dwellTimer;
 	QPointer<QWidget> m_escapeFilterWidget;
 	CCVector3 m_lastHoverPoint;

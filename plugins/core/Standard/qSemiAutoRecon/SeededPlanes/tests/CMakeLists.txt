@@ -14,6 +14,7 @@ add_executable( ${PROJECT_NAME}
 	${CMAKE_CURRENT_LIST_DIR}/test_dwell_warning.cpp
 	${CMAKE_CURRENT_LIST_DIR}/test_region_grower.cpp
 	${CMAKE_CURRENT_LIST_DIR}/test_seed_group_palette.cpp
+	${CMAKE_CURRENT_LIST_DIR}/test_seed_color_mapping.cpp
 )
 
 target_link_libraries( ${PROJECT_NAME} PRIVATE CCCoreLib )
