@@ -298,6 +298,19 @@ da `ccOctree : public QObject, public CCCoreLib::DgmOctree`), ohne dass RegionGr
 - "Kein Wachstum mehr" als Abbruchkriterium braucht keinen Sonderfall: Eine FIFO-Front, die
   leerläuft (kein Kandidat mehr innerhalb der Distanzschwelle), beendet die
   `while`-Schleife ganz natürlich.
+- **(B34, 2026-07-13)** `RegionGrower::grow()` lief bis einschließlich T25 vollständig
+  synchron durch und gab nur das FINALE `RegionGrowingResult`/`FittedPlane` zurück — auch
+  wenn intern (Punkt-Kadenz `refitEveryNPoints`, T25-Ring-Kadenz) mehrfach neu gefittet
+  wurde, konnte kein Aufrufer eine Zwischen-RMS beobachten, solange `grow()` nicht
+  zurückkehrte. B34 hat dafür `RegionGrower::RefitObserver` ergänzt (`std::function<void(const
+  FittedPlane&)>`, optionaler letzter Parameter von `grow()`, Default `{}` → quellkompatibel
+  zu allen bestehenden Aufrufstellen), aufgerufen an JEDEM internen Refit-Punkt (Punkt-Kadenz
+  `RegionGrower.cpp:277-297`; Ring-Kadenz inkl. Rollback-Fall `RegionGrower.cpp:305-357` — der
+  Rollback ruft den Observer mit der unveränderten, weiterhin gültigen `currentPlane` auf, da
+  aus Aufrufersicht auch eine bestätigte Rücknahme "die RMS wurde gerade neu betrachtet"
+  bedeutet). Bleibt CC-/Qt-frei (reiner `std::function`, keine Qt-Signale) — Aufrufer mit
+  Qt-seitigen Nebenwirkungen (z. B. Kugel neu einfärben) fangen das in der Callback-Closure
+  selbst ab, `RegionGrower` selbst bleibt ahnungslos darüber.
 
 ### Metadata-Fakten (aus T15, 2026-07-03)
 

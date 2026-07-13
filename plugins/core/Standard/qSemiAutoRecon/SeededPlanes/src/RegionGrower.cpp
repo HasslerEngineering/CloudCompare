@@ -128,7 +128,8 @@ RegionGrowingResult RegionGrower::grow(CCCoreLib::DgmOctree*         octree,
                                         int                           seedId,
                                         const std::vector<unsigned>& seedPointIndices,
                                         const RegionGrowingParams&    params,
-                                        const std::vector<CCVector3>& seedAnchorPoints) const
+                                        const std::vector<CCVector3>& seedAnchorPoints,
+                                        const RefitObserver&          onRefit) const
 {
 	RegionGrowingResult result;
 
@@ -286,6 +287,12 @@ RegionGrowingResult RegionGrower::grow(CCCoreLib::DgmOctree*         octree,
 					{
 						areaLimitReached = true;
 					}
+					// B34: the RMS just changed -- let the caller react immediately (e.g. recolor
+					// the live-feedback sphere) instead of only seeing the final post-grow() RMS.
+					if (onRefit)
+					{
+						onRefit(currentPlane);
+					}
 				}
 				pointsSinceRefit = 0;
 			}
@@ -326,6 +333,14 @@ RegionGrowingResult RegionGrower::grow(CCCoreLib::DgmOctree*         octree,
 					// points already accepted into this ring stay (they were accepted against
 					// that stable plane, before this rejected refit), but no further rings run.
 					stopGrowth = true;
+					// B34: the rollback confirms/re-affirms currentPlane's RMS as the region's
+					// current state (the caller-visible plane didn't change, but this ring's
+					// growth did) -- still worth a color refresh, spec point "Adaptive-Refit-
+					// Rollback".
+					if (onRefit)
+					{
+						onRefit(currentPlane);
+					}
 				}
 				else
 				{
@@ -334,6 +349,10 @@ RegionGrowingResult RegionGrower::grow(CCCoreLib::DgmOctree*         octree,
 					if (params.maxArea > 0.0 && bbox.area() > params.maxArea)
 					{
 						areaLimitReached = true;
+					}
+					if (onRefit)
+					{
+						onRefit(currentPlane);
 					}
 				}
 			}

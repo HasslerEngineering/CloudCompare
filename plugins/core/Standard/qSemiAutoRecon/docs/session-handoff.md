@@ -17,13 +17,22 @@ damit erledigt.
 
 **Neue Befunde/Tasks (Prompts folgen der Nummerierung in `docs/prompts/README.md`):**
 
-- **B34 (Befund):** Die Seed-Kugel behaelt beim Seed Capturing ihre Farbe unabhaengig vom
-  RMS-Wert -- die T26-RMS-Faerbung aktualisiert waehrend der Capture-/Refit-Kadenz nicht.
-  Verdacht (unverifiziert): T27-Regression -- `SeedVisualizationManager` cached seit T27
-  die RMS-Farbe je Seed (`m_lastRmsColorBySeed`) und wendet Farben ueber
-  `applyColorModeToSphere()` an; moeglicherweise wird der Cache im Refit-Pfad waehrend
-  aktiver Capture nicht aktualisiert/angewendet. Alternativ war das Verhalten schon vor
-  T27 so (T26-Luecke) -- gegen Commit c5d47623^ pruefen. -> Prompt P13.
+- **B34 (behoben, s. Abschnitt weiter unten):** Die Seed-Kugel behielt beim Seed Capturing
+  ihre Farbe unabhaengig vom RMS-Wert -- die T26-RMS-Faerbung aktualisierte waehrend der
+  Capture-/Refit-Kadenz nicht. Befund: **H2 bestaetigt** (Vor-T27-Luecke, keine
+  T27-Regression) -- `RegionGrower::grow()` lief seit T9/T25 vollstaendig synchron durch
+  (inkl. interner Refit-Kadenz und T25-Ring-Kadenz) und gab nur das FINALE `FittedPlane`
+  zurueck; T26 hookte `setSeedColorMarker()` ausschliesslich NACH dem `grow()`-Aufruf in
+  `fitSeedUnit()`/`restoreVisualsFromSeedState()` -- das war schon vor T27 so, T27 hat an
+  diesen beiden Aufrufstellen nichts geaendert (nur WIE `setSeedColorMarker()` intern
+  faerbt, siehe `git show c5d47623`). Fix: neuer optionaler `RegionGrower::RefitObserver`-
+  Callback (`RegionGrower.h:81-89`), aufgerufen bei jedem internen Refit (Punkt-Kadenz
+  `RegionGrower.cpp:277-297`, Ring-Kadenz inkl. Rollback `RegionGrower.cpp:305-357`);
+  `SeededPlanePlugin::fitSeedUnit()` (`SeededPlanePlugin.cpp:1056-1084`) und
+  `restoreVisualsFromSeedState()` (`SeededPlanePlugin.cpp:1546-1567`) uebergeben je eine
+  Closure (`recolorMembers`), die bei jedem Aufruf `setSeedColorMarker()` (Cache-Update +
+  Neufaerbung) erneut ausfuehrt. Details/Pruefliste s. Abschnitt "B34 (2026-07-13,
+  erledigt)" weiter unten. -> Prompt P13.
 - **U1 (neuer Task, Fenster-UX, Nutzeranforderung 2026-07-13):** (a) Das Pluginfenster
   soll NICHT groessenveraenderbar sein (fix); die Tabellen, die heute die Vergroesserung
   noetig machen, sollen BEI BEDARF in einem eigenen kleinen Fenster oeffnen. (b) Das
@@ -39,6 +48,129 @@ damit erledigt.
   z. B. `RelationEngine.h:34-36` + `PlaneRelationsDialog::relationParams()`) -- entweder
   fuehrt S1 einen kleinen JSON-Config-Mechanismus neu ein (dann fuer ALLE Grenzwerte
   konsistent andenken) oder Johannes meinte ein anderes Werkzeug.
+
+## B34 (2026-07-13, erledigt): Seed-Kugel-RMS-Farbe aktualisiert jetzt bei jedem Refit
+
+**Hypothesenpruefung (P13):** H1 (T27-Cache-Regression) vs. H2 (Vor-T27-Luecke), NICHT
+ausgecheckt, nur per `git show`/`git log` verifiziert.
+
+- `git show c5d47623` (T27) zeigt: der Commit fuegte nur `SeedSphereColorMode`,
+  `setColorMode()`/`applyColorModeToSphere()` und den RMS-Farb-Cache
+  `m_lastRmsColorBySeed` hinzu. Die einzige inhaltliche Aenderung in
+  `setSeedColorMarker()` (`SeedVisualizationManager.cpp:85-120`) war das Ersetzen von
+  `sphere->setTempColor(color, true)` durch `applyColorModeToSphere(sphere, color)` --
+  **die Aufrufkette/Aufrufhaeufigkeit von `setSeedColorMarker()` selbst blieb
+  unveraendert** (kein Diff in `SeededPlanePlugin.cpp` an den beiden Aufrufstellen, nur
+  eine neue Signal/Slot-Verdrahtung `sphereColorModeChanged -> setSphereColorMode` fuer
+  den neuen Modus-Umschalter).
+- Die tatsaechliche Aufrufkette (unveraendert seit T26, Commit `18f95322`, Nachweis per
+  Commit-Message "Hooks in fitSeedUnit() UND restoreVisualsFromSeedState()"): T26 hookt
+  ausschliesslich diese zwei Stellen, JEWEILS NACH dem kompletten `RegionGrower::grow()`-
+  Aufruf:
+  - `SeededPlanePlugin::fitSeedUnit()` (Fit / "Update Fits" / "Refit All", ueber
+    `runFitForAllSeedsImpl()`) -- Farb-Update-Block vor dem Fix bei
+    `SeededPlanePlugin.cpp:1109-1118` (alte Zeilennummern vor dieser Session).
+  - `SeededPlanePlugin::restoreVisualsFromSeedState()` (Undo-Rebuild-Pfad) -- Farb-Update-
+    Block vor dem Fix bei `SeededPlanePlugin.cpp:1541-1550` (alte Zeilennummern).
+  - `RegionGrower::grow()` (`RegionGrower.cpp`) selbst lief seit T9 (Punkt-Kadenz
+    `refitEveryNPoints`) bzw. T25 (Ring-Kadenz/Adaptive Refit) vollstaendig SYNCHRON und
+    OHNE jede Rueckmeldung waehrend des Laufs -- nur `RegionGrowingResult` (das FINALE
+    `FittedPlane`) floss zurueck. Innerhalb einer einzigen `grow()`-Ausfuehrung konnten
+    dutzende interne Refits stattfinden (Punkt-Kadenz alle `refitEveryNPoints` Punkte,
+    Ring-Kadenz pro BFS-Generation), aber KEINER davon konnte die Kugel einfaerben, weil
+    kein Aufrufer bis zum Return von `grow()` ueberhaupt eine Zwischen-RMS sehen konnte.
+  - Der Dwell-/Hover-Pfad (`performDwellAnalysis()`, `SeededPlanePlugin.cpp:688-713`) ruft
+    `setSeedColorMarker()` korrekt NIE auf (nur `showDwellAnalysis()`-UI-Text) -- die
+    Anforderung "kein Farb-Update im Hover-Pfad" war schon vor dieser Session erfuellt und
+    ist es weiterhin.
+- **Befund: H2 bestaetigt, H1 widerlegt.** Die Luecke ("Kugel faerbt sich nur einmal pro
+  Fit-Aktion, nie waehrend/zwischen den internen Refits einer einzigen Wachstumsphase")
+  existierte bereits seit T26 (2026-07-10) und wurde durch T27 (2026-07-13, Farbmodus-
+  Umschalter) weder eingefuehrt noch veraendert -- T27 aenderte ausschliesslich WIE
+  `setSeedColorMarker()` intern faerbt (Cache + Modus-Switch), nicht WANN es aufgerufen
+  wird. Einordnung: T26-Vervollstaendigung, keine Regression.
+
+**Fix (Minimalaenderung gemaess P13, kein Geometrie-Neuaufbau, `setTempColor()` bleibt der
+einzige Farbmechanismus):**
+
+- `RegionGrower::RefitObserver` (neuer `std::function<void(const FittedPlane&)>`-Typalias,
+  `RegionGrower.h:81-89`) als optionaler letzter Parameter von `grow()` (Default `{}`,
+  daher quellkompatibel zu allen elf bestehenden Aufrufstellen in
+  `test_region_grower.cpp`). `RegionGrower` bleibt CC-/Qt-frei (AGENTS.md-Architekturregel)
+  -- der Observer ist ein reiner `std::function`, keine Qt-Signale.
+- Aufruf des Observers an ALLEN internen Refit-Punkten in `RegionGrower.cpp`:
+  - Punkt-Kadenz (`refitEveryNPoints`, nicht-adaptiv): `RegionGrower.cpp:277-297`
+    (`onRefit(currentPlane)` direkt nach dem erfolgreichen Refit).
+  - Ring-Kadenz (T25 Adaptive Refit), sowohl bei akzeptiertem Ring-Refit als auch beim
+    Seed-Offset-Rollback (die zurueckgerollte, weiterhin gueltige `currentPlane` wird
+    durchgereicht): `RegionGrower.cpp:305-357`.
+- `SeededPlanePlugin::fitSeedUnit()` (`SeededPlanePlugin.cpp:1056-1084`) baut vor dem
+  `grow()`-Aufruf eine Closure `recolorMembers`, die bei jedem Callback-Aufruf exakt denselben
+  Code wie der bisherige Post-`grow()`-Block ausfuehrt: `rmsFeedbackColor()` aus der
+  uebergebenen Zwischen-`FittedPlane` + der bereits vor `grow()` feststehenden effektiven
+  Max. Normal Distance berechnen, dann `setSeedVisualizationManager.setSeedColorMarker()`
+  fuer jedes Gruppenmitglied aufrufen (Cache-Update UND Neufaerbung in einem Aufruf, da
+  `setSeedColorMarker()` das intern schon so macht, s. `SeedVisualizationManager.cpp:92-95`
+  + `112`). `grow()` wird mit dieser Closure als sechstem Argument aufgerufen
+  (`SeededPlanePlugin.cpp:1084`).
+- `SeededPlanePlugin::restoreVisualsFromSeedState()` (`SeededPlanePlugin.cpp:1546-1567`,
+  Undo-Rebuild-Pfad) erhaelt denselben Callback-Aufbau (eigene `recolorMembers`-Closure,
+  da eigener `grow()`-Aufruf/eigener Parametersatz).
+- Uniform-Modus unveraendert: `setSeedColorMarker()` cached die RMS-Farbe IMMER (Zeile
+  `SeedVisualizationManager.cpp:95`, modusunabhaengig) und faerbt die Kugel nur dann
+  tatsaechlich mit dieser Farbe ein, wenn `applyColorModeToSphere()` im `RmsQuality`-Zweig
+  ist (`SeedVisualizationManager.cpp:236-239`) -- im `Uniform`-Zweig bleibt die Kugel
+  weiss (`SeedVisualizationManager.cpp:231-235`), der Cache wird aber trotzdem
+  aktualisiert. Ein Rueckwechsel auf RMS zeigt daher die AKTUELLE Farbe (T27-Pruefpunkt 3
+  bleibt erfuellt), auch wenn waehrend Uniform mehrfach nachgefaerbt wurde.
+- Performance: der Callback feuert ausschliesslich an echten Refit-Kadenz-Punkten
+  INNERHALB eines Fit-/Refit-/Undo-Laufs (typisch alle `refitEveryNPoints` Punkte bzw. pro
+  BFS-Ring) -- niemals pro Hover-/Mausbewegungs-Event (der Dwell-/Hover-Pfad ruft `grow()`
+  gar nicht auf).
+
+**Neue Unit-Tests** (`test_region_grower.cpp`, CC-/Qt-frei testbar, wie von P13
+vorgeschlagen):
+- `RegionGrower_RefitObserver_FiresOnPointCountCadence` -- Observer feuert bei der
+  Punkt-Kadenz mind. einmal, jede beobachtete Zwischen-`FittedPlane` ist gueltig.
+- `RegionGrower_RefitObserver_FiresOnAdaptiveRefitRingCadenceIncludingRollback` --
+  Observer feuert bei der Ring-Kadenz (Basis: Test 9s Bent-Strip-Szenario mit demselben
+  engen `maxSeedOffset`, das dort bereits einen Rollback ausloest), auch im
+  Rollback-Fall bleibt die beobachtete Ebene gueltig.
+
+**Build/Test/Install (2026-07-13):** `cmake --build ... --parallel` gruen (keine
+Fehler/Warnungen aus dem geaenderten Code). `SeededPlanePluginTests.exe`: **14/14**
+(12 bestehende + 2 neue). `qPlaneRelationsTests.exe`: 68/68. `EvaluationEngineTests.exe`:
+8/8. `cmake --install` erfolgreich. Stale-DLL-Check: nur
+`CloudCompare-install/CloudCompare/plugins/qSemiAutoRecon.dll` vorhanden (frisch
+installiert), keine `SeededPlanePlugin.dll`/`qPlaneRelations.dll` im Install-Verzeichnis.
+
+### Manuelle Pruefung (B34)
+
+1. **Continuous Capture auf unebener Region:** Seed Capturing starten, Region Growing
+   aktivieren, Seed auf einer leicht unebenen/rauschbehafteten Flaeche setzen und "Update
+   Fits" bzw. den automatischen Wachstumslauf beobachten. ERWARTET: Die Kugelfarbe wechselt
+   sichtbar zwischen gruen/gelb/rot, waehrend die Region waechst/neu gefittet wird (nicht
+   erst nach Abschluss). FEHLSCHLAG waere: Kugel bleibt die gesamte Zeit in einer einzigen
+   Farbe, obwohl sich der RMS sichtbar aendern muesste (z. B. bei wachsender Ausdehnung
+   ueber eine leicht gekruemmte Flaeche).
+2. **"Update Fits" nach Parameteraenderung:** Mehrere Seeds/Gruppen anlegen, Region-Growing-
+   Parameter aendern (z. B. Max Normal Distance), "Update Fits" klicken. ERWARTET: Alle
+   betroffenen Kugeln aktualisieren ihre Farbe passend zum neuen RMS. FEHLSCHLAG waere:
+   eine oder mehrere Kugeln behalten die alte Farbe trotz geaendertem Fit-Ergebnis.
+3. **T27-Regression ausschliessen:** Waehrend aktiver Capture/Refit-Kadenz auf "Sphere
+   color mode" -> "Uniform" umschalten. ERWARTET: alle Kugeln sofort einheitlich weiss,
+   bleiben WEISS auch waehrend weiterer Capture-/Refit-Aktionen (kein Aufblitzen der
+   RMS-Farbe zwischendurch). Danach zurueck auf "Fit quality (RMS)": Kugeln zeigen sofort
+   die AKTUELLE (nicht eine veraltete) RMS-Farbe. FEHLSCHLAG waere: Kugeln faerben sich
+   waehrend Uniform kurzzeitig doch in RMS-Farben ein, oder der Rueckwechsel zeigt eine
+   veraltete Farbe.
+4. **Kein spuerbarer Lag beim Capturing auf grosser Wolke:** Auf einer grossen/dichten
+   Punktwolke (mehrere 100k Punkte) einen Seed mit aktivem Region Growing setzen und
+   waehrend des Hover-Vorschau-Pfads (Maus bewegen, BEVOR geklickt wird) die
+   Fluessigkeit der Kugel-/Radius-Vorschau pruefen. ERWARTET: keine zusaetzliche
+   Traegheit gegenueber dem Vor-Fix-Verhalten (der Farb-Callback haengt ausschliesslich
+   an `grow()`-Aufrufen aus Fit/Refit/Undo, niemals am Hover-/Dwell-Pfad). FEHLSCHLAG waere:
+   spuerbarer neuer Lag beim reinen Mausbewegen waehrend Capture.
 
 ## Vorheriger Stand (2026-07-12, kombinierte manuelle Abnahme + Roadmap-Planung)
 

@@ -1053,11 +1053,35 @@ void SeededPlanePlugin::fitSeedUnit(const std::vector<SeedRegion*>& members,
 			anchorPoints.push_back(member->anchorPoint);
 		}
 
+		// B34: recolors every member's live-feedback sphere immediately on each intermediate
+		// refit performed INSIDE grow() (point-count cadence, T25 ring cadence, and adaptive-
+		// refit rollback) -- previously the sphere only ever saw the FINAL post-grow() RMS, since
+		// grow() ran to completion before any color code observed a single intermediate result
+		// (P13/B34 root cause: a pre-existing T26 gap, not a T27 regression -- T27 only changed
+		// HOW setSeedColorMarker() colors, never WHEN it's called). Cheap: fires only at actual
+		// refit cadence points inside a real fit/refit action, never per hover/mouse-move event.
+		const double ndtForColor = (params.maxNormalDistance > 0.0) ? params.maxNormalDistance : 0.0;
+		auto recolorMembers = [this, &members, ndtForColor](const FittedPlane& intermediatePlane)
+		{
+			if (!intermediatePlane.valid || ndtForColor <= 0.0 || !m_selectedCloud || !m_dialog)
+			{
+				return;
+			}
+
+			const ccColor::Rgb color = rmsFeedbackColor(intermediatePlane.rmsError, ndtForColor,
+				m_dialog->rmsColorGreenFactor(), m_dialog->rmsColorRedFactor());
+			const double markerRadius = std::max(m_dialog->seedRadius() * kSeedColorMarkerRadiusFactor, 1.0e-6);
+			for (SeedRegion* member : members)
+			{
+				m_seedVisualizationManager.setSeedColorMarker(m_selectedCloud, member->id, member->anchorPoint, markerRadius, color);
+			}
+		};
+
 		// Growth starts from the union of all member seeds' original points as one FIFO
 		// frontier -- RegionGrower already de-duplicates via its 'included' set, so this
 		// naturally implements "grow from every seed of the group, union the regions" (T24).
 		ccOctree::Shared octree = m_selectedCloud->getOctree();
-		RegionGrowingResult grown = m_regionGrower.grow(octree.data(), primary.id, unionIndices, params, anchorPoints);
+		RegionGrowingResult grown = m_regionGrower.grow(octree.data(), primary.id, unionIndices, params, anchorPoints, recolorMembers);
 		growingParametersApplied = true;
 
 		if (grown.finalFit.valid && grown.points.size() > unionPoints.size())
@@ -1518,8 +1542,29 @@ void SeededPlanePlugin::restoreVisualsFromSeedState()
 			{
 				anchorPoints.push_back(member->anchorPoint);
 			}
+
+			// B34: same intermediate-refit recoloring as fitSeedUnit() (see the comment there for
+			// the root-cause explanation) -- this is a separate grow() call site (undo rebuild
+			// path), so it needs its own callback rather than relying on fitSeedUnit() having run.
+			const double ndtForColor = (params.maxNormalDistance > 0.0) ? params.maxNormalDistance : 0.0;
+			auto recolorMembers = [this, &members, ndtForColor](const FittedPlane& intermediatePlane)
+			{
+				if (!intermediatePlane.valid || ndtForColor <= 0.0 || !m_selectedCloud || !m_dialog)
+				{
+					return;
+				}
+
+				const ccColor::Rgb color = rmsFeedbackColor(intermediatePlane.rmsError, ndtForColor,
+					m_dialog->rmsColorGreenFactor(), m_dialog->rmsColorRedFactor());
+				const double markerRadius = std::max(m_dialog->seedRadius() * kSeedColorMarkerRadiusFactor, 1.0e-6);
+				for (SeedRegion* member : members)
+				{
+					m_seedVisualizationManager.setSeedColorMarker(m_selectedCloud, member->id, member->anchorPoint, markerRadius, color);
+				}
+			};
+
 			ccOctree::Shared octree = m_selectedCloud->getOctree();
-			RegionGrowingResult grown = m_regionGrower.grow(octree.data(), primary.id, unionIndices, params, anchorPoints);
+			RegionGrowingResult grown = m_regionGrower.grow(octree.data(), primary.id, unionIndices, params, anchorPoints, recolorMembers);
 			if (grown.finalFit.valid && grown.points.size() > unionPoints.size())
 			{
 				unionPoints = std::move(grown.points);
