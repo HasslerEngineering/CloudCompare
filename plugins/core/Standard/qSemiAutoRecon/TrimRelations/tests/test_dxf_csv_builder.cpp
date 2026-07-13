@@ -70,3 +70,61 @@ TEST_CASE(DxfCsvBuilder_PointCountMatchesBoundarySize)
 	CHECK(csv.find(",4,0,0,5,1,0,5,1,1,5,0,1,5") != std::string::npos,
 	      "PointCount=4 followed by the four boundary points (global coords, winding order preserved)");
 }
+
+// R16 (Bohrungsmarker): buildHoleCsv() -- the HOLES-layer DXF export's CSV companion.
+
+TEST_CASE(DxfCsvBuilder_HoleCsv_HeaderRow_PresentAndFirst)
+{
+	const std::string csv = DxfCsvBuilder::buildHoleCsv({});
+	CHECK(csv.rfind("Name,FacetName,FacetUniqueID,CenterX,CenterY,CenterZ,Diameter,NormalX,NormalY,NormalZ", 0) == 0,
+	      "hole CSV must start with the documented header row even for an empty hole list");
+}
+
+TEST_CASE(DxfCsvBuilder_HoleCsv_EmptyList_HeaderOnly)
+{
+	const std::string csv = DxfCsvBuilder::buildHoleCsv({});
+	CHECK(std::count(csv.begin(), csv.end(), '\n') == 1, "empty input must produce exactly one line (the header)");
+}
+
+TEST_CASE(DxfCsvBuilder_HoleCsv_RowContainsAllFields)
+{
+	DxfCsvBuilder::ExportHole hole;
+	hole.name = "Hole 01";
+	hole.facetName = "Wall A, (trimmed)"; // comma-containing name -- CSV-quoting stress case
+	hole.facetUniqueId = 42;
+	hole.center = CCVector3d(1.5, 2.5, 3.5);
+	hole.diameter = 0.1; // 100 mm default, expressed in meters
+	hole.normal = CCVector3d(0, 0, 1);
+
+	const std::string csv = DxfCsvBuilder::buildHoleCsv({ hole });
+	CHECK(csv.find("\"Hole 01\"") != std::string::npos, "hole name must appear, CSV-quoted");
+	CHECK(csv.find("\"Wall A, (trimmed)\"") != std::string::npos, "comma-containing facet name must survive CSV-quoted");
+	CHECK(csv.find(",42,") != std::string::npos, "facet unique ID must appear verbatim");
+	CHECK(csv.find("1.5") != std::string::npos && csv.find("2.5") != std::string::npos && csv.find("3.5") != std::string::npos,
+	      "center coordinates must appear");
+	CHECK(csv.find("0.1") != std::string::npos, "diameter must appear");
+}
+
+TEST_CASE(DxfCsvBuilder_HoleCsv_MultipleHoles_OneRowEach)
+{
+	DxfCsvBuilder::ExportHole a;
+	a.name = "Hole 01";
+	a.facetName = "Wall A";
+	a.facetUniqueId = 1;
+	a.center = CCVector3d(0, 0, 0);
+	a.diameter = 0.1;
+	a.normal = CCVector3d(1, 0, 0);
+
+	DxfCsvBuilder::ExportHole b;
+	b.name = "Hole 02";
+	b.facetName = "Wall B";
+	b.facetUniqueId = 2;
+	b.center = CCVector3d(1, 1, 1);
+	b.diameter = 0.2;
+	b.normal = CCVector3d(0, 1, 0);
+
+	const std::string csv = DxfCsvBuilder::buildHoleCsv({ a, b });
+	CHECK(std::count(csv.begin(), csv.end(), '\n') == 3, "header + 2 hole rows = 3 lines");
+	CHECK(csv.find("Hole 01") != std::string::npos && csv.find("Hole 02") != std::string::npos,
+	      "both hole names must appear");
+}

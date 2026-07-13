@@ -19,21 +19,29 @@ namespace DxfExporter
 	bool IsSupported();
 
 	//! Writes `edges` (layer EDGES, open 3D polylines), `corners` (layer CORNERS, POINT
-	//! entities), and -- if non-empty -- `facets` (layer OUTLINES, closed 3D polylines, one per
-	//! facet boundary) to `filename`. Layers are only defined/written for non-empty categories.
+	//! entities), -- if non-empty -- `facets` (layer OUTLINES, closed 3D polylines, one per
+	//! facet boundary), and -- if non-empty -- `holes` (layer HOLES, R16/Bohrungsmarker: closed
+	//! 3D polylines approximating each hole's circle, one per hole) to `filename`. Layers are
+	//! only defined/written for non-empty categories. R16: a HOLES circle is written as a closed
+	//! 3D polyline (same mechanism as OUTLINES), NOT a native dxflib CIRCLE entity -- dxflib's
+	//! `DL_CircleData`/`writeCircle()` has no extrusion/OCS support (world-XY-plane circles
+	//! only, verified by reading dl_entities.h/dl_dxf.cpp), which would misrepresent a hole on a
+	//! tilted facet (e.g. a wall); a polyline approximation supports any plane orientation, same
+	//! as the existing OUTLINES layer already does for facet boundaries.
 	//! All coordinates are expected ALREADY in true global/world space (see this header's own
 	//! and DxfCsvBuilder.h's doc comments -- R13/V50c), in the project's native unit (METERS).
 	//! R19/B33: this function converts to MILLIMETERS internally (the DXF stream is written in mm,
 	//! with a `$INSUNITS = 4` header declaration) -- callers must NOT pre-scale; the mm/meter
 	//! factor is isolated to a single constant in DxfUnits.h (kept CC-/Qt-free there so a plain
 	//! unit test can exercise the conversion). The CSV companion
-	//! (DxfCsvBuilder::buildFacetCsv()) is unaffected and stays in meters (documented,
-	//! deliberate difference -- CSV is a data grounding, not a CAD drawing). Returns true on
-	//! success; on failure, `errorMessage` (if non-null) is set to a human-readable reason (also
-	//! used when IsSupported() is false).
+	//! (DxfCsvBuilder::buildFacetCsv()/buildHoleCsv()) is unaffected and stays in meters
+	//! (documented, deliberate difference -- CSV is a data grounding, not a CAD drawing). Returns
+	//! true on success; on failure, `errorMessage` (if non-null) is set to a human-readable
+	//! reason (also used when IsSupported() is false).
 	bool WriteDxf(const QString& filename,
 	              const std::vector<DxfCsvBuilder::ExportEdge>& edges,
 	              const std::vector<DxfCsvBuilder::ExportCorner>& corners,
 	              const std::vector<PlanarSurface>& facets,
+	              const std::vector<DxfCsvBuilder::ExportHole>& holes,
 	              QString* errorMessage);
 }

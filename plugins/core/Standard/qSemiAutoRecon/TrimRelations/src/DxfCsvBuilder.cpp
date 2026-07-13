@@ -72,4 +72,23 @@ namespace DxfCsvBuilder
 
 		return out.str();
 	}
+
+	std::string buildHoleCsv(const std::vector<ExportHole>& holes)
+	{
+		std::ostringstream out;
+		out << "Name,FacetName,FacetUniqueID,CenterX,CenterY,CenterZ,Diameter,NormalX,NormalY,NormalZ\n";
+
+		for (const ExportHole& hole : holes)
+		{
+			out << csvQuote(hole.name) << ','
+			    << csvQuote(hole.facetName) << ','
+			    << hole.facetUniqueId << ','
+			    << formatReal(hole.center.x) << ',' << formatReal(hole.center.y) << ',' << formatReal(hole.center.z) << ','
+			    << formatReal(hole.diameter) << ','
+			    << formatReal(hole.normal.x) << ',' << formatReal(hole.normal.y) << ',' << formatReal(hole.normal.z)
+			    << '\n';
+		}
+
+		return out.str();
+	}
 }

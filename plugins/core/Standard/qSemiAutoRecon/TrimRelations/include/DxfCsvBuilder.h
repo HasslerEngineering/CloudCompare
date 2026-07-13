@@ -29,6 +29,22 @@ namespace DxfCsvBuilder
 		CCVector3d position;
 	};
 
+	//! R16 (Bohrungsmarker/hole markers): one exported hole (a "HOLES"-layer CIRCLE entity in the
+	//! DXF, plus one CSV companion row -- see buildHoleCsv() below). `center`/`normal` are already
+	//! in true global/world space (same convention as ExportEdge/ExportCorner); `normal` need not
+	//! be unit. `facetUniqueId` is the plugin's own runtime UID of the source facet at export time
+	//! (informational in the CSV only, not written into the DXF itself -- DXF has no metadata
+	//! concept for a CIRCLE entity beyond its layer).
+	struct ExportHole
+	{
+		std::string name;
+		std::string facetName;
+		unsigned facetUniqueId = 0;
+		CCVector3d center;
+		CCVector3d normal;
+		double diameter = 0.0;
+	};
+
 	//! Builds the CSV companion (R13 point 4): one row per facet -- name, a support point on the
 	//! plane (the facet's first boundary vertex, guaranteed on-plane), the unit normal, the
 	//! [a,b,c,d] plane equation (d RECOMPUTED against that support point so it is internally
@@ -47,4 +63,12 @@ namespace DxfCsvBuilder
 	//! format, and this is not the place to introduce one) -- see session-handoff.md's R19 entry
 	//! and the export status message for user-facing clarification.
 	std::string buildFacetCsv(const std::vector<PlanarSurface>& facets);
+
+	//! R16 (Bohrungsmarker): CSV companion for the HOLES DXF layer -- one row per hole: facet
+	//! name, facet UID, center X/Y/Z, diameter, normal X/Y/Z (P10 spec's exact column list).
+	//! Same conventions as buildFacetCsv() (RFC 4180 quoting, setprecision(17) full round-trip
+	//! reals) and the SAME deliberate meters-not-millimeters choice (R19/B33): this is a data
+	//! grounding companion, not a CAD drawing -- the sibling DXF HOLES layer is the one that gets
+	//! millimeter-scaled (DxfExporter::WriteDxf(), via DxfUnits::toMillimeters()).
+	std::string buildHoleCsv(const std::vector<ExportHole>& holes);
 }

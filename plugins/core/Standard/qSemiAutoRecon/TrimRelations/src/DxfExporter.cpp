@@ -7,6 +7,8 @@
 
 #include <QObject>
 
+#include <cmath>
+
 namespace DxfExporter
 {
 	bool IsSupported()
@@ -28,6 +30,12 @@ namespace DxfExporter
 		const char* kEdgesLayer = "EDGES";
 		const char* kCornersLayer = "CORNERS";
 		const char* kOutlinesLayer = "OUTLINES";
+		//! R16 (Bohrungsmarker): fourth category layer, same "only if non-empty" convention.
+		const char* kHolesLayer = "HOLES";
+		//! R16: circle approximation density for the HOLES layer -- same value/reasoning as
+		//! qPlaneRelations.cpp's own buildCirclePolygon() default (kept independently here since
+		//! this translation unit must stay dxflib-scoped and cannot include qPlaneRelations.h).
+		constexpr int kHoleCircleSegmentCount = 32;
 
 		//! R19/B33: the meter->millimeter scale factor + conversion helper live in DxfUnits.h (the
 		//! ONE place this factor is defined -- see that header's doc comment for why: it needs to
@@ -47,12 +55,50 @@ namespace DxfExporter
 			               DL_LayerData(name, 0),
 			               DL_Attributes(std::string(""), colorIndex, static_cast<int>(lineWidth), "CONTINUOUS", 1.0));
 		}
+
+		//! R16: builds a circle's 3D vertices in the plane through `center` with normal `normal`
+		//! (need not be unit). Deliberately duplicated from qPlaneRelations.cpp's own
+		//! buildCirclePolygon() (same math, same doc rationale as qPlaneRelations.cpp's own
+		//! "Gram-Schmidt an in-plane frame from a normal" comment) rather than shared, because this
+		//! translation unit is dxflib-scoped and the qPlaneRelations.cpp helper is a private member
+		//! function of that class -- factoring out a shared header purely for one small, stable
+		//! geometric helper was judged not worth a new cross-cutting dependency (RelationEngine.h
+		//! stays the one shared CC-free surface; this is presentation-only circle tessellation).
+		std::vector<CCVector3d> buildCirclePolygon(const CCVector3d& center, const CCVector3d& normal, double diameter)
+		{
+			std::vector<CCVector3d> polygon;
+			const double normalLength = normal.norm();
+			if (normalLength < 1e-12 || diameter <= 0.0)
+			{
+				return polygon;
+			}
+			const CCVector3d unitNormal = normal * (1.0 / normalLength);
+
+			CCVector3d arbitrary(1, 0, 0);
+			if (std::abs(unitNormal.dot(arbitrary)) > 0.9)
+			{
+				arbitrary = CCVector3d(0, 1, 0);
+			}
+			CCVector3d u = arbitrary - unitNormal * unitNormal.dot(arbitrary);
+			u.normalize();
+			const CCVector3d v = unitNormal.cross(u);
+
+			const double radius = diameter / 2.0;
+			polygon.reserve(static_cast<size_t>(kHoleCircleSegmentCount));
+			for (int i = 0; i < kHoleCircleSegmentCount; ++i)
+			{
+				const double angle = 2.0 * 3.14159265358979323846 * static_cast<double>(i) / static_cast<double>(kHoleCircleSegmentCount);
+				polygon.push_back(center + u * (radius * std::cos(angle)) + v * (radius * std::sin(angle)));
+			}
+			return polygon;
+		}
 	}
 
 	bool WriteDxf(const QString& filename,
 	              const std::vector<DxfCsvBuilder::ExportEdge>& edges,
 	              const std::vector<DxfCsvBuilder::ExportCorner>& corners,
 	              const std::vector<PlanarSurface>& facets,
+	              const std::vector<DxfCsvBuilder::ExportHole>& holes,
 	              QString* errorMessage)
 	{
 		if (!IsSupported())
@@ -73,14 +119,24 @@ namespace DxfExporter
 			}
 		}
 
+		std::vector<const DxfCsvBuilder::ExportHole*> validHoles;
+		for (const DxfCsvBuilder::ExportHole& h : holes)
+		{
+			if (h.diameter > 0.0)
+			{
+				validHoles.push_back(&h);
+			}
+		}
+
 		const bool haveEdges = !edges.empty();
 		const bool haveCorners = !corners.empty();
 		const bool haveOutlines = !validFacets.empty();
-		if (!haveEdges && !haveCorners && !haveOutlines)
+		const bool haveHoles = !validHoles.empty();
+		if (!haveEdges && !haveCorners && !haveOutlines && !haveHoles)
 		{
 			if (errorMessage)
 			{
-				*errorMessage = QObject::tr("Nothing to export (no edges, corners or facet outlines found).");
+				*errorMessage = QObject::tr("Nothing to export (no edges, corners, facet outlines or holes found).");
 			}
 			return false;
 		}
@@ -124,7 +180,8 @@ namespace DxfExporter
 			dxf.writeLinetype(*dw, DL_LinetypeData("CONTINUOUS", "Continuous", 0, 0, 0.0));
 			dw->tableEnd();
 
-			const int usedLayerCount = 1 /*default layer*/ + (haveEdges ? 1 : 0) + (haveCorners ? 1 : 0) + (haveOutlines ? 1 : 0);
+			const int usedLayerCount = 1 /*default layer*/ + (haveEdges ? 1 : 0) + (haveCorners ? 1 : 0)
+			    + (haveOutlines ? 1 : 0) + (haveHoles ? 1 : 0);
 			dw->tableLayers(usedLayerCount);
 			dxf.writeLayer(*dw,
 			               DL_LayerData("0", 0),
@@ -140,6 +197,12 @@ namespace DxfExporter
 			if (haveOutlines)
 			{
 				writeLayerDef(dxf, *dw, kOutlinesLayer, DL_Codes::magenta, 30.0);
+			}
+			if (haveHoles)
+			{
+				// R16: distinct color (cyan) from the other three layers so holes stand out
+				// against both the OUTLINES contour and the EDGES/CORNERS wireframe.
+				writeLayerDef(dxf, *dw, kHolesLayer, DL_Codes::cyan, 30.0);
 			}
 			dw->tableEnd();
 
@@ -211,6 +274,27 @@ namespace DxfExporter
 				dxf.writePolylineEnd(*dw);
 			}
 
+			// HOLES (R16/Bohrungsmarker): closed 3D polylines approximating each hole's circle
+			// (see buildCirclePolygon() above for why a polyline, not a native CIRCLE entity).
+			// R19/B33: scaled to millimeters, see EDGES comment above.
+			for (const DxfCsvBuilder::ExportHole* hole : validHoles)
+			{
+				const std::vector<CCVector3d> circle = buildCirclePolygon(hole->center, hole->normal, hole->diameter);
+				if (circle.size() < 3)
+				{
+					continue; // degenerate (near-zero normal) -- shouldn't happen, skip defensively
+				}
+				dxf.writePolyline(*dw,
+				                  DL_PolylineData(static_cast<int>(circle.size()), 0, 0, 1 | 8 /*closed + 3D*/),
+				                  DL_Attributes(kHolesLayer, DL_Codes::bylayer, -1, "BYLAYER", 1.0));
+				for (const CCVector3d& p : circle)
+				{
+					const CCVector3d mm = toMillimeters(p);
+					dxf.writeVertex(*dw, DL_VertexData(mm.x, mm.y, mm.z));
+				}
+				dxf.writePolylineEnd(*dw);
+			}
+
 			dw->sectionEnd();
 
 			dxf.writeObjects(*dw);
@@ -239,6 +323,7 @@ namespace DxfExporter
 	              const std::vector<DxfCsvBuilder::ExportEdge>&,
 	              const std::vector<DxfCsvBuilder::ExportCorner>&,
 	              const std::vector<PlanarSurface>&,
+	              const std::vector<DxfCsvBuilder::ExportHole>&,
 	              QString* errorMessage)
 	{
 		if (errorMessage)
