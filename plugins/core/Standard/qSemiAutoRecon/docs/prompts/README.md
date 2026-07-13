@@ -44,15 +44,15 @@ Abnahme vom 2026-07-12 (Befunde B30/B31/B32, R17) und `docs/Roadmap.md`.
 | P07 | `P07-e1a-engine-punkt-in-kontur.md` | E1a: `isPointInsideConvexPolygon()` + Tests | -- | Engine + Tests |
 | P08 | `P08-e1b-scoping-scalarfield.md` | E1b: Re-Scoping + Deviation-SF | P07 | Kern-Feature |
 | P09 | `P09-e1c-evaluation-ui.md` | E1c: Evaluation-Reiter UI, Kennzahlen, CSV | P08 | UI-Feature |
+| P10 | `P10-r16-bohrungsmarker.md` | R16: Bohrungsmarker (Spec von Johannes 2026-07-13) | P01-P09 erledigt | Feature, mittel |
 
 Empfohlene Ausfuehrung: P01 -> P02 -> P03 -> P04 -> P05 -> P06 -> P07 -> P08 -> P09,
 strikt sequentiell im selben Working Tree (Build muss nach jedem Prompt gruen sein).
 
 ## Bewusst NICHT promptbar (Stand 2026-07-12)
 
-- **R16 Bohrungsmarker:** Roadmap referenziert eine Spec ("wie spezifiziert"), die im
-  Repo NICHT existiert -- vor einem Prompt muss die Spec von der Planungsebene
-  nachgeliefert werden.
+- ~~R16 Bohrungsmarker~~ — Spec am 2026-07-13 von Johannes geliefert (vier Kernfragen
+  beantwortet), jetzt promptbar als P10.
 - **S1/S2:** brauchen laut Roadmap die R13-SolidWorks-Abnahme-Empirie (Toleranz-Defaults).
 - **T28:** offene Entscheidungen D12/D13.
 - **X-/G-/K-Serien:** eigene Plugins, offene D-Entscheidungen, eigener Doku-Satz noetig.
