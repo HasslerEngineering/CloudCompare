@@ -1506,15 +1506,150 @@ ohne UI-Wirkung, wie in P07 vorgegeben (keine Aufrufer in diesem Schritt; Konsum
   (keine `SeededPlanePlugin.dll`/`qPlaneRelations.dll`-Reste), Zeitstempel bestaetigt frischen
   Install-Lauf.
 
-## Naechster Schritt
+## E1b umgesetzt (2026-07-13, P08-Session): Evaluation-Kern -- geometrisches Re-Scoping + `SASR_Deviation`-SF
 
-**E1a ist umgesetzt.** Naechster Schritt gemaess `docs/prompts/README.md`-Reihenfolge: P08 (E1b,
-Re-Scoping + Deviation-Scalarfield, konsumiert `isPointInsideConvexPolygon()` erstmals), danach P09
-(E1c, Evaluation-Reiter-UI).
+**Auftrag erfuellt wie in P08 spezifiziert.** Neuer Unterordner `Evaluation/` (Analogie
+`SeededPlanes/`/`TrimRelations/`), CC-armer Kern von der qCC_db-Anbindung getrennt, KEINE UI in
+diesem Schritt (Aufruf-API fuer P09).
+
+### Architektur
+
+- **`EvaluationEngine`** (`Evaluation/include/EvaluationEngine.h` + `src/EvaluationEngine.cpp`) --
+  komplett CC-/Qt-frei (nur `CCGeom.h` + Standardbibliothek, exakt das `RelationEngine`/
+  `PlaneFitter`-Muster). Eine einzige Funktion, `EvaluationEngine::evaluateFacet(facetNormal,
+  facetD, facetBoundary, candidates, params)`: pro Kandidatenpunkt Kontur-Test via E1a's
+  `RelationEngine::isPointInsideConvexPolygon()` (konsumiert, nicht neu gebaut -- Include von
+  `TrimRelations/include`, das bereits auf dem Target-Include-Pfad liegt, s. u.), dann bei
+  Kontur-Treffer analytische vorzeichenbehaftete Ebenen-Distanz (`normal.dot(point) - d`, exakt
+  `PlaneFitter.cpp:91`-Formel) gegen `params.maxDistance` (Betrag) gegatet. Liefert
+  `EvaluationResult` (Metriken RMS/Mean-vorzeichenbehaftet/Max-betragsmaessig/Count + eine
+  `EvaluationPointResult`-Liste mit `candidateId` + `signedDistance` je Treffer). Degenerierte
+  Eingaben (leere Kandidatenliste, entartete Kontur, Null-Normale, `maxDistance <= 0`) liefern
+  `count == 0` und eine leere Ergebnisliste -- niemals Crash/Assert, RMS/Mean/Max bleiben bei 0.0
+  (NICHT NaN -- Begruendung im Header: erspart jedem Aufrufer einen NaN-Guard vor der Anzeige).
+- **`EvaluationAdapter`** (`Evaluation/include/EvaluationAdapter.h` + `src/EvaluationAdapter.cpp`)
+  -- der EINZIGE qCC_db-/qCC-gebundene Teil. Eine Funktion,
+  `EvaluationAdapter::evaluateSelectedFacets(facets, dbRoot, params, app)`:
+  a. Facet-Ebene + AKTUELLE Kontur via `PlanarEntityAdapter::fromFacet()` (TrimRelations,
+     konsumiert -- umgeht `ccFacet::getSurface()` wie dokumentiert, kein neuer Umgehungscode).
+  b. Quellwolken-Ermittlung: vollstaendiger DB-Baum-Scan ab `dbRoot`, standalone re-implementiert
+     nach dem `collectObstructingClouds()`-MUSTER (`qPlaneRelations.cpp`, PRIVATE Methode -- daher
+     Muster, nicht Code, wiederverwendet, wie im Auftrag verlangt). Schliesst BEIDE
+     Ergebnis-Teilbaeume aus: `PlaneRelations.CollectionType == "RelationResults"` UND (neu
+     gegenueber dem urspruenglichen Prompt-Text, s. Kontext-Update) `SeededPlane.CollectionType ==
+     "SeededPlaneResults"` -- der SeededPlane-Results-Root traegt einen ANDEREN Metadaten-Key als
+     der PlaneRelations-Root (`SeededPlane.CollectionType` vs. `PlaneRelations.CollectionType`,
+     beide code-verifiziert in `SeededPlanePlugin.cpp:73/1608` bzw. `qPlaneRelations.cpp:111`),
+     beide Schluessel-Wert-Paare werden separat geprueft.
+  c. Octree-Vorfilter: `ensureCloudOctree()`-MUSTER (`SeededPlanePlugin.cpp:572-598`) standalone
+     re-implementiert (gleiche Begruendung wie b: PRIVATE Methode auf `SeededPlanePlugin`).
+     Kugelabfrage um die Facet-Bounding-Sphere (Mittelpunkt = Boundary-Centroid, Radius = groesster
+     Centroid-Abstand eines Boundary-Punkts -- bewusst simpel/leicht ueberdimensioniert, da nur
+     Vorfilter vor dem exakten Test in (d), keine Korrektheitsfrage).
+  d. Je Kandidat: `EvaluationEngine::evaluateFacet()`-Aufruf, Ergebnis auf die urspruengliche
+     Quellwolke + deren Punktindex zurueckgemappt (`candidateId` als flacher Index in eine
+     Origin-Seitentabelle, die Engine selbst kennt weder Wolken noch SF-Indizes).
+  e. SF-Schreiben: `SASR_Deviation` (Name in `EvaluationAdapter::kDeviationScalarFieldName`
+     exportiert, damit P09 ihn nicht dupliziert), T2-Muster
+     (`getScalarFieldIndexByName()`/`addScalarField()`), **voller NaN-Reset EINMAL pro Lauf UND
+     Wolke** (nicht pro Facet -- s. NaN-Sektion unten), dann Werte setzen, `computeMinAndMax()` +
+     `setSymmetricalScale(true)` + `setCurrentDisplayedScalarField()` + `showSF(true)` EINMAL am
+     Lauf-Ende je beruehrter Wolke (V70c/`qM3C2Process.cpp:1104-1116`-Praezedenzfall, exakt dieses
+     Muster, nicht neu erfunden).
+  f. Rueckgabe: ein `FacetEvaluationOutcome` (Facet-Zeiger + Quellwolke + Metriken) je Eingabe-Facet
+     in Eingabereihenfolge -- auch fuer Facets mit `count == 0` ("kein Punkt im Scope" ist ein
+     gueltiges, berichtetes Ergebnis, keine Auslassung).
+
+### NaN-Reset-Semantik (verbindlich, im projectPlan.md verankert)
+
+Wie in P08 verlangt zuerst als Entscheidung dokumentiert: **volle Neuberechnung je Lauf.** Jede in
+einem Aufruf beruehrte Quellwolke bekommt ihr `SASR_Deviation`-SF EINMAL zu Laufbeginn komplett auf
+`NAN_VALUE` zurueckgesetzt (nicht pro Facet -- das wuerde within desselben Laufs bereits
+geschriebene fruehere Facets im selben Aufruf wieder loeschen), danach werden nur die Punkte der
+AKTUELL uebergebenen Facets neu befuellt. Punkte eines in einem FRUEHEREN Aufruf ausgewaehlten,
+jetzt aber nicht mehr uebergebenen Facets behalten ihren alten Wert also NICHT. Satz im
+`projectPlan.md`-Abschnitt "Evaluation-Reiter: fachlicher Rahmen" verankert (Teil dieses Commits).
+
+### CMake / Testort-Entscheidung (begruendet, wie im Auftrag verlangt)
+
+**Eigener Ordner `Evaluation/tests/` (nicht TrimRelations-Suite-Erweiterung).** Begruendung:
+`EvaluationEngine.cpp` konsumiert `RelationEngine.h`/`.cpp` bereits als Cross-Modul-Include (wie
+`EvaluationAdapter.cpp` `PlanarEntityAdapter.h` konsumiert) -- ein eigenes Test-Executable
+(`EvaluationEngineTests`, `Evaluation/tests/CMakeLists.txt`) kompiliert `EvaluationEngine.cpp` +
+`../../TrimRelations/src/RelationEngine.cpp` als eigene TUs (gleiches Prinzip wie
+`SeededPlanePluginTests`, das `PlaneFitter.cpp`/`RegionGrower.cpp` direkt aus `../src` linkt) --
+KEIN Verlinken gegen den Plugin- oder den `qPlaneRelationsTests`-Build noetig. Eine Erweiterung der
+TrimRelations-Suite haette eine neue Modul-Abhaengigkeit in der FALSCHEN Richtung eingefuehrt
+(TrimRelations haette dann Evaluation-Header gekannt) und wuerde das M3-Test-Naming
+(`qPlaneRelationsTests`, exec-Name-unveraendert-Regel) fuer einen fachlich fremden Test
+verunreinigen. Der neue Ordner ist minimal (nur ein weiteres `TestRunner.h` + `main.cpp`, identisch
+zu den beiden bestehenden Kopien -- Repo-Praezedenzfall "eigene TestRunner.h-Kopie pro Modul, nicht
+geteilt", s. `projectPlan.md` T10) und foegt sich exakt in die bestehende Drei-Modul-Struktur
+(`SeededPlanes/`, `TrimRelations/`, `Evaluation/`) ein.
+
+### Tests (`Evaluation/tests/test_evaluation_engine.cpp`, 8 Faelle, davon 2 "kein Punkt im Scope")
+
+1. `EvaluationEngine_EvaluateFacet_ContourInsideOutside_ExactMetrics` -- Kontur-Gate, exakte
+   RMS/Mean/Max-Werte gegen Handrechnung.
+2. `EvaluationEngine_EvaluateFacet_DistanceThreshold_ExcludesFarPoint` -- Distanzschwelle schliesst
+   einen lateral innerhalb liegenden, aber zu weit entfernten Punkt aus.
+3. `EvaluationEngine_EvaluateFacet_NoCandidates_EmptyMetricsNoCrash` -- **kein Punkt im Scope**
+   (leere Kandidatenliste): Metriken 0/leer, kein Crash.
+4. `EvaluationEngine_EvaluateFacet_AllCandidatesOutsideContour_EmptyMetricsNoCrash` -- **kein
+   Punkt im Scope** (Kandidaten vorhanden, alle ausserhalb der Kontur): identisches Verhalten wie
+   Fall 3.
+5. `EvaluationEngine_EvaluateFacet_DegenerateBoundary_EmptyResultNoCrash` -- entartete Kontur
+   (< 3 Punkte).
+6. `EvaluationEngine_EvaluateFacet_DegenerateNormal_EmptyResultNoCrash` -- Null-Normale, kein
+   Crash/Div-durch-0.
+7. `EvaluationEngine_EvaluateFacet_ZeroMaxDistance_ExcludesNonZeroDistancePoints` --
+   `maxDistance == 0`-Grenzfall (nur exakt auf der Ebene liegende Punkte ueberleben).
+8. `EvaluationEngine_EvaluateFacet_TiltedPlane_SignedDistanceMatchesAnalyticFormula` -- gekippte
+   Ebene (nicht achsenparallel), Vorzeichen-Korrektheit gegen Handrechnung.
+
+`EvaluationAdapter` (Octree-/SF-/DB-Scan-Anbindung) ist qCC_db-gebunden -> nicht automatisiert
+testbar, wie im Auftrag vorgesehen -- kein Unit-Test dafuer, manuelle Pruefung folgt mit P09 (s.
+u.).
+
+**Testzahlen:** `EvaluationEngineTests.exe` **8/8** (neu). `qPlaneRelationsTests.exe` unveraendert
+**65/65**. `SeededPlanePluginTests.exe` unveraendert **12/12**.
+
+### Verdeckter Aufrufpfad
+
+**Keiner angelegt.** P08 erlaubt einen optionalen, verdeckten Log-Aufrufpfad (z. B. hinter
+`traceB27()`) fuer manuelles Vorab-Smoke-Testing, macht ihn aber nicht verpflichtend. Da
+`EvaluationAdapter::evaluateSelectedFacets()` eine vollstaendige, sofort so nutzbare Aufruf-API
+ist (keine Zwischenwrapper noetig) und P09 ohnehin die UI dafuer liefert, wurde kein solcher Pfad
+eingebaut -- weniger Wegwerfcode, kein "vor dem Commit wieder raus"-Risiko.
+
+### Manuelle Pruefung (E1b)
+
+**Vollstaendige manuelle Pruefung folgt mit P09 (UI).** Kein Vorab-Smoke in dieser Session (s. o.,
+kein verdeckter Aufrufpfad angelegt) -- der CC-freie Kern ist durch die 8 neuen Tests abgedeckt,
+die qCC_db-Anbindung (`EvaluationAdapter`) hat keinen automatisierten Test und keinen manuellen
+Smoke-Pfad in diesem Schritt.
+
+### Build-/Test-/Install-Nachweis (2026-07-13)
+
+- `cmake -S ... -B ...` (Re-Configure noetig: neue `CMakeLists.txt`-Dateien) -- gruen.
+- `cmake --build C:\AI\CloudCompare\CloudCompare-build --config Release --parallel` -- gruen (nur
+  die zwei vorbestehenden AutoMoc-Q_INTERFACES-Warnings, unveraendert seit M1).
+- `SeededPlanePluginTests.exe`: **12/12**.
+- `qPlaneRelationsTests.exe`: **65/65**.
+- `EvaluationEngineTests.exe`: **8/8** (neu).
+- `cmake --install` -- gruen. Stale-DLL-Check: nur `qSemiAutoRecon.dll` (frisch, Zeitstempel nach
+  diesem Build) + `QCORE_IO_PLUGIN.dll` im Install-Plugins-Ordner, keine
+  `SeededPlanePlugin.dll`/`qPlaneRelations.dll`-Reste.
+
+### Naechster Schritt
+
+**E1b ist umgesetzt.** Naechster Schritt gemaess `docs/prompts/README.md`-Reihenfolge: P09 (E1c,
+Evaluation-Reiter-UI, konsumiert `EvaluationAdapter::evaluateSelectedFacets()` erstmals, Kennzahlen-
+Anzeige, CSV-Export, "Max distance"-Spinbox-Parameter).
 
 Weiterhin unveraendert offen: die T27-Pruefliste ("Manuelle Pruefung (T27)") zusaetzlich zu
-"Manuelle Pruefung (B28)" als naechster Nutzer-Schritt fuer die vorherigen Batches -- E1a selbst
-braucht laut P07 keine manuelle Pruefung (s. o.).
+"Manuelle Pruefung (B28)" als naechster Nutzer-Schritt fuer die vorherigen Batches -- E1a/E1b
+selbst brauchen laut P07/P08 keine manuelle Pruefung vor P09 (s. o.).
 
 Ansonsten unveraendert: Johannes fuehrt die M2-P1-P4-Pruefliste durch (deckt bei P1/P4 den
 SeededPlane-Teil der weiterhin offenen M1-P1-P4-Liste faktisch mit ab, s. o.), plus die

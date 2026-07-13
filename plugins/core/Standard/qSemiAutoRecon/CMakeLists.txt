@@ -36,11 +36,19 @@ if( PLUGIN_STANDARD_QSEMI_AUTO_RECON )
 	add_subdirectory( SeededPlanes/src )
 	add_subdirectory( TrimRelations/include )
 	add_subdirectory( TrimRelations/src )
+	# E1b (P08): Evaluation/'s EvaluationEngine (CC-free core) consumes TrimRelations/include's
+	# RelationEngine.h (E1a's isPointInsideConvexPolygon()) and EvaluationAdapter (qCC_db-bound
+	# shell) consumes PlanarEntityAdapter.h -- both already on this target's include path via the
+	# two add_subdirectory() calls above (target_include_directories() accumulates per-target, not
+	# per-subdirectory), so no extra include path wiring is needed here.
+	add_subdirectory( Evaluation/include )
+	add_subdirectory( Evaluation/src )
 endif()
 
 if( PLUGIN_STANDARD_QSEMI_AUTO_RECON_TESTS )
 	add_subdirectory( SeededPlanes/tests )
 	add_subdirectory( TrimRelations/tests )
+	add_subdirectory( Evaluation/tests )
 endif()
 
 if( PLUGIN_STANDARD_QSEMI_AUTO_RECON_FACET_EXPERIMENT )

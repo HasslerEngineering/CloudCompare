@@ -38,6 +38,15 @@ empfohlen (nicht Index-Persistenz); CC-Scalar-Field-Muster (`qM3C2Process.cpp`-P
 belegt. Details/vollstaendige Herleitung in `session-handoff.md` Abschnitt "E1 V70". Wartet auf
 Zuschnitts-Freigabe durch die Planungsebene.
 
+Stand 2026-07-13 (E1a/E1b): **E1a implementiert** (`RelationEngine::isPointInsideConvexPolygon()`
++ 7 Tests, `qPlaneRelationsTests.exe` 58 -> 65). **E1b implementiert** (dieser Batch): neuer
+Unterordner `Evaluation/` mit CC-armem `EvaluationEngine`-Kern (Kontur-Test via E1a + analytische
+Ebenen-Distanz + Kennzahlen) und qCC_db-gebundenem `EvaluationAdapter` (Facet-/Wolken-/SF-Zugriff,
+Octree-Vorfilter, `SASR_Deviation`-Scalar-Field-Schreiben mit vollem NaN-Reset je Lauf) -- noch
+OHNE UI (Aufruf-API fuer P09). Details in `session-handoff.md` "E1b umgesetzt". Build+Tests
+(SeededPlane 12/12, Relations 65/65, neu EvaluationEngineTests 8/8) gruen, `cmake --install`
+erfolgreich.
+
 ## Vision
 
 Beide bisherigen Plugins (`SeededPlanePlugin`, `qPlaneRelations`) werden zu EINEM Plugin
@@ -81,11 +90,14 @@ Zwei-Zeilen-Diff bleiben.
   (Teil 3). Teil 4 (feedback-abhaengige Umbenennungen: Plugin-Name, ggf. Klassen-/Dateinamen,
   CMake-Integration, Qt-Zielversion) NICHT ausgefuehrt -- kein Maintainer-Feedback vorlag (nur
   der Auftrags-Platzhalter); folgt in einer Folgesession, sobald es vorliegt.
-- **Evaluation-Reiter / E1 -- V70-STOPP erreicht, Umsetzung noch NICHT freigegeben:** gescopte
-  Cloud-zu-Facet-Distanzen als Scalar Field, Kennzahlen je Flaeche, Berichts-/CSV-Export. V70-
-  Kernfragen-Befund (Punkt-zu-Facet-Zuordnung, Rekonstruktionsoptionen, CC-SF-Muster) in
-  `session-handoff.md` dokumentiert -- Planungsebene entscheidet den Zuschnitt vor
-  Implementierungsbeginn. Ggf. Upstream-RFC nach Fertigstellung.
+- **Evaluation-Reiter / E1 -- Zuschnitt freigegeben, E1a+E1b IMPLEMENTIERT, E1c (UI) offen:**
+  gescopte Cloud-zu-Facet-Distanzen als Scalar Field, Kennzahlen je Flaeche, Berichts-/CSV-Export.
+  V70-Kernfragen-Befund (Punkt-zu-Facet-Zuordnung, Rekonstruktionsoptionen, CC-SF-Muster) in
+  `session-handoff.md` "E1 V70" dokumentiert. E1a (`isPointInsideConvexPolygon()`) und E1b
+  (`Evaluation/`-Kern: `EvaluationEngine` + `EvaluationAdapter`, `SASR_Deviation`-SF) sind
+  umgesetzt, Details in `session-handoff.md` "E1a umgesetzt"/"E1b umgesetzt". E1c (Evaluation-
+  Reiter-UI, "Max distance"-Parameter, Kennzahlen-Anzeige, CSV-Export) steht noch aus. Ggf.
+  Upstream-RFC nach Fertigstellung.
 
 ## Evaluation-Reiter: fachlicher Rahmen (Abgrenzung, E1-Auftrag)
 
@@ -104,6 +116,14 @@ Distanz-UI (die wuerde CC-Bordmittel duplizieren -- explizit NICHT bauen), sonde
 
 Dieser Rahmen ist verbindlich fuer jede zukuenftige Erweiterung dieses Reiters: keine
 allgemeine Distanz-Konfigurations-UI, kein Duplizieren von CC-Bordmitteln.
+
+**NaN-Entscheidung (E1b, verbindlich):** Jeder Auswertungslauf setzt das `SASR_Deviation`-Scalar-
+Field auf der Quellwolke VOLLSTAENDIG auf `NAN_VALUE` zurueck, bevor er nur die Punkte der
+aktuell ausgewaehlten Facets neu befuellt -- Werte aus einem frueheren Lauf fuer inzwischen
+abgewaehlte/entfernte Facets bleiben also NICHT stehen (volle Neuberechnung je Lauf, keine
+additive Akkumulation ueber mehrere Laeufe hinweg). Begruendung: Vorhersagbarkeit (der SF-Zustand
+haengt nur von der aktuellen Auswahl ab, nie von der Lauf-Historie), s. Herleitung in
+`session-handoff.md` "E1 V70" (Offene Design-Frage).
 
 ## Architektur (Stand nach M2)
 
@@ -128,7 +148,11 @@ qSemiAutoRecon/
                                       # Name unveraendert), unveraendert gruen (58/58)
     experiments/                     # R10-V0 Facet-Fidelity-Experiment (eigene Option, nicht
                                       # Teil des Standard-Builds)
-  Evaluation/                        # M3: neu
+  Evaluation/                        # E1a/E1b: neu, CC-armer Kern + qCC_db-Adapter getrennt
+    include/EvaluationEngine.h, EvaluationAdapter.h
+    src/... (Spiegelbild)
+    tests/                           # eigenstaendiges Test-Executable (EvaluationEngineTests,
+                                      # neu), gruen (8/8)
 ```
 
 Details zur V60-Machbarkeitsanalyse (Dialog-Basisklassen, Reparenting-Nachweis,
