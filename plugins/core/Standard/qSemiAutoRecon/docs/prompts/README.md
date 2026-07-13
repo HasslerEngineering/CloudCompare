@@ -49,6 +49,9 @@ Abnahme vom 2026-07-12 (Befunde B30/B31/B32, R17) und `docs/Roadmap.md`.
 | P12 | `P12-t28-seed-verwaltung.md` | T28: Seed-Gruppierung/-Farben/Sync (D12/D13 entschieden) | T27 (erledigt) | Feature, mittel |
 | P13 | `P13-b34-kugel-rms-farbe-capture.md` | B34: RMS-Farbe aktualisiert waehrend Capture nicht | T26/T27 (erledigt) | Bugfix, klein |
 | P14 | `P14-u1-fenster-geometrie.md` | U1: Fenster fix, Tabellen als Bedarfsfenster, Default-Position | vor P12 sinnvoll (Tabellen-Umbau) | UX, mittel |
+| P15 | `P15-b34a-kugel-farbe-nachbefund.md` | B34a: RMS-Farbe wirkt trotz B34 nicht (Repaint/Mapping) | B34 (9508b93d) | Bugfix |
+| P16 | `P16-b35-markhole-keine-geometrie.md` | B35: Mark Hole erzeugt keine Geometrie | R16 (P10) | Bugfix |
+| P17 | `P17-e2-min-distanz-sf.md` | E2: SF = Abstand zur naechsten Flaeche (Min je Punkt) | E1 (P07-P09) | Feature, klein |
 
 Empfohlene Ausfuehrung: P01 -> P02 -> P03 -> P04 -> P05 -> P06 -> P07 -> P08 -> P09,
 strikt sequentiell im selben Working Tree (Build muss nach jedem Prompt gruen sein).
