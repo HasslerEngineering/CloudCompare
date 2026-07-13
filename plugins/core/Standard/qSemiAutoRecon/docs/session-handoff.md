@@ -55,6 +55,12 @@ ausstehend (Pruefliste dort).
   die Optionen waehrend der Plugin-Nutzung nicht gebraucht; Wegziehen bleibt moeglich) --
   aktuell muss es jedes Mal beiseite gezogen werden, um den 3D-Bereich zu sehen.
   -> Prompt P14.
+- **B35 (behoben, s. Abschnitt "B35" weiter unten):** Nachbefund zu R16 -- "Mark Hole
+  hinterlaesst keine Geometrie." **H-C bestaetigt** (PickingHub-Triangle-Pick trifft
+  ccFacets ohne Polygon-Mesh nicht, dieser Build hat `CCCORELIB_USE_CGAL=OFF`), H-A/H-B
+  widerlegt (Kandidatenmenge war bereits live, Sichtbarkeit war bereits korrekt gesetzt).
+  Fix: Ray-Ebenen-Schnitt-Fallback (dasselbe Muster wie die Ring-Vorschau) im Klick-Pfad
+  + unterscheidbare Statuszeilen-Meldungen + traceB27-Diagnose. -> Prompt P16.
 - **S1-Anforderung (Nutzerentscheidung 2026-07-13, in Roadmap S1 eingetragen):**
   Snap-Winkeltoleranz als EIN +/--Toleranzwert (z. B. +/-1 Grad), Ober-/Untergrenzen
   daraus berechnet; aenderbar zur Laufzeit UND ueber eine JSON-Datei "wie andere
@@ -2737,6 +2743,178 @@ CloudCompare.exe`), eine Punktwolke laden und selektieren, Plugin ueber das Menu
   die Position; fuer die Bedarfsfenster-Groessen war Session-nah gefordert, nicht mehr.
   Kein bestehendes `QSettings`-Muster im Repo, muesste neu eingefuehrt werden -- bewusst
   nicht in diesem Task.
+
+## B35 (2026-07-13, P16-Session): Mark Hole hinterlaesst keine Geometrie -- Ursache + Fix
+
+**Auftrag:** `docs/prompts/P16-b35-markhole-keine-geometrie.md`. Nutzerbefund nach eigenem
+Build/Test des R16-Stands: "Mark Holes hinterlaesst keine Geometrie" -- Klick im
+Mark-Hole-Modus auf ein sichtbares Facet erzeugte keine Hole-Entities. Alle drei
+Hypothesen (H-A leere/eingefrorene Kandidatenmenge, H-B unsichtbare Entities, H-C Klick
+kommt nie an) am Code geprueft.
+
+### H-C BESTAETIGT: PickingHub-Triangle-Pick trifft ccFacets ohne Polygon-Mesh nicht
+
+- `handleMarkHolePick()` (`qPlaneRelations.cpp`, vor diesem Fix ab Zeile 4454) verliess
+  sich ausschliesslich auf `pickedItem.entity` -- das Ergebnis von
+  `ccPickingHub`/`ccGLWindowInterface::startCPUBasedPointPicking()` im Modus
+  `POINT_OR_TRIANGLE_PICKING` (`startInteractiveMode()`, `qPlaneRelations.cpp:3246`).
+  Dieser Pick-Modus trifft ausschliesslich TRIANGLE-Geometrie (Meshes).
+- `ccFacet::createInternalRepresentation()` (`libs/qCC_db/src/ccFacet.cpp:311`) baut das
+  Polygon-Mesh NUR, wenn `CCCoreLib::Delaunay2dMesh::Available()` true ist (CGAL-Build).
+  **Dieser Build hat `CCCORELIB_USE_CGAL=OFF`** (verifiziert:
+  `CloudCompare-build/CMakeCache.txt:40`) -- jeder `ccFacet`, der NICHT ueber diese
+  Plugin-Klasse selbst erzeugt/wiederhergestellt wurde (die eigene
+  `ensureFacetPolygonMesh()`-Fallback-Triangulierung ruft NUR
+  `createTrimmedFacetEntity()`/`restoreDeletedFacet()` auf, `qPlaneRelations.cpp:1158`
+  bzw. `:1362`), hat **ueberhaupt kein Polygon-Mesh** -- nur eine Kontur-Polyline.
+- Konsequenz: ein Facet aus einer anderen Quelle (geladenes Projekt, qRANSAC_SD, oder
+  schlicht ein Facet, das noch nie durch Pick & Trim/Close Corner gelaufen ist -- das
+  Plugin ist laut `PlanarEntityAdapter.h` bewusst "quellenagnostisch") ist visuell
+  sichtbar, aber fuer den Dreieck-Pick UNSICHTBAR -- ein Klick auf die sichtbare
+  Facet-Flaeche liefert `pickedItem.entity == nullptr` (echter Miss, kein Bug im
+  PickingHub selbst -- `ccPickingHub::processPickedItem()` emittiert
+  `itemPicked` auch bei `nullptr`, das ist bereits korrekt verdrahtet, H-C betrifft
+  also NICHT "Klick-Handler feuert nie", sondern "Klick trifft die falsche/keine
+  Geometrie"). `handleMarkHolePick()` gab dafuer VOR diesem Fix bereits eine
+  Statuszeilen-Meldung aus ("click missed a plane -- try again.") -- technisch also
+  kein stilles Nichtstun, aber vom Nutzer leicht zu uebersehen (kleines Statuslabel,
+  generische Meldung, exakt gleich wie ein echter Fehlklick) und ergibt in der Praxis
+  "ich klicke aufs Facet und nichts passiert".
+
+### H-A WIDERLEGT (fuer den Klick-Pfad) / praezisiert
+
+- Die Ring-Vorschau (`updateHoleRingPreview()`, `qPlaneRelations.cpp:4191`) loeste die
+  Kandidatenmenge bereits VOR diesem Fix live bei JEDEM Hover-Event ueber
+  `PlanarEntityAdapter::collect(m_app->getSelectedEntities())` auf -- kein beim
+  Dialog-Start eingefrorener Snapshot. H-A trifft also wortwoertlich NICHT zu.
+- Praezisierung (der eigentlich relevante Bezug zu H-A): die Ring-Vorschau war (und ist)
+  an die AKTUELLE SELEKTION gebunden, waehrend der Klick-Pfad (vor diesem Fix) komplett
+  UNABHAENGIG von der Selektion war (PickingHub-Pick pickt jede Mesh-Geometrie, egal ob
+  selektiert) -- diese Asymmetrie war Teil des Problems: der Ring haette (bei einem
+  Mesh-losen Facet) ohnehin nie angezeigt, wenn das Facet nicht selektiert war, aber
+  selbst bei korrekter Selektion aendert das nichts am Klick-Pfad-Miss, weil der
+  Klick-Pfad die Selektion vorher gar nicht konsultierte.
+
+### H-B WIDERLEGT
+
+- `makeResultsGroup()` (`qPlaneRelations.cpp:758`) setzt bereits `setVisible(true)` +
+  `lockVisibility(false)` (R9c/V2-Fix, gilt fuer `holeGroup`/`holesRoot`/`resultsRoot`
+  gleichermassen). `ccPolyline`- und `ccDrawableObject`-Konstruktoren setzen
+  standardmaessig `setVisible(true)` (`libs/qCC_db/src/ccPolyline.cpp:33`,
+  `libs/qCC_db/src/ccDrawableObject.cpp:26`). `attachResultsRoot()` nutzt durchgehend
+  `m_app->addToDB()` (denselben App-Helfer wie jede andere erfolgreich sichtbare Entity
+  dieser Klasse, z. B. Kanten/Eckpunkte). Kein Befund einer unsichtbaren/nicht in den
+  DB-Tree eingehaengten Geometrie -- wenn `createHoleEntity()` ueberhaupt aufgerufen
+  wurde, war das Ergebnis stets sichtbar UND im Baum. Das reported Symptom
+  "keine Geometrie" kam also nie ueber diesen Pfad zustande, weil er (mangels Treffer im
+  Klick-Handler) in der Praxis nie erreicht wurde.
+
+### Fix
+
+`handleMarkHolePick()` (`qPlaneRelations.cpp`, ab `void qPlaneRelations::handleMarkHolePick`)
+bekommt einen Fallback, WENN der PickingHub-Treffer keine gueltige Plane/Facet liefert
+(`entity` null, point cloud, oder `PlanarEntityAdapter::fromEntity()` schlaegt fehl):
+erneuter Ray-Ebenen-Schnitt (`RelationEngine::intersectRayWithPlane()`) UND
+Konturtest (`RelationEngine::isPointInsideConvexPolygon()`) gegen
+`PlanarEntityAdapter::collect(m_app->getSelectedEntities())` -- **dasselbe Muster, dieselbe
+Kandidatenquelle wie die bereits bestehende Ring-Vorschau** (P16 Anforderung 2: "gegen den
+AKTUELLEN Facet-Bestand aufloesen", kein neues Konzept). Der Strahl wird aus
+`pickedItem.clickPoint` gebildet (derselbe Screen-Punkt, den auch der PickingHub-Pick schon
+hatte). Bei Erfolg wird `entity`/`surface`/`centerOnPlane` auf den Fallback-Treffer
+umgesetzt, danach laeuft der Rest der Funktion (Normalen-Orientierung, `createHoleEntity()`,
+Statuszeile) unveraendert weiter -- dieselbe Erfolgs-Statuszeile
+("Mark Hole: 'Hole NN' placed on '<Facet>'.") wie zuvor, unabhaengig davon, ueber welchen
+der beiden Pfade das Facet aufgeloest wurde.
+
+**Neue/geaenderte Statuszeilen-Meldungen** (beide Miss-Faelle jetzt UNTERSCHEIDBAR statt
+einer einzigen generischen Meldung):
+
+- `"Mark Hole: hit a point cloud -- pick a planar surface, or hide point clouds."`
+  (unveraendert, PickingHub traf eine Punktwolke).
+- `"Mark Hole: no planar entities selected -- select facet(s)/plane(s) before clicking."`
+  (NEU) -- wenn weder der PickingHub-Treffer noch der Fallback etwas liefern konnte, WEIL
+  ueberhaupt nichts Planares selektiert ist (`PlanarEntityAdapter::collect()` auf der
+  aktuellen Selektion ist leer). Erklaert dem Nutzer den ECHTEN Grund (fehlende Selektion),
+  statt "versuch's nochmal" zu sagen, wenn ein weiterer Versuch strukturell nicht helfen
+  wuerde.
+- `"Mark Hole: no planar entity under cursor -- click on a selected facet's surface."`
+  (ersetzt die alte generische "click missed a plane -- try again.") -- wenn planare
+  Entities selektiert sind, aber weder PickingHub noch der Ray-Fallback unter dem Cursor
+  etwas trafen (echter Fehlklick daneben).
+- Bestehende Erfolgsmeldung unveraendert:
+  `"Mark Hole: '<Hole NN>' placed on '<Facet>'."`.
+
+**traceB27-Diagnose im Klick-Pfad** (P16 Anforderung 3, `traceB27()`-Kanal wie ueberall
+sonst in dieser Klasse): Eintritt (PickingHub-Rohtreffer + Klickposition), ob ueber
+PickingHub oder Fallback aufgeloest, Fallback-Kandidatenzahl, Fallback-Ergebnis, finaler
+Ausgang (No-op mit Meldungstext / `createHoleEntity()`-Fehlschlag / Erfolg mit
+Hole-Gruppenname). Ermoeglicht bei einem weiteren Fehlschlag beim Nutzer die
+Unterscheidung "kein Treffer ueberhaupt" vs. "Treffer, aber `createHoleEntity()` selbst
+schlaegt fehl" ohne erneute Code-Analyse.
+
+### R16b (Roadmap-Backlog-Notiz, P16 Anforderung 2)
+
+In `docs/Roadmap.md` Abschnitt 3 (Phase 1) ergaenzt: optionale automatische
+Loch-Detektion (Kandidaten-Vorschlaege statt reinem manuellem Klick) als spaetere,
+nicht spezifizierte Ausbaustufe R16b -- ausdruecklich NICHT Teil dieses Fixes, nur
+als Ein-Satz-Backlog-Eintrag notiert.
+
+### Tests
+
+Kein neuer Unit-Test -- die Aenderung ist reine Wiederverwendung bereits getesteter
+Bausteine (`RelationEngine::intersectRayWithPlane()`,
+`RelationEngine::isPointInsideConvexPolygon()`, `PlanarEntityAdapter::collect()`, alle
+mit bestehender Testabdeckung) innerhalb eines Qt/PickingHub-gebundenen UI-Pfads
+(`handleMarkHolePick()`), der wie die anderen beiden Gesten-Handler dieser Klasse nicht
+isoliert ohne Qt-/GL-Fensterkontext testbar ist (gleiche Grenze wie bei Pick & Trim/
+Close Corner, s. AGENTS.md Architekturregel). `qPlaneRelationsTests` bleibt **82/82**
+gruen (keine Regressionen), `SeededPlanePluginTests` **27/27**, `EvaluationEngineTests`
+**8/8**.
+
+### Build-/Test-/Install-Nachweis (2026-07-13, B35)
+
+`cmake --build CloudCompare-build --config Release --parallel` -- exit 0, keine neuen
+Fehler/Warnungen. Testzahlen: `qPlaneRelationsTests.exe` 82/82,
+`SeededPlanePluginTests.exe` 27/27, `EvaluationEngineTests.exe` 8/8. `tasklist` bestaetigte
+VOR Build und VOR Install, dass keine `CloudCompare.exe` des Nutzers laeuft -- Install
+daher NICHT uebersprungen: `cmake --install CloudCompare-build --config Release`
+erfolgreich (exit 0). Stale-DLL-Check: `CloudCompare-install/CloudCompare/plugins/`
+enthaelt genau eine `qSemiAutoRecon.dll` (757248 Bytes, frischer Zeitstempel), kein
+`SeededPlanePlugin.dll`/`qPlaneRelations.dll`.
+
+### Manuelle Pruefung (B35)
+
+Vorher: installierte qCC-Instanz starten (`CloudCompare-install/CloudCompare/
+CloudCompare.exe`).
+
+1. **Standard-Repro (Facet OHNE Mesh, der eigentliche B35-Fall):** eine Punktwolke laden,
+   per CloudCompare-Bordmittel (nicht diesem Plugin) ein `ccFacet` erzeugen (z. B.
+   "Fit facet" auf einer selektierten Teilwolke) ODER ein Projekt mit einem bereits
+   bestehenden Facet laden -- NICHT vorher durch Pick & Trim/Close Corner laufen lassen.
+   Facet selektieren, Reiter 2 (Trim & Relations) oeffnen, "Mark Hole" klicken, auf das
+   sichtbare Facet klicken. Erwartet: `Hole 01` erscheint ZUGEKLAPPT im Holes-Ordner UND
+   sichtbar im 3D (Kreis, Zentrumspunkt, 20-mm-Linie). Fehlschlag: weiterhin keine
+   Geometrie/keine erklaerende Meldung.
+2. **Negativ-Pfad -- nichts selektiert:** Mark Hole aktivieren OHNE vorher etwas zu
+   selektieren, auf ein Facet klicken. Erwartet: Statuszeile
+   "Mark Hole: no planar entities selected -- select facet(s)/plane(s) before clicking."
+   Fehlschlag: stilles Nichtstun oder generische "try again"-Meldung ohne Erklaerung.
+3. **Negativ-Pfad -- daneben geklickt:** Facet selektieren, Mark Hole aktivieren, klar
+   NEBEN das Facet (leerer Raum oder eine andere Wolke) klicken. Erwartet: Statuszeile
+   "Mark Hole: no planar entity under cursor -- click on a selected facet's surface."
+   Fehlschlag: stilles Nichtstun.
+4. **Nutzer-Repro von 2026-07-13 nachstellen:** den Ablauf, der zuvor "keine Geometrie"
+   ergab, wiederholen (Facet(s) per Trim erzeugen ODER direkt ein importiertes/
+   Nicht-Trim-Facet verwenden, Mark Hole, Klick). Erwartet: Hole-Geometrie erscheint ODER
+   eine der oben genannten erklaerenden Meldungen -- kein Fall mehr, in dem der Klick
+   kommentarlos ins Leere laeuft.
+5. **Ring-Vorschau weiterhin korrekt:** Cursor ueber ein selektiertes Facet bewegen (auch
+   eines ohne Mesh) -- oranger Ring erscheint (unveraendert zu R16, betrifft die
+   Vorschau nicht den Fix selbst, aber bestaetigt, dass Ring und Klick jetzt auf
+   demselben Facet uebereinstimmen).
+6. **DXF/CSV unveraendert:** mindestens eine ueber den Fallback-Pfad platzierte Bohrung
+   exportieren (Export DXF...) -- HOLES-Layer + `_holes.csv` wie in der R16-Pruefliste
+   Punkt 5 beschrieben.
 
 ## R16 umgesetzt (2026-07-13): Bohrungsmarker (Hole Markers)
 

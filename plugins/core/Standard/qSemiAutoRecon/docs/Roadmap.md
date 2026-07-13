@@ -75,7 +75,9 @@ Reihenfolge wie dokumentiert, keine Änderung durch diese Roadmap:
    UI-agnostisch schneiden (Engine-/Writer-Schicht ohne Dialog-Abhängigkeit), damit ein
    späterer Aufruf aus qCadExport (X-Serie) ohne Duplikation möglich ist.
 2. **T26, T27** (Seed-Kugel-RMS-Farbe; Einfärbung abschaltbar) — in jeder Lücke möglich.
-3. **R16 Bohrungsmarker** — nach R13, wie spezifiziert.
+3. **R16 Bohrungsmarker** — nach R13, wie spezifiziert. **R16b (Backlog, spaeter):**
+   optionale automatische Loch-Detektion (Kandidaten-Vorschlaege statt reinem manuellem Klick),
+   Ausbaustufe fuer Genauigkeit -- nicht Teil von R16/B35, nur notiert.
 4. **Upstream-RFC posten** — früh, parallel zur weiteren Arbeit (Begründung Statusanalyse
    4.2.3). Neu: der RFC erwähnt Zylinder-Fitting (Z-Serie) explizit als "future scope",
    damit Reiter-Schnitt und Datenmodell es nicht verbauen.

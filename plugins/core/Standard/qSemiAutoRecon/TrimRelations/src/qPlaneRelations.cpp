@@ -4455,6 +4455,10 @@ void qPlaneRelations::handleMarkHolePick(const ccPickingListener::PickedItem& pi
 {
 	ccHObject* entity = pickedItem.entity;
 	const CCVector3& p3D = pickedItem.P3D;
+	traceB27(QStringLiteral("MarkHole/Click: entry pickedEntity=%1 clickPoint=(%2,%3)")
+	             .arg(entity ? entity->getName() : QStringLiteral("<null>"))
+	             .arg(pickedItem.clickPoint.x())
+	             .arg(pickedItem.clickPoint.y()));
 	// Same facet-ancestor promotion as the other two gestures (R10d/V19).
 	if (entity && !(entity->isKindOf(CC_TYPES::PLANE) || entity->isA(CC_TYPES::FACET)))
 	{
@@ -4463,29 +4467,114 @@ void qPlaneRelations::handleMarkHolePick(const ccPickingListener::PickedItem& pi
 			entity = facetAncestor;
 		}
 	}
-	const bool validPlanar = entity && (entity->isKindOf(CC_TYPES::PLANE) || entity->isA(CC_TYPES::FACET));
+	bool validPlanar = entity && (entity->isKindOf(CC_TYPES::PLANE) || entity->isA(CC_TYPES::FACET));
 	const bool hitPointCloud = entity && entity->isKindOf(CC_TYPES::POINT_CLOUD);
 
-	if (!validPlanar)
+	// B35: pickedItem.entity comes from ccPickingHub's TRIANGLE pick -- a ccFacet built without
+	// CGAL (Delaunay2dMesh::Available()==false, this build's CMakeCache: CCCORELIB_USE_CGAL=OFF,
+	// see ensureFacetPolygonMesh()'s doc comment) has NO polygon mesh at all unless it was created
+	// or restored by THIS class's own Pick & Trim/Close Corner/undo paths -- a facet from any other
+	// source (loaded project, another plugin, or simply never trimmed yet) is visually present but
+	// has nothing for a triangle pick to hit, so `entity` silently comes back null/wrong here even
+	// though the user's cursor is squarely on the facet's visible surface. Fallback: re-resolve the
+	// SAME click via ray/plane intersection against the CURRENT selection's planar entities --
+	// identical candidate source and math as updateHoleRingPreview() (never a snapshot frozen at
+	// dialog-open time, P16 Anforderung 2), so if the ring preview showed a ring here a moment ago,
+	// the click resolves the same facet.
+	PlanarSurface surface;
+	CCVector3d centerOnPlane(p3D.x, p3D.y, p3D.z);
+	bool haveSurface = false;
+	if (validPlanar && PlanarEntityAdapter::fromEntity(entity, surface))
 	{
-		if (m_dialog)
+		haveSurface = true;
+		traceB27(QStringLiteral("MarkHole/Click: resolved via PickingHub triangle-pick entity='%1'").arg(entity->getName()));
+	}
+	else if (m_interactiveWindow && m_app)
+	{
+		traceB27(QStringLiteral("MarkHole/Click: PickingHub pick unusable (validPlanar=%1) -- falling back to ray/plane intersection")
+		             .arg(validPlanar ? "yes" : "no"));
+		ccGLCameraParameters camera;
+		m_interactiveWindow->getGLCameraParameters(camera);
+		const QPointF cornerPos = m_interactiveWindow->toCornerGLCoordinates(pickedItem.clickPoint.x(), pickedItem.clickPoint.y());
+		CCVector3d rayNear;
+		CCVector3d rayFar;
+		if (camera.unproject(CCVector3d(cornerPos.x(), cornerPos.y(), 0.0), rayNear)
+		    && camera.unproject(CCVector3d(cornerPos.x(), cornerPos.y(), 1.0), rayFar))
 		{
-			m_dialog->setStatusMessage(hitPointCloud
-			    ? tr("Mark Hole: hit a point cloud -- pick a planar surface, or hide point clouds.")
-			    : tr("Mark Hole: click missed a plane -- try again."));
+			const CCVector3d rayDirection = rayFar - rayNear;
+			const std::vector<PlanarEntityAdapter::CollectedEntity> collected =
+			    PlanarEntityAdapter::collect(m_app->getSelectedEntities());
+			traceB27(QStringLiteral("MarkHole/Click: fallback candidate count=%1").arg(collected.size()));
+
+			bool haveHit = false;
+			double bestT = std::numeric_limits<double>::max();
+			ccHObject* bestEntity = nullptr;
+			PlanarSurface bestSurface;
+			CCVector3d bestHit(0, 0, 0);
+			for (const PlanarEntityAdapter::CollectedEntity& item : collected)
+			{
+				CCVector3d hit;
+				if (!RelationEngine::intersectRayWithPlane(rayNear, rayDirection, item.surface.normal, item.surface.d, hit))
+				{
+					continue;
+				}
+				const double t = rayDirection.norm() > 1e-12 ? (hit - rayNear).norm() / rayDirection.norm() : -1.0;
+				if (t < 0.0)
+				{
+					continue;
+				}
+				if (!RelationEngine::isPointInsideConvexPolygon(hit, item.surface.boundary, m_dialog ? m_dialog->relationParams().proximityGate : 0.0))
+				{
+					continue;
+				}
+				if (t < bestT)
+				{
+					bestT = t;
+					bestHit = hit;
+					bestEntity = item.entity;
+					bestSurface = item.surface;
+					haveHit = true;
+				}
+			}
+
+			if (haveHit)
+			{
+				entity = bestEntity;
+				surface = bestSurface;
+				centerOnPlane = bestHit;
+				validPlanar = true;
+				haveSurface = true;
+				traceB27(QStringLiteral("MarkHole/Click: fallback resolved entity='%1'").arg(entity->getName()));
+			}
+			else
+			{
+				traceB27(QStringLiteral("MarkHole/Click: fallback found no candidate under cursor (collected=%1)").arg(collected.size()));
+			}
 		}
-		return;
 	}
 
-	PlanarSurface surface;
-	if (!PlanarEntityAdapter::fromEntity(entity, surface))
+	if (!haveSurface)
 	{
-		const QString msg = tr("Mark Hole: failed to read the geometry of '%1'.").arg(entity->getName());
+		QString msg;
+		if (hitPointCloud)
+		{
+			msg = tr("Mark Hole: hit a point cloud -- pick a planar surface, or hide point clouds.");
+		}
+		else
+		{
+			const std::vector<PlanarEntityAdapter::CollectedEntity> selectedPlanar =
+			    m_app ? PlanarEntityAdapter::collect(m_app->getSelectedEntities()) : std::vector<PlanarEntityAdapter::CollectedEntity>();
+			// B35: distinguish "nothing is even selectable" from "cursor missed the facet" -- a
+			// silent identical message for both left users unable to tell why nothing happened.
+			msg = selectedPlanar.empty()
+			    ? tr("Mark Hole: no planar entities selected -- select facet(s)/plane(s) before clicking.")
+			    : tr("Mark Hole: no planar entity under cursor -- click on a selected facet's surface.");
+		}
+		traceB27(QStringLiteral("MarkHole/Click: exit no-op message=\"%1\"").arg(msg));
 		if (m_dialog)
 		{
 			m_dialog->setStatusMessage(msg);
 		}
-		logToConsole(msg);
 		return;
 	}
 
@@ -4494,11 +4583,9 @@ void qPlaneRelations::handleMarkHolePick(const ccPickingListener::PickedItem& pi
 	// hit on the mesh triangle, which DOES already lie in the facet's plane by construction, but
 	// re-deriving it via the same intersectRayWithPlane() the hover preview uses keeps both code
 	// paths' center point mathematically identical (no risk of the placed marker's center
-	// silently differing by floating-point noise from what the ring preview last showed).
-	// `pickedItem.clickPoint` is the ORIGINAL screen-space click position (no reprojection of
-	// P3D needed -- ccPickingHub already captured it at pick time).
-	CCVector3d centerOnPlane(p3D.x, p3D.y, p3D.z);
-	if (m_interactiveWindow)
+	// silently differing by floating-point noise from what the ring preview last showed). Skipped
+	// when centerOnPlane already came from the ray/plane fallback above (already exact).
+	if (m_interactiveWindow && entity == pickedItem.entity)
 	{
 		ccGLCameraParameters camera;
 		m_interactiveWindow->getGLCameraParameters(camera);
@@ -4527,6 +4614,7 @@ void qPlaneRelations::handleMarkHolePick(const ccPickingListener::PickedItem& pi
 	if (!holeGroup)
 	{
 		const QString msg = tr("Mark Hole: failed to create the hole marker for '%1'.").arg(entity->getName());
+		traceB27(QStringLiteral("MarkHole/Click: exit createHoleEntity failed entity='%1'").arg(entity->getName()));
 		if (m_dialog)
 		{
 			m_dialog->setStatusMessage(msg);
@@ -4538,6 +4626,7 @@ void qPlaneRelations::handleMarkHolePick(const ccPickingListener::PickedItem& pi
 	refreshResultsView();
 
 	const QString msg = tr("Mark Hole: '%1' placed on '%2'.").arg(holeGroup->getName(), entity->getName());
+	traceB27(QStringLiteral("MarkHole/Click: exit success holeGroup='%1' sourceEntity='%2'").arg(holeGroup->getName(), entity->getName()));
 	if (m_dialog)
 	{
 		m_dialog->setStatusMessage(msg);

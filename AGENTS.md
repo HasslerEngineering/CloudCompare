@@ -430,6 +430,26 @@ da `ccOctree : public QObject, public CCCoreLib::DgmOctree`), ohne dass RegionGr
   von der Roadmap als "R16-Muster" referenziert für spätere Wiederverwendung (S2/K1), nicht
   duplizieren.
 
+### ccFacet-Picking-Fakt (aus B35, 2026-07-13)
+
+- `ccFacet::createInternalRepresentation()` (`libs/qCC_db/src/ccFacet.cpp:311`) baut das
+  Polygon-Mesh (`getPolygon()`) **nur**, wenn `CCCoreLib::Delaunay2dMesh::Available()` true ist
+  (CGAL-Build). Dieser Build hat `CCCORELIB_USE_CGAL=OFF` (`CloudCompare-build/CMakeCache.txt`)
+  — jeder `ccFacet`, der NICHT über `qPlaneRelations::ensureFacetPolygonMesh()` (deren eigene
+  CGAL-freie Fallback-Triangulierung, nur in `createTrimmedFacetEntity()`/
+  `restoreDeletedFacet()` aufgerufen) läuft, hat **kein** Polygon-Mesh — nur eine
+  Kontur-Polyline. Ein `ccGLWindowInterface::startPicking(POINT_OR_TRIANGLE_PICKING)`-Pick
+  (Dreieck-basiert, das Muster dieser Klasse für Pick & Trim/Close Corner/Mark Hole) trifft ein
+  solches Facet NIE, obwohl es visuell voll sichtbar ist (nur die Kontur, keine Dreiecke).
+  Betrifft jeden `ccFacet`, der aus einer anderen Quelle als dieser Plugin-Klasse selbst kommt
+  (geladenes Projekt, qRANSAC_SD, o. ä. — `PlanarEntityAdapter.h` dokumentiert die Klasse
+  bewusst als "quellenagnostisch"). Robuster Umgang (B35-Präzedenz,
+  `qPlaneRelations::handleMarkHolePick()`): PickingHub-Treffer nur als schneller Erstversuch
+  behandeln, bei Fehlschlag auf denselben Ray-Ebenen-Schnitt (`RelationEngine::
+  intersectRayWithPlane()` + `isPointInsideConvexPolygon()`) gegen
+  `PlanarEntityAdapter::collect(getSelectedEntities())` zurückfallen, den auch die Hover-Vorschau
+  nutzt — kein Pick-Modus-Wechsel nötig, keine Abhängigkeit von einem Mesh.
+
 ## Arbeitsregeln
 
 1. **Tasks einzeln ODER als Batch-Session gemäß Auftrag.** In Batch-Sessions gilt: ein
