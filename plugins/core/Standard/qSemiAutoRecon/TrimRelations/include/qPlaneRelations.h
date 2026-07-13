@@ -8,6 +8,7 @@
 #include <ccStdPluginInterface.h>
 
 #include <QAction>
+#include <QElapsedTimer>
 #include <QPointer>
 #include <QStringList>
 #include <QVariantMap>
@@ -80,6 +81,11 @@ protected slots:
 	//! two -- see handleCloseCornerPick()). Switches away from Pick & Trim if that is
 	//! currently active instead.
 	void onCloseCornerButtonClicked();
+	//! R16 (Bohrungsmarker): same two-stage semantics (switch-mode / start / exit -- see
+	//! onPickTrimButtonClicked()'s doc comment), for "Mark Hole". Unlike Pick & Trim/Close Corner
+	//! there is no "cancel just the current gesture" middle state -- Mark Hole is a ONE-click
+	//! gesture (see handleMarkHolePick()), so the only two states are mode-active/mode-inactive.
+	void onMarkHoleButtonClicked();
 	//! R9: the dialog was closed while the interactive mode was active -- full teardown.
 	void onDialogClosingWhileActive();
 
@@ -135,7 +141,12 @@ private:
 		//! stopInteractiveMode()'s reset).
 		PickTrim,
 		//! R11b (B16): three-click "Close Corner" -- see m_cornerAnchors.
-		CloseCorner
+		CloseCorner,
+		//! R16 (Bohrungsmarker): one-click "Mark Hole" -- see handleMarkHolePick(). Uses neither
+		//! m_hasAnchor/m_anchorEntity (Pick & Trim's single anchor) nor m_cornerAnchors (Close
+		//! Corner's list); its own hover-ring preview is a separate overlay (m_holeRingPreview
+		//! etc.), not the shared rubber-band/anchor-marker pair those two other gestures use.
+		MarkHole
 	};
 
 	//! R12c: every handlungsrelevante status message (aborts, no-ops, skips, overridden trims,
@@ -278,6 +289,42 @@ private:
 	//! stored as UniqueIDs, not raw pointers, so the gesture state itself never owns a
 	//! potentially dangling entity pointer across a delete).
 	std::vector<CornerAnchor> m_cornerAnchors;
+
+	// --- R16 (Bohrungsmarker): "Mark Hole" (one-click gesture) ----------------------------
+
+	//! R16: dispatched from onItemPicked() when m_gesture == MarkHole, instead of the two-/
+	//! three-click logic the other two gestures use. ONE click resolves immediately (P10 spec:
+	//! "EIN Klick platziert") -- no anchor state to manage across calls.
+	void handleMarkHolePick(const ccPickingListener::PickedItem& pickedItem);
+	//! R16: builds the three-entity "Hole NN" group (circle polyline, center point, 20 mm
+	//! normal-direction line toward the viewer) under the Holes root (findOrCreateHolesRoot()),
+	//! attaches metadata (source facet lineage UID, center, diameter, normal, schema version --
+	//! see this .cpp's own doc comment for the exact key list, mirrored into session-handoff.md
+	//! for the X0-Schnittstellen-Dokument), and returns the new group (nullptr on failure, e.g.
+	//! a degenerate ray/plane intersection). `viewerPosition` is the camera center at the moment
+	//! of the click (same local/display coordinate frame as `centerOnPlane`/`facetNormal` --
+	//! never toGlobal3d()'d, see RelationEngine::orientNormalTowardViewer()'s doc comment).
+	ccHObject* createHoleEntity(ccHObject* sourceFacet, const CCVector3d& centerOnPlane,
+	                            const CCVector3d& facetNormal, double diameterMeters,
+	                            const CCVector3d& viewerPosition);
+	//! R16: the "Holes" group directly under `parent` (found via metadata, like
+	//! findOrCreateInteractiveGroup()), created lazily on first use. R17: inserted collapsed
+	//! (autoExpandDBTree=false) via attachResultsRoot(), same convention as a trimmed facet.
+	ccHObject* findOrCreateHolesRoot(ccHObject* parent);
+	//! R16: 1-based running counter for "Hole NN" names/status messages, scoped to one Holes
+	//! root (read back from its existing children's count rather than a separate stored
+	//! counter -- no additional undo/persistence bookkeeping needed, consistent with how this
+	//! class names other auto-numbered groups).
+	int nextHoleNumber(ccHObject* holesRoot) const;
+	//! R16: builds the closed circle polyline (in the facet's plane, centered on `center`,
+	//! `diameterMeters` wide) that represents the hole's outline -- shared by createHoleEntity()
+	//! (the placed marker) and the DXF HOLES-layer export (onExportDxfRequested()), so the two
+	//! never drift apart. `normal` need not be unit (normalized internally); `segmentCount`
+	//! trades polyline density for file size (P10 doesn't specify a count -- a plain circle
+	//! approximation is the deliberate choice here, consistent with how ccFacet contours are
+	//! already just polylines, not NURBS).
+	static std::vector<CCVector3d> buildCirclePolygon(const CCVector3d& center, const CCVector3d& normal,
+	                                                  double diameterMeters, int segmentCount = 32);
 
 	// --- R11a (B15): undo for interactive actions -----------------------------------------
 
@@ -612,6 +659,21 @@ private:
 	void updateOverlay(int cursorX, int cursorY);
 	void showOverlay(bool visible);
 
+	//! R16: hover handler for the "Mark Hole" mode's cursor-ring preview -- separate from
+	//! updateOverlay()/showOverlay() (Pick & Trim/Close Corner's anchor-to-cursor rubber band),
+	//! since Mark Hole has no anchor at all, just a ring that follows the cursor whenever it
+	//! hovers a planar surface. Applies the Zeit-Gate (m_holeRingPreviewThrottle) and picks via
+	//! `ccPickingHub`'s already-active listener is NOT reused here -- picking every hover event
+	//! would cost a full triangle pick per mouse-move; this uses the exact same cheap
+	//! `pointPicking()`-only approach `SeededPlanePlugin::updateSeedPreview()` established (T4b),
+	//! by picking on the CURRENTLY HOVERED entity only if one was already resolved this
+	//! interactive session, i.e. reprojecting the last plane -- see .cpp for the exact,
+	//! documented tradeoff chosen.
+	void updateHoleRingPreview(int cursorX, int cursorY);
+	//! R16: shows/builds (visible=true) or hides+destroys (visible=false) the ring preview
+	//! overlay -- same create-on-show/destroy-on-hide lifecycle as showOverlay() above.
+	void showHoleRingPreview(bool visible);
+
 	//! R9e/R9j: every ccPointCloud in the DB tree that could occlude a plane pick, EXCEPT
 	//! this plugin's own results (a whole "PlaneRelations.CollectionType==RelationResults"
 	//! subtree is skipped, not just individually-tagged nodes -- see R9j Befund). R9e's
@@ -653,6 +715,20 @@ private:
 	ccPolyline* m_rubberBand;
 	ccPointCloud* m_anchorMarkerVertices;
 	ccPolyline* m_anchorMarker;
+
+	//! R16: "Mark Hole" cursor-ring preview -- a separate 2D-mode overlay entity (window-local,
+	//! same addToOwnDB()/setEnabled()/setGLTransformation() pattern AGENTS.md's Hover-Vorschau-
+	//! Fakten prescribe), never reused as/from m_rubberBand/m_anchorMarker (those two are Pick &
+	//! Trim/Close Corner's own two-anchor overlay, a different shape/lifecycle). Built once,
+	//! shown/hidden and repositioned per hover event; its vertex COUNT is fixed
+	//! (kHoleRingSegmentCount) but its RADIUS follows the dialog's live "Hole diameter" spinbox
+	//! value every update (see updateHoleRingPreview()).
+	ccPointCloud* m_holeRingVertices;
+	ccPolyline* m_holeRingPreview;
+	//! R16: Zeit-Gate (AGENTS.md Hover-Vorschau-Fakten, 30 ms precedent) -- this is the FIRST
+	//! hover path in Reiter 2 (Trim & Relations), so the gate is built in from the start rather
+	//! than retrofitted after a reported lag (T4b's own documented lesson).
+	QElapsedTimer m_holeRingPreviewThrottle;
 
 	//! R9e: clouds currently hidden via the "Hide point clouds" checkbox, with their
 	//! visibility state as it was right before hiding (restored verbatim on uncheck/

@@ -67,6 +67,16 @@ public:
 	//! third-click resolve time, like trimBothSides().
 	bool trimAllSurfaces() const;
 
+	//! R16 (Bohrungsmarker): same two-stage-click active/inactive text toggle as
+	//! setPickTrimActive()/setCloseCornerActive(), for the "Mark Hole" button (a ONE-click
+	//! gesture though -- see qPlaneRelations::handleMarkHolePick() -- so there is no anchor stage
+	//! for this one, just mode-active/mode-inactive).
+	void setMarkHoleActive(bool active);
+	//! R16: reads the "Hole diameter" spinbox, in METERS (project's native unit) -- the spinbox
+	//! itself displays millimeters (P10 spec), converted at exactly this one call site via
+	//! DxfUnits::millimetersToMeters() (the isolated R16/R19 conversion point).
+	double holeDiameterMeters() const;
+
 	//! R9e: forces the checkbox back to unchecked without emitting hidePointCloudsToggled
 	//! (used when qPlaneRelations restores cloud visibility on its own, e.g. mode teardown).
 	void setHidePointCloudsChecked(bool checked);
@@ -101,6 +111,11 @@ signals:
 	void pickTrimButtonClicked();
 	//! R11b (B16): same two-stage-click semantics, for "Close Corner" (three clicks).
 	void closeCornerButtonClicked();
+	//! R16 (Bohrungsmarker): "Mark Hole" button clicked, regardless of current state --
+	//! qPlaneRelations decides whether this starts the mode or exits it (same two-stage-toggle
+	//! convention as pickTrimButtonClicked()/closeCornerButtonClicked(), but the mode itself is a
+	//! ONE-click gesture, not two/three).
+	void markHoleButtonClicked();
 	//! R9: fired from closeEvent(), before the dialog actually closes.
 	void aboutToCloseWhileActive();
 	//! R9e: "Hide point clouds" checkbox toggled by the user.
@@ -178,6 +193,11 @@ private:
 	QPushButton* m_updateCornersButton;
 	QPushButton* m_pickTrimButton;
 	QPushButton* m_closeCornerButton;
+	//! R16: "Mark Hole" -- third exclusive interactive mode, alongside Pick & Trim/Close Corner.
+	QPushButton* m_markHoleButton;
+	//! R16: "Hole diameter" spinbox, displayed in mm (P10 spec) -- see holeDiameterMeters() for
+	//! the mm->m conversion at read time.
+	QDoubleSpinBox* m_holeDiameterSpin;
 	QPushButton* m_undoButton;
 	QPushButton* m_redoButton;
 	QPushButton* m_exportDxfButton;

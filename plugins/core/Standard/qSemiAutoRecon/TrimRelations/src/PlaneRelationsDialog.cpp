@@ -1,4 +1,5 @@
 #include "../include/PlaneRelationsDialog.h"
+#include "../include/DxfUnits.h"
 
 #include <QAbstractSpinBox>
 #include <QApplication>
@@ -65,6 +66,22 @@ namespace
 		spin->setMaximumWidth(90);
 		return spin;
 	}
+
+	//! R16: "Hole diameter" spinbox -- displayed/entered in millimeters (P10 spec), range 1-2000 mm
+	//! (P10: "sinnvolle Grenzen"), default 100 mm. Kept as a plain mm value here; the mm->m
+	//! conversion happens once, at read time (holeDiameterMeters()), via the single isolated
+	//! DxfUnits::millimetersToMeters() conversion point.
+	QDoubleSpinBox* makeHoleDiameterSpinBox(QWidget* parent)
+	{
+		QDoubleSpinBox* spin = new QDoubleSpinBox(parent);
+		spin->setDecimals(1);
+		spin->setRange(1.0, 2000.0);
+		spin->setSingleStep(5.0);
+		spin->setValue(100.0);
+		spin->setSuffix(QStringLiteral(" mm"));
+		spin->setMaximumWidth(90);
+		return spin;
+	}
 }
 
 PlaneRelationsDialog::PlaneRelationsDialog(QWidget* parent)
@@ -88,6 +105,8 @@ PlaneRelationsDialog::PlaneRelationsDialog(QWidget* parent)
 	, m_updateCornersButton(new QPushButton(tr("Update Corners"), this))
 	, m_pickTrimButton(new QPushButton(tr("Pick & Trim (Esc)"), this))
 	, m_closeCornerButton(new QPushButton(tr("Close Corner (Esc)"), this))
+	, m_markHoleButton(new QPushButton(tr("Mark Hole (Esc)"), this))
+	, m_holeDiameterSpin(makeHoleDiameterSpinBox(this))
 	, m_undoButton(new QPushButton(tr("Undo (Ctrl+Z)"), this))
 	, m_redoButton(new QPushButton(tr("Redo (Ctrl+Y)"), this))
 	, m_exportDxfButton(new QPushButton(tr("Export DXF..."), this))
@@ -125,6 +144,14 @@ PlaneRelationsDialog::PlaneRelationsDialog(QWidget* parent)
 	interactiveLayout->addWidget(m_trimBothCheck, 0, 1);
 	interactiveLayout->addWidget(m_closeCornerButton, 1, 0);
 	interactiveLayout->addWidget(m_trimAllCheck, 1, 1);
+	// R16: third exclusive interactive mode, same row/column convention as the two above --
+	// button in column 0, its own parameter (the diameter, read live like Trim both/Trim all's
+	// checkboxes) in column 1.
+	interactiveLayout->addWidget(m_markHoleButton, 2, 0);
+	QHBoxLayout* holeDiameterLayout = new QHBoxLayout();
+	holeDiameterLayout->addWidget(new QLabel(tr("Hole diameter"), this));
+	holeDiameterLayout->addWidget(m_holeDiameterSpin);
+	interactiveLayout->addLayout(holeDiameterLayout, 2, 1);
 
 	QGroupBox* displayGroup = new QGroupBox(tr("Display"), this);
 	QVBoxLayout* displayLayout = new QVBoxLayout(displayGroup);
@@ -193,6 +220,7 @@ PlaneRelationsDialog::PlaneRelationsDialog(QWidget* parent)
 	connect(m_updateCornersButton, &QPushButton::clicked, this, &PlaneRelationsDialog::updateCornersRequested);
 	connect(m_pickTrimButton, &QPushButton::clicked, this, &PlaneRelationsDialog::pickTrimButtonClicked);
 	connect(m_closeCornerButton, &QPushButton::clicked, this, &PlaneRelationsDialog::closeCornerButtonClicked);
+	connect(m_markHoleButton, &QPushButton::clicked, this, &PlaneRelationsDialog::markHoleButtonClicked);
 	connect(m_hidePointCloudsCheck, &QCheckBox::toggled, this, &PlaneRelationsDialog::hidePointCloudsToggled);
 	connect(m_hidePlanesCheck, &QCheckBox::toggled, this, &PlaneRelationsDialog::hidePlanesToggled);
 	connect(m_undoButton, &QPushButton::clicked, this, &PlaneRelationsDialog::undoRequested);
@@ -258,6 +286,20 @@ void PlaneRelationsDialog::setCloseCornerActive(bool active)
 bool PlaneRelationsDialog::trimAllSurfaces() const
 {
 	return m_trimAllCheck->isChecked();
+}
+
+void PlaneRelationsDialog::setMarkHoleActive(bool active)
+{
+	m_markHoleButton->setText(active ? tr("Exit Mark Hole (Esc)") : tr("Mark Hole (Esc)"));
+	m_markHoleButton->setStyleSheet(active ? QStringLiteral("background-color: #ffd27f;") : QString());
+}
+
+double PlaneRelationsDialog::holeDiameterMeters() const
+{
+	// R16: the ONE conversion call site for this dialog's own reading of the spinbox -- the
+	// spinbox itself stores/displays millimeters (P10 spec), DxfUnits::millimetersToMeters() is
+	// the single isolated mm<->m factor (same one toMillimeters()/DxfExporter use).
+	return DxfUnits::millimetersToMeters(m_holeDiameterSpin->value());
 }
 
 bool PlaneRelationsDialog::includeFacetOutlines() const

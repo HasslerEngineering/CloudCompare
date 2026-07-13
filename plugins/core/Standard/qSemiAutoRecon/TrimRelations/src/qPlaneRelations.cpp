@@ -3,6 +3,7 @@
 #include "../include/PlaneRelationsDialog.h"
 #include "../include/DxfCsvBuilder.h"
 #include "../include/DxfExporter.h"
+#include "../include/DxfUnits.h"
 
 #include <ccColorTypes.h>
 #include <ccFacet.h>
@@ -117,6 +118,24 @@ namespace
 	// by name), same pattern as findExistingResultsRoot()'s use of kMetaCollectionType.
 	const char* kCollectionTypeInteractiveGroup = "InteractiveGroup";
 	const char* kInteractiveGroupName = "Interactive";
+	// R16 (Bohrungsmarker): the "Holes" subfolder under a results root, found by metadata (same
+	// convention as kCollectionTypeInteractiveGroup above), created lazily on first "Mark Hole"
+	// click (findOrCreateHolesRoot()).
+	const char* kCollectionTypeHolesRoot = "HoleResults";
+	const char* kHolesRootName = "Holes";
+	// R16: per-hole-group metadata (X0-Schnittstellen-Dokument reads these keys, see
+	// createHoleEntity()'s own doc comment and session-handoff.md's R16 entry for the full list).
+	// kMetaType == "Hole" for a hole group (reuses the existing kMetaType key/namespace, distinct
+	// value from "InteractiveEdge"/"CornerPoint"/etc.).
+	const char* kMetaHoleSourceFacetUniqueId = "PlaneRelations.HoleSourceFacetUniqueID";
+	const char* kMetaHoleSourceFacetName = "PlaneRelations.HoleSourceFacetName";
+	const char* kMetaHoleCenterX = "PlaneRelations.HoleCenterX";
+	const char* kMetaHoleCenterY = "PlaneRelations.HoleCenterY";
+	const char* kMetaHoleCenterZ = "PlaneRelations.HoleCenterZ";
+	const char* kMetaHoleDiameter = "PlaneRelations.HoleDiameter";
+	const char* kMetaHoleNormalX = "PlaneRelations.HoleNormalX";
+	const char* kMetaHoleNormalY = "PlaneRelations.HoleNormalY";
+	const char* kMetaHoleNormalZ = "PlaneRelations.HoleNormalZ";
 	const char* kB27TraceMarkerName = "qPlaneRelations_trace.ON";
 	const char* kB27TraceLogName = "qPlaneRelations_trace.log";
 	constexpr size_t kB27LoopGuardFloor = 1000000;
@@ -762,6 +781,8 @@ qPlaneRelations::qPlaneRelations(QObject* parent)
 	, m_rubberBand(nullptr)
 	, m_anchorMarkerVertices(nullptr)
 	, m_anchorMarker(nullptr)
+	, m_holeRingVertices(nullptr)
+	, m_holeRingPreview(nullptr)
 	, m_action(nullptr)
 	, m_dialog(nullptr)
 	, m_resultsRoot(nullptr)
@@ -877,6 +898,7 @@ PlaneRelationsDialog* qPlaneRelations::activateForEmbedding()
 		connect(m_dialog, &PlaneRelationsDialog::computeRequested, this, &qPlaneRelations::onComputeRequested);
 		connect(m_dialog, &PlaneRelationsDialog::pickTrimButtonClicked, this, &qPlaneRelations::onPickTrimButtonClicked);
 		connect(m_dialog, &PlaneRelationsDialog::closeCornerButtonClicked, this, &qPlaneRelations::onCloseCornerButtonClicked);
+		connect(m_dialog, &PlaneRelationsDialog::markHoleButtonClicked, this, &qPlaneRelations::onMarkHoleButtonClicked);
 		connect(m_dialog, &PlaneRelationsDialog::aboutToCloseWhileActive, this, &qPlaneRelations::onDialogClosingWhileActive);
 		connect(m_dialog, &PlaneRelationsDialog::hidePointCloudsToggled, this, &qPlaneRelations::onHidePointCloudsToggled);
 		connect(m_dialog, &PlaneRelationsDialog::hidePlanesToggled, this, &qPlaneRelations::onHidePlanesToggled);
@@ -1850,6 +1872,34 @@ void qPlaneRelations::rewriteUidEverywhere(unsigned oldUid, unsigned newUid)
 			}
 		}
 	}
+
+	// R16 (Bohrungsmarker): a Hole group's PlaneRelations.HoleSourceFacetUniqueID must follow the
+	// same rewrite -- this is the "an die bestehende UID-Rewrite-Maschinerie der Undo-Snapshots
+	// anschliessen" hook P10 asks for. Scoped to every Hole group currently in the DB tree (not
+	// just ones tied to THIS undo/redo action -- a hole's source facet can be superseded by a
+	// LATER, unrelated trim too, same "search the whole tree" reasoning collectObstructingClouds()
+	// already uses), found via metadata rather than name (kMetaType == "Hole"). Cheap: hole groups
+	// are few compared to the point-cloud-heavy trees the DB-wide scans elsewhere in this class
+	// already walk.
+	if (m_app && m_app->dbRootObject())
+	{
+		std::vector<ccHObject*> toVisit;
+		toVisit.push_back(m_app->dbRootObject());
+		while (!toVisit.empty())
+		{
+			ccHObject* node = toVisit.back();
+			toVisit.pop_back();
+			if (node->getMetaData(kMetaType).toString() == QStringLiteral("Hole")
+			    && node->getMetaData(kMetaHoleSourceFacetUniqueId).toUInt() == oldUid)
+			{
+				node->setMetaData(kMetaHoleSourceFacetUniqueId, newUid);
+			}
+			for (unsigned i = 0; i < node->getChildrenNumber(); ++i)
+			{
+				toVisit.push_back(node->getChild(i));
+			}
+		}
+	}
 }
 
 namespace
@@ -2447,9 +2497,68 @@ void qPlaneRelations::onExportDxfRequested()
 	}
 	const std::vector<PlanarSurface> dxfFacets = m_dialog->includeFacetOutlines() ? facetSurfaces : std::vector<PlanarSurface>();
 
-	if (edges.empty() && corners.empty() && dxfFacets.empty())
+	// --- holes (R16/Bohrungsmarker): GESTURE results, read from the DB (R18 convention: gesture
+	// entities are DB-backed, only Auto content is live-computed) -- scanned under the same
+	// results root used for the gesture edges above (Holes is a direct child of `root`, see
+	// findOrCreateHolesRoot()). Global-Shift handled the same way as the gesture edges
+	// (toGlobal3d() on each hole entity's own points).
+	std::vector<DxfCsvBuilder::ExportHole> holes;
 	{
-		const QString msg = tr("Export DXF: nothing to export (no edges, corners or visible facet outlines found).");
+		ccHObject* holesRoot = nullptr;
+		if (root)
+		{
+			for (unsigned i = 0; i < root->getChildrenNumber(); ++i)
+			{
+				ccHObject* child = root->getChild(i);
+				if (child && child->getMetaData(kMetaCollectionType).toString() == QString(kCollectionTypeHolesRoot))
+				{
+					holesRoot = child;
+					break;
+				}
+			}
+		}
+		if (holesRoot)
+		{
+			for (unsigned i = 0; i < holesRoot->getChildrenNumber(); ++i)
+			{
+				ccHObject* holeGroup = holesRoot->getChild(i);
+				if (!holeGroup || holeGroup->getMetaData(kMetaType).toString() != QStringLiteral("Hole"))
+				{
+					continue;
+				}
+				DxfCsvBuilder::ExportHole h;
+				h.name = holeGroup->getName().toStdString();
+				h.facetName = holeGroup->getMetaData(kMetaHoleSourceFacetName).toString().toStdString();
+				h.facetUniqueId = holeGroup->getMetaData(kMetaHoleSourceFacetUniqueId).toUInt();
+				const CCVector3d localCenter(holeGroup->getMetaData(kMetaHoleCenterX).toDouble(),
+				                             holeGroup->getMetaData(kMetaHoleCenterY).toDouble(),
+				                             holeGroup->getMetaData(kMetaHoleCenterZ).toDouble());
+				// Same Global-Shift convention as the gesture edges above: convert via the hole
+				// group's own toGlobal3d() (a plain ccHObject group has no Global Shift of its
+				// own -- the metadata is stored in the SAME frame the child entities' points are,
+				// so reuse the circle child's toGlobal3d() if present, else the group's own
+				// (identity fallback, matches how a bare ccHObject behaves)).
+				CCVector3d globalCenter = localCenter;
+				if (ccHObject* circleChild = holeGroup->getChildrenNumber() > 0 ? holeGroup->getChild(0) : nullptr)
+				{
+					if (circleChild->isKindOf(CC_TYPES::POLY_LINE))
+					{
+						globalCenter = static_cast<ccPolyline*>(circleChild)->toGlobal3d(toCCVector3(localCenter));
+					}
+				}
+				h.center = globalCenter;
+				h.diameter = holeGroup->getMetaData(kMetaHoleDiameter).toDouble();
+				h.normal = CCVector3d(holeGroup->getMetaData(kMetaHoleNormalX).toDouble(),
+				                      holeGroup->getMetaData(kMetaHoleNormalY).toDouble(),
+				                      holeGroup->getMetaData(kMetaHoleNormalZ).toDouble());
+				holes.push_back(std::move(h));
+			}
+		}
+	}
+
+	if (edges.empty() && corners.empty() && dxfFacets.empty() && holes.empty())
+	{
+		const QString msg = tr("Export DXF: nothing to export (no edges, corners, visible facet outlines or holes found).");
 		m_dialog->setStatusMessage(msg);
 		logToConsole(msg);
 		return;
@@ -2462,7 +2571,7 @@ void qPlaneRelations::onExportDxfRequested()
 	}
 
 	QString dxfError;
-	if (!DxfExporter::WriteDxf(filename, edges, corners, dxfFacets, &dxfError))
+	if (!DxfExporter::WriteDxf(filename, edges, corners, dxfFacets, holes, &dxfError))
 	{
 		const QString msg = tr("Export DXF failed: %1").arg(dxfError);
 		m_dialog->setStatusMessage(msg);
@@ -2489,12 +2598,38 @@ void qPlaneRelations::onExportDxfRequested()
 		}
 	}
 
-	const QString msg = tr("Export DXF: %1 edge(s), %2 corner(s), %3 outline(s) -> '%4'%5")
+	// R16: hole CSV companion -- own file (own column schema, distinct from the facet CSV
+	// above), same "<basename>_holes.csv" naming so both companions sit next to the DXF and are
+	// unambiguous about which one is which. Written whenever holes exist, independent of the
+	// "Export CSV companion" checkbox's OWN gate for the facet CSV (P10 doesn't tie the hole CSV
+	// to that checkbox -- holes are gesture results, always exported alongside the DXF HOLES
+	// layer they describe, mirroring how EDGES/CORNERS never had an optional-CSV gate either).
+	QString holeCsvNote;
+	if (!holes.empty())
+	{
+		const QFileInfo dxfInfo(filename);
+		const QString holeCsvPath = QDir(dxfInfo.absolutePath()).filePath(dxfInfo.completeBaseName() + QStringLiteral("_holes.csv"));
+		QFile holeCsvFile(holeCsvPath);
+		if (holeCsvFile.open(QIODevice::WriteOnly | QIODevice::Text))
+		{
+			const std::string csv = DxfCsvBuilder::buildHoleCsv(holes);
+			holeCsvFile.write(csv.data(), static_cast<qint64>(csv.size()));
+			holeCsvFile.close();
+			holeCsvNote = tr(", hole CSV '%1'").arg(QFileInfo(holeCsvPath).fileName());
+		}
+		else
+		{
+			holeCsvNote = tr(" (hole CSV companion FAILED to write)");
+		}
+	}
+
+	const QString msg = tr("Export DXF: %1 edge(s), %2 corner(s), %3 outline(s), %4 hole(s) -> '%5'%6%7")
 	                        .arg(edges.size())
 	                        .arg(corners.size())
 	                        .arg(dxfFacets.size())
+	                        .arg(holes.size())
 	                        .arg(QFileInfo(filename).fileName())
-	                        .arg(csvNote);
+	                        .arg(csvNote, holeCsvNote);
 	m_dialog->setStatusMessage(msg);
 	logToConsole(msg);
 }
@@ -3143,6 +3278,10 @@ void qPlaneRelations::startInteractiveMode(InteractiveGesture gesture)
 			m_dialog->setCloseCornerActive(true);
 			m_dialog->setStatusMessage(tr("Close Corner: click the first of three surfaces."));
 			break;
+		case InteractiveGesture::MarkHole:
+			m_dialog->setMarkHoleActive(true);
+			m_dialog->setStatusMessage(tr("Mark Hole: hover a facet, then click to place."));
+			break;
 		}
 	}
 }
@@ -3185,19 +3324,39 @@ void qPlaneRelations::stopInteractiveMode()
 	// restoreObstructingClouds()) is deliberately mode-independent state already; simply not
 	// touching it here is the whole fix.
 
+	// R16: the ring preview is its own overlay (not part of cancelCurrentGesture()'s
+	// showOverlay(false) above, which only ever manages the rubber-band/anchor-marker pair) --
+	// torn down unconditionally here too, harmless no-op if Mark Hole was never the active
+	// gesture (showHoleRingPreview(false) is idempotent, mirrors showOverlay()'s own contract).
+	showHoleRingPreview(false);
+	m_holeRingPreviewThrottle.invalidate();
+
 	const InteractiveGesture endedGesture = m_gesture;
 	m_gesture = InteractiveGesture::PickTrim;
 
 	if (m_dialog)
 	{
-		// Both reset unconditionally -- only one could have been active, and this also covers
-		// the "switch mode" callers (onPickTrimButtonClicked()/onCloseCornerButtonClicked())
-		// that call stopInteractiveMode() on the OTHER mode before starting their own.
+		// All three reset unconditionally -- only one could have been active, and this also
+		// covers the "switch mode" callers (onPickTrimButtonClicked()/onCloseCornerButtonClicked()/
+		// onMarkHoleButtonClicked()) that call stopInteractiveMode() on the OTHER mode before
+		// starting their own.
 		m_dialog->setPickTrimActive(false);
 		m_dialog->setCloseCornerActive(false);
-		QString endedMessage = (endedGesture == InteractiveGesture::CloseCorner)
-		    ? tr("Close Corner mode ended.")
-		    : tr("Pick & Trim mode ended.");
+		m_dialog->setMarkHoleActive(false);
+		QString endedMessage;
+		switch (endedGesture)
+		{
+		case InteractiveGesture::CloseCorner:
+			endedMessage = tr("Close Corner mode ended.");
+			break;
+		case InteractiveGesture::MarkHole:
+			endedMessage = tr("Mark Hole mode ended.");
+			break;
+		case InteractiveGesture::PickTrim:
+		default:
+			endedMessage = tr("Pick & Trim mode ended.");
+			break;
+		}
 		m_dialog->setStatusMessage(endedMessage);
 	}
 }
@@ -3618,6 +3777,30 @@ void qPlaneRelations::onCloseCornerButtonClicked()
 	}
 }
 
+void qPlaneRelations::onMarkHoleButtonClicked()
+{
+	// R16: another gesture is active instead -- switch modes (same convention as
+	// onPickTrimButtonClicked()/onCloseCornerButtonClicked()).
+	if (m_interactiveModeActive && m_gesture != InteractiveGesture::MarkHole)
+	{
+		stopInteractiveMode();
+		startInteractiveMode(InteractiveGesture::MarkHole);
+		return;
+	}
+
+	if (!m_interactiveModeActive)
+	{
+		startInteractiveMode(InteractiveGesture::MarkHole);
+	}
+	else
+	{
+		// R16: Mark Hole is a ONE-click gesture -- there is no in-progress-anchor "cancel just
+		// the gesture" middle state (unlike Pick & Trim/Close Corner), so a second button click
+		// while already active always exits the mode entirely.
+		stopInteractiveMode();
+	}
+}
+
 void qPlaneRelations::onDialogClosingWhileActive()
 {
 	if (m_interactiveModeActive)
@@ -3653,9 +3836,21 @@ void qPlaneRelations::onInteractiveMouseMoved(int x, int y, Qt::MouseButtons but
 
 	if (buttons != Qt::NoButton)
 	{
-		// Dragging (camera rotation/pan/zoom) -- no rubber-band update; the window's own
+		// Dragging (camera rotation/pan/zoom) -- no rubber-band/ring update; the window's own
 		// click-vs-drag discrimination independently ensures a drag never reaches
 		// onItemPicked() either (see the class-level R9 doc comment in the header).
+		if (m_gesture == InteractiveGesture::MarkHole)
+		{
+			showHoleRingPreview(false);
+		}
+		return;
+	}
+
+	// R16: Mark Hole's cursor-ring preview -- separate branch, no anchor state involved (unlike
+	// Pick & Trim/Close Corner's updateOverlay(), which only ever runs once an anchor is set).
+	if (m_gesture == InteractiveGesture::MarkHole)
+	{
+		updateHoleRingPreview(x, y);
 		return;
 	}
 
@@ -3690,6 +3885,13 @@ void qPlaneRelations::onItemPicked(const ccPickingListener::PickedItem& pickedIt
 	if (m_gesture == InteractiveGesture::CloseCorner)
 	{
 		handleCloseCornerPick(pickedItem);
+		return;
+	}
+	// R16: Mark Hole's one-click gesture -- same "own handler, no anchor state" reasoning as
+	// Close Corner above, just simpler (resolves on the very first pick).
+	if (m_gesture == InteractiveGesture::MarkHole)
+	{
+		handleMarkHolePick(pickedItem);
 		return;
 	}
 
@@ -3894,6 +4096,455 @@ void qPlaneRelations::handleCloseCornerPick(const ccPickingListener::PickedItem&
 	performCloseCorner(first.entityUid, first.point3D,
 	                   second.entityUid, second.point3D,
 	                   third.entityUid, third.point3D, trimAll);
+}
+
+// --- R16 (Bohrungsmarker): "Mark Hole" (one-click gesture) --------------------------------
+
+void qPlaneRelations::showHoleRingPreview(bool visible)
+{
+	if (visible)
+	{
+		if (!m_interactiveWindow || m_holeRingPreview)
+		{
+			return;
+		}
+
+		// Same 2D-mode screen-space overlay technique as m_anchorMarker (a closed polyline of
+		// centered-GL-coordinate vertices) -- but the vertex COUNT here is fixed at
+		// kHoleRingSegmentCount (a ring, not a 4-point square), and its radius is recomputed
+		// every updateHoleRingPreview() call from the dialog's live "Hole diameter" value.
+		constexpr unsigned kHoleRingSegmentCount = 32;
+		m_holeRingVertices = new ccPointCloud();
+		m_holeRingVertices->reserve(kHoleRingSegmentCount);
+		for (unsigned i = 0; i < kHoleRingSegmentCount; ++i)
+		{
+			m_holeRingVertices->addPoint(CCVector3(0, 0, 0));
+		}
+		m_holeRingVertices->setEnabled(false);
+
+		m_holeRingPreview = new ccPolyline(m_holeRingVertices);
+		m_holeRingPreview->addChild(m_holeRingVertices);
+		m_holeRingPreview->reserve(kHoleRingSegmentCount);
+		m_holeRingPreview->addPointIndex(0, kHoleRingSegmentCount);
+		m_holeRingPreview->setClosed(true);
+		m_holeRingPreview->set2DMode(true);
+		m_holeRingPreview->setForeground(true);
+		m_holeRingPreview->setWidth(2);
+		m_holeRingPreview->setTempColor(ccColor::Rgb(255, 150, 0));
+		m_holeRingPreview->setVisible(false); // hidden until the first successful hover hit
+		m_interactiveWindow->addToOwnDB(m_holeRingPreview);
+	}
+	else
+	{
+		if (m_interactiveWindow && m_holeRingPreview)
+		{
+			m_interactiveWindow->removeFromOwnDB(m_holeRingPreview);
+			delete m_holeRingPreview; // also deletes the child vertices cloud (default addChild flags)
+		}
+		m_holeRingPreview = nullptr;
+		m_holeRingVertices = nullptr;
+		if (m_interactiveWindow)
+		{
+			m_interactiveWindow->redraw(true, false);
+		}
+	}
+}
+
+void qPlaneRelations::updateHoleRingPreview(int cursorX, int cursorY)
+{
+	if (!m_interactiveWindow || !m_app || !m_dialog)
+	{
+		return;
+	}
+
+	// AGENTS.md Hover-Vorschau-Fakten (T4b): this is the FIRST hover path in Reiter 2, and this
+	// handler picks (ray/plane intersections below) on every call it doesn't throttle away --
+	// the Zeit-Gate is built in from the start, not retrofitted after a reported lag.
+	constexpr qint64 kHoleRingPreviewMinIntervalMs = 30; // same kSeedPreviewMinIntervalMs precedent
+	if (m_holeRingPreviewThrottle.isValid() && m_holeRingPreviewThrottle.elapsed() < kHoleRingPreviewMinIntervalMs)
+	{
+		return; // drop this event; a subsequent (or the final) mouseMoved event will supersede it
+	}
+	m_holeRingPreviewThrottle.start();
+
+	// R16/P10 "billigerer Weg": rather than a full ccPickingHub triangle pick per hover event
+	// (async round-trip, designed for genuine clicks) or a `pointPicking()` octree query (meant
+	// for raw point clouds, not planar facets), this reprojects the cursor as a camera ray and
+	// intersects it directly against the CURRENTLY SELECTED planar entities' own planes (same
+	// qBroom precedent AGENTS.md references: "Ebenen-Intersection statt Cloud-Pick"). Selected
+	// entities are typically a handful of facets/planes -- cheap even every 30 ms, no octree
+	// build/traversal needed at all.
+	ccGLCameraParameters camera;
+	m_interactiveWindow->getGLCameraParameters(camera);
+	const QPointF cornerPos = m_interactiveWindow->toCornerGLCoordinates(cursorX, cursorY);
+	CCVector3d rayNear;
+	CCVector3d rayFar;
+	if (!camera.unproject(CCVector3d(cornerPos.x(), cornerPos.y(), 0.0), rayNear)
+	    || !camera.unproject(CCVector3d(cornerPos.x(), cornerPos.y(), 1.0), rayFar))
+	{
+		showHoleRingPreview(false);
+		return;
+	}
+	const CCVector3d rayDirection = rayFar - rayNear;
+
+	const std::vector<PlanarEntityAdapter::CollectedEntity> collected =
+	    PlanarEntityAdapter::collect(m_app->getSelectedEntities());
+
+	// Nearest valid hit (smallest ray parameter t >= 0, i.e. closest to the camera) across every
+	// candidate surface -- mirrors "whichever facet is actually under the cursor" even when
+	// several selected facets overlap in screen space.
+	bool haveHit = false;
+	CCVector3d bestHit(0, 0, 0);
+	CCVector3d bestNormal(0, 0, 1);
+	double bestT = std::numeric_limits<double>::max();
+	for (const PlanarEntityAdapter::CollectedEntity& item : collected)
+	{
+		CCVector3d hit;
+		if (!RelationEngine::intersectRayWithPlane(rayNear, rayDirection, item.surface.normal, item.surface.d, hit))
+		{
+			continue;
+		}
+		// Only in front of the camera (t in [0,1] would be between near/far clip planes, but any
+		// t > 0 along this direction is "in front of" rayNear -- consistent with how the qBroom
+		// precedent uses the same near/far unproject pair as two points ON the ray, not a
+		// normalized [0,1] depth range).
+		const double t = rayDirection.norm() > 1e-12 ? (hit - rayNear).norm() / rayDirection.norm() : -1.0;
+		if (t < 0.0)
+		{
+			continue;
+		}
+		if (!RelationEngine::isPointInsideConvexPolygon(hit, item.surface.boundary, m_dialog->relationParams().proximityGate))
+		{
+			continue; // cursor ray crosses this plane, but outside the facet's own boundary
+		}
+		if (t < bestT)
+		{
+			bestT = t;
+			bestHit = hit;
+			bestNormal = item.surface.normal;
+			haveHit = true;
+		}
+	}
+
+	if (!haveHit)
+	{
+		showHoleRingPreview(false);
+		return;
+	}
+
+	showHoleRingPreview(true); // no-op if already shown (idempotent, mirrors showOverlay())
+	if (!m_holeRingPreview)
+	{
+		return;
+	}
+
+	// Build the ring's 3D circle (in the hovered facet's plane) then project every vertex to the
+	// same centered-screen-coordinate frame updateOverlay() uses for the rubber band/anchor
+	// marker, so all this mode's overlays share one visual convention.
+	const double diameterMeters = m_dialog->holeDiameterMeters();
+	const std::vector<CCVector3d> circle3D = buildCirclePolygon(bestHit, bestNormal, diameterMeters);
+	const unsigned vertexCount = std::min(static_cast<unsigned>(circle3D.size()), m_holeRingVertices->size());
+	for (unsigned i = 0; i < vertexCount; ++i)
+	{
+		CCVector3d projected2D;
+		camera.project(circle3D[i], projected2D);
+		const CCVector3 centered(static_cast<PointCoordinateType>(projected2D.x - camera.viewport[2] / 2),
+		                         static_cast<PointCoordinateType>(projected2D.y - camera.viewport[3] / 2),
+		                         0);
+		*const_cast<CCVector3*>(m_holeRingVertices->getPointPersistentPtr(i)) = centered;
+	}
+	m_holeRingPreview->setVisible(true);
+	m_interactiveWindow->redraw(true, false);
+}
+
+std::vector<CCVector3d> qPlaneRelations::buildCirclePolygon(const CCVector3d& center, const CCVector3d& normal,
+                                                            double diameterMeters, int segmentCount)
+{
+	std::vector<CCVector3d> polygon;
+	if (segmentCount < 3 || diameterMeters <= 0.0)
+	{
+		return polygon;
+	}
+
+	const double normalLength = normal.norm();
+	if (normalLength < 1e-12)
+	{
+		return polygon;
+	}
+	const CCVector3d unitNormal = normal * (1.0 / normalLength);
+
+	// Any vector not parallel to unitNormal, then Gram-Schmidt it into the plane -- same
+	// "build an in-plane frame from a normal" approach RelationEngine.cpp's buildPlaneFrame()
+	// uses internally (kept local here since that helper is in an anonymous namespace).
+	CCVector3d arbitrary(1, 0, 0);
+	if (std::abs(unitNormal.dot(arbitrary)) > 0.9)
+	{
+		arbitrary = CCVector3d(0, 1, 0);
+	}
+	CCVector3d u = arbitrary - unitNormal * unitNormal.dot(arbitrary);
+	u.normalize();
+	const CCVector3d v = unitNormal.cross(u);
+
+	const double radius = diameterMeters / 2.0;
+	polygon.reserve(static_cast<size_t>(segmentCount));
+	for (int i = 0; i < segmentCount; ++i)
+	{
+		const double angle = 2.0 * 3.14159265358979323846 * static_cast<double>(i) / static_cast<double>(segmentCount);
+		polygon.push_back(center + u * (radius * std::cos(angle)) + v * (radius * std::sin(angle)));
+	}
+	return polygon;
+}
+
+ccHObject* qPlaneRelations::findOrCreateHolesRoot(ccHObject* parent)
+{
+	if (!parent)
+	{
+		return nullptr;
+	}
+
+	for (unsigned i = 0; i < parent->getChildrenNumber(); ++i)
+	{
+		ccHObject* child = parent->getChild(i);
+		if (child && child->getMetaData(kMetaCollectionType).toString() == QString(kCollectionTypeHolesRoot))
+		{
+			return child;
+		}
+	}
+
+	ccHObject* holesRoot = makeResultsGroup(kHolesRootName);
+	QVariantMap metadata;
+	metadata[kMetaSchemaVersion] = kPlaneRelationsMetadataSchemaVersion;
+	metadata[kMetaCollectionType] = QString(kCollectionTypeHolesRoot);
+	holesRoot->setMetaData(metadata, true);
+	// Same "already-parented, then addToDB()" pattern as attachResultsRoot()'s other callers.
+	attachResultsRoot(holesRoot, parent);
+	return holesRoot;
+}
+
+int qPlaneRelations::nextHoleNumber(ccHObject* holesRoot) const
+{
+	// R16: 1-based, scoped to this Holes root -- simply the current child count + 1 (children
+	// are never renumbered/reordered elsewhere in this class, same convention as every other
+	// auto-named entity here). Deleting a hole (if a future task adds that) would leave a gap
+	// rather than collide -- acceptable, matches how e.g. seed IDs are handled elsewhere
+	// (T6: "keine Re-Nummerierung").
+	return holesRoot ? static_cast<int>(holesRoot->getChildrenNumber()) + 1 : 1;
+}
+
+ccHObject* qPlaneRelations::createHoleEntity(ccHObject* sourceFacet, const CCVector3d& centerOnPlane,
+                                             const CCVector3d& facetNormal, double diameterMeters,
+                                             const CCVector3d& viewerPosition)
+{
+	if (!m_app || !sourceFacet)
+	{
+		return nullptr;
+	}
+
+	ccHObject* commonParent = findCommonAncestor({ sourceFacet });
+	ccHObject* resultsRoot = findExistingResultsRoot(commonParent);
+	if (!resultsRoot)
+	{
+		resultsRoot = makeResultsGroup("Plane Relations");
+		QVariantMap rootMetadata;
+		rootMetadata[kMetaSchemaVersion] = kPlaneRelationsMetadataSchemaVersion;
+		rootMetadata[kMetaCollectionType] = QStringLiteral("RelationResults");
+		rootMetadata[kMetaSourcePlugin] = QStringLiteral("qPlaneRelations");
+		resultsRoot->setMetaData(rootMetadata, true);
+		attachResultsRoot(resultsRoot, commonParent);
+		m_resultsRoot = resultsRoot;
+	}
+
+	ccHObject* holesRoot = findOrCreateHolesRoot(resultsRoot);
+	if (!holesRoot)
+	{
+		return nullptr;
+	}
+
+	// R16 Umsetzungspunkt 3c: the circle polyline (facet plane, at the click point).
+	const std::vector<CCVector3d> circle3D = buildCirclePolygon(centerOnPlane, facetNormal, diameterMeters);
+	if (circle3D.size() < 3)
+	{
+		return nullptr; // degenerate (shouldn't happen -- diameter/segment count are both fixed)
+	}
+
+	// R16: the normal used for the 20 mm marker line is oriented toward the viewer's position AT
+	// THE MOMENT OF THE CLICK (P10 spec) -- computed once here, reused for both the line geometry
+	// and the metadata below, so the two can never disagree.
+	const CCVector3d orientedNormal = RelationEngine::orientNormalTowardViewer(facetNormal, centerOnPlane, viewerPosition);
+
+	const int holeNumber = nextHoleNumber(holesRoot);
+	const QString holeGroupName = QString("Hole %1").arg(holeNumber, 2, 10, QChar('0'));
+	ccHObject* holeGroup = makeResultsGroup(holeGroupName);
+
+	// --- (a) circle polyline ---------------------------------------------------------------
+	ccPointCloud* circleVertices = new ccPointCloud();
+	if (!circleVertices->reserve(static_cast<unsigned>(circle3D.size())))
+	{
+		delete circleVertices;
+		delete holeGroup;
+		return nullptr;
+	}
+	for (const CCVector3d& p : circle3D)
+	{
+		circleVertices->addPoint(toCCVector3(p));
+	}
+	ccPolyline* circlePolyline = new ccPolyline(circleVertices);
+	circlePolyline->addChild(circleVertices);
+	circlePolyline->reserve(static_cast<unsigned>(circle3D.size()));
+	circlePolyline->addPointIndex(0, static_cast<unsigned>(circle3D.size()));
+	circlePolyline->setClosed(true);
+	circlePolyline->setName(holeGroupName + QStringLiteral(" Circle"));
+	circlePolyline->setColor(kCornerColor); // magenta, consistent with other plugin-drawn markers
+	circlePolyline->showColors(true);
+	circlePolyline->setWidth(2);
+	holeGroup->addChild(circlePolyline);
+
+	// --- (b) center point --------------------------------------------------------------------
+	ccPointCloud* centerCloud = new ccPointCloud();
+	centerCloud->reserve(1);
+	centerCloud->addPoint(toCCVector3(centerOnPlane));
+	centerCloud->setName(holeGroupName + QStringLiteral(" Center"));
+	centerCloud->setPointSize(kCornerPointSize);
+	centerCloud->setColor(kCornerColor);
+	centerCloud->showColors(true);
+	centerCloud->setVisible(true);
+	centerCloud->lockVisibility(false);
+	holeGroup->addChild(centerCloud);
+
+	// --- (c) 20 mm normal-direction line, toward the viewer -----------------------------------
+	const double lineLength = DxfUnits::holeNormalLineLengthMeters();
+	const CCVector3d lineEnd = centerOnPlane + orientedNormal * lineLength;
+	ccPointCloud* lineVertices = new ccPointCloud();
+	lineVertices->reserve(2);
+	lineVertices->addPoint(toCCVector3(centerOnPlane));
+	lineVertices->addPoint(toCCVector3(lineEnd));
+	ccPolyline* normalLine = new ccPolyline(lineVertices);
+	normalLine->addChild(lineVertices);
+	normalLine->reserve(2);
+	normalLine->addPointIndex(0, 2);
+	normalLine->setClosed(false);
+	normalLine->setName(holeGroupName + QStringLiteral(" Normal"));
+	normalLine->setColor(kCornerColor);
+	normalLine->showColors(true);
+	normalLine->setWidth(2);
+	holeGroup->addChild(normalLine);
+
+	// --- metadata (R16: X0-Schnittstellen-Dokument reads these keys) -------------------------
+	QVariantMap metadata;
+	metadata[kMetaSchemaVersion] = kPlaneRelationsMetadataSchemaVersion;
+	metadata[kMetaType] = QStringLiteral("Hole");
+	metadata[kMetaHoleSourceFacetUniqueId] = sourceFacet->getUniqueID();
+	metadata[kMetaHoleSourceFacetName] = sourceFacet->getName();
+	metadata[kMetaHoleCenterX] = centerOnPlane.x;
+	metadata[kMetaHoleCenterY] = centerOnPlane.y;
+	metadata[kMetaHoleCenterZ] = centerOnPlane.z;
+	metadata[kMetaHoleDiameter] = diameterMeters;
+	metadata[kMetaHoleNormalX] = orientedNormal.x;
+	metadata[kMetaHoleNormalY] = orientedNormal.y;
+	metadata[kMetaHoleNormalZ] = orientedNormal.z;
+	holeGroup->setMetaData(metadata, true);
+
+	// R17: inserted collapsed under the Holes root (autoExpand=false), same convention as a
+	// trimmed facet's contour/mesh children.
+	attachResultsRoot(holeGroup, holesRoot, false);
+
+	return holeGroup;
+}
+
+void qPlaneRelations::handleMarkHolePick(const ccPickingListener::PickedItem& pickedItem)
+{
+	ccHObject* entity = pickedItem.entity;
+	const CCVector3& p3D = pickedItem.P3D;
+	// Same facet-ancestor promotion as the other two gestures (R10d/V19).
+	if (entity && !(entity->isKindOf(CC_TYPES::PLANE) || entity->isA(CC_TYPES::FACET)))
+	{
+		if (ccHObject* facetAncestor = resolveFacetAncestor(entity))
+		{
+			entity = facetAncestor;
+		}
+	}
+	const bool validPlanar = entity && (entity->isKindOf(CC_TYPES::PLANE) || entity->isA(CC_TYPES::FACET));
+	const bool hitPointCloud = entity && entity->isKindOf(CC_TYPES::POINT_CLOUD);
+
+	if (!validPlanar)
+	{
+		if (m_dialog)
+		{
+			m_dialog->setStatusMessage(hitPointCloud
+			    ? tr("Mark Hole: hit a point cloud -- pick a planar surface, or hide point clouds.")
+			    : tr("Mark Hole: click missed a plane -- try again."));
+		}
+		return;
+	}
+
+	PlanarSurface surface;
+	if (!PlanarEntityAdapter::fromEntity(entity, surface))
+	{
+		const QString msg = tr("Mark Hole: failed to read the geometry of '%1'.").arg(entity->getName());
+		if (m_dialog)
+		{
+			m_dialog->setStatusMessage(msg);
+		}
+		logToConsole(msg);
+		return;
+	}
+
+	// R16: project the click point into the facet's own plane (ray/plane intersection, "R16-
+	// Muster") rather than trusting pickedItem.P3D as already-in-plane -- P3D is the actual 3D
+	// hit on the mesh triangle, which DOES already lie in the facet's plane by construction, but
+	// re-deriving it via the same intersectRayWithPlane() the hover preview uses keeps both code
+	// paths' center point mathematically identical (no risk of the placed marker's center
+	// silently differing by floating-point noise from what the ring preview last showed).
+	// `pickedItem.clickPoint` is the ORIGINAL screen-space click position (no reprojection of
+	// P3D needed -- ccPickingHub already captured it at pick time).
+	CCVector3d centerOnPlane(p3D.x, p3D.y, p3D.z);
+	if (m_interactiveWindow)
+	{
+		ccGLCameraParameters camera;
+		m_interactiveWindow->getGLCameraParameters(camera);
+		const QPointF cornerPos = m_interactiveWindow->toCornerGLCoordinates(pickedItem.clickPoint.x(), pickedItem.clickPoint.y());
+		CCVector3d rayNear;
+		CCVector3d rayFar;
+		if (camera.unproject(CCVector3d(cornerPos.x(), cornerPos.y(), 0.0), rayNear)
+		    && camera.unproject(CCVector3d(cornerPos.x(), cornerPos.y(), 1.0), rayFar))
+		{
+			CCVector3d reprojectedHit;
+			if (RelationEngine::intersectRayWithPlane(rayNear, rayFar - rayNear, surface.normal, surface.d, reprojectedHit))
+			{
+				centerOnPlane = reprojectedHit;
+			}
+		}
+	}
+
+	const double diameterMeters = m_dialog ? m_dialog->holeDiameterMeters() : DxfUnits::millimetersToMeters(100.0);
+	// R16 spec: normal oriented toward the viewport/camera AT THE MOMENT OF THE CLICK -- the
+	// camera center of the window that just delivered this pick.
+	const CCVector3d viewerPosition = m_interactiveWindow
+	    ? m_interactiveWindow->getViewportParameters().getCameraCenter()
+	    : CCVector3d(0, 0, 0);
+
+	ccHObject* holeGroup = createHoleEntity(entity, centerOnPlane, surface.normal, diameterMeters, viewerPosition);
+	if (!holeGroup)
+	{
+		const QString msg = tr("Mark Hole: failed to create the hole marker for '%1'.").arg(entity->getName());
+		if (m_dialog)
+		{
+			m_dialog->setStatusMessage(msg);
+		}
+		logToConsole(msg);
+		return;
+	}
+
+	refreshResultsView();
+
+	const QString msg = tr("Mark Hole: '%1' placed on '%2'.").arg(holeGroup->getName(), entity->getName());
+	if (m_dialog)
+	{
+		m_dialog->setStatusMessage(msg);
+	}
+	logToConsole(msg);
+	// R16 spec: one click places a hole, the mode stays active for the next one (no automatic
+	// exit) -- consistent with Pick & Trim/Close Corner, which also stay active after resolving.
 }
 
 void qPlaneRelations::performCloseCorner(unsigned firstUid, const CCVector3& firstPoint3D,
