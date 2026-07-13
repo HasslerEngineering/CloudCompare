@@ -396,8 +396,8 @@ bewusst voraus.
 | D9 | K1: Linienkreuz achsparallel vs. entlang Schachbrettkanten | Offen. Default: entlang der erkannten Kanten (visuelle Verifikation der Erkennung). |
 | D10 | K-Serie: Code-Reuse PlaneFitter | **Entschieden: Kopie der Engine-Klasse**, keine Plugin-zu-Plugin-Abhängigkeit (PR-Unabhängigkeit). |
 | D11 | K2: Stanzregion Markerkreis vs. erkanntes Quadrat | Offen. Default: Markerkreis (funktioniert auch bei schwacher Erkennung). |
-| D12 | T28: Farbzuweisung Palette vs. freier Picker | Offen. Default: feste 12er-Palette per Dropdown + Picker als Sonderweg (Unterscheidbarkeit > Freiheit). |
-| D13 | T28: Highlight-Mechanik im 3D-Bereich | Offen. Kandidaten: Selected-State (BBox), Punktgrößen-/Helligkeitsanhebung, Ring-Overlay. Bei Spec als Optionen vorlegen. |
+| D12 | T28: Farbzuweisung Palette vs. freier Picker | **Entschieden (2026-07-13): Default angenommen** — feste 12er-Palette per Dropdown + Picker als Sonderweg. |
+| D13 | T28: Highlight-Mechanik im 3D-Bereich | **Entschieden (2026-07-13): Selected-State (BBox) als Stufe 1** (Default-Pauschalfreigabe; Ring-Overlay/Helligkeit als spätere Ausbaustufe). |
 
 Offene D-Nummern werden vor der jeweiligen Task-Spezifikation als nummerierte Fragen mit
 Optionen und Default-Empfehlung vorgelegt (Arbeitskonvention "explizite Entscheidungen

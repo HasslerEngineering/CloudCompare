@@ -45,6 +45,8 @@ Abnahme vom 2026-07-12 (Befunde B30/B31/B32, R17) und `docs/Roadmap.md`.
 | P08 | `P08-e1b-scoping-scalarfield.md` | E1b: Re-Scoping + Deviation-SF | P07 | Kern-Feature |
 | P09 | `P09-e1c-evaluation-ui.md` | E1c: Evaluation-Reiter UI, Kennzahlen, CSV | P08 | UI-Feature |
 | P10 | `P10-r16-bohrungsmarker.md` | R16: Bohrungsmarker (Spec von Johannes 2026-07-13) | P01-P09 erledigt | Feature, mittel |
+| P11 | `P11-r19-dxf-einheiten.md` | R19/B33: DXF in mm + $INSUNITS (SolidWorks-Faktor-39-Befund) | -- (vor P10 sinnvoll) | Bugfix, klein |
+| P12 | `P12-t28-seed-verwaltung.md` | T28: Seed-Gruppierung/-Farben/Sync (D12/D13 entschieden) | T27 (erledigt) | Feature, mittel |
 
 Empfohlene Ausfuehrung: P01 -> P02 -> P03 -> P04 -> P05 -> P06 -> P07 -> P08 -> P09,
 strikt sequentiell im selben Working Tree (Build muss nach jedem Prompt gruen sein).
@@ -54,6 +56,8 @@ strikt sequentiell im selben Working Tree (Build muss nach jedem Prompt gruen se
 - ~~R16 Bohrungsmarker~~ — Spec am 2026-07-13 von Johannes geliefert (vier Kernfragen
   beantwortet), jetzt promptbar als P10.
 - **S1/S2:** brauchen laut Roadmap die R13-SolidWorks-Abnahme-Empirie (Toleranz-Defaults).
-- **T28:** offene Entscheidungen D12/D13.
+  Stand 2026-07-13: R13-P1 lieferte zuerst den Einheiten-Befund B33 (-> P11/R19); die
+  eigentliche mm-Genauigkeits- und Winkel-Empirie ist erst NACH R19 erhebbar.
+- ~~T28~~ — D12/D13 am 2026-07-13 entschieden, jetzt promptbar als P12.
 - **X-/G-/K-Serien:** eigene Plugins, offene D-Entscheidungen, eigener Doku-Satz noetig.
 - **Upstream-RFC:** Nutzer-Task (GitHub Discussion), kein Code.
