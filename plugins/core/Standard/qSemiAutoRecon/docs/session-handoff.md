@@ -1904,3 +1904,17 @@ Sonnet-Auftrag.
 
 Weiterhin unveraendert offen (unabhaengig von E1): die T27-Pruefliste, M1/M2-P1-P4-Listen,
 M3-P1-P2-Liste (s. jeweils oben) -- alle warten auf Johannes' manuelle qCC-Durchfuehrung.
+
+## Icon-Formalie erledigt (2026-07-13, Batch-Session Task 1)
+
+Upstream-Formalie Nr. 2 aus `statusAnalysis-2026-07-11.md` Abschnitt 5 (Plugin-Icon war
+Fremdpfad-Verweis auf `plugins/example/ExamplePlugin/images/icon.png`) behoben: Johannes hat
+`plugins/core/Standard/qSemiAutoRecon/images/icon.png` (64x64 PNG, verifiziert) abgelegt;
+`qSemiAutoRecon.qrc` verweist jetzt lokal (`<file alias="images/icon.png">images/icon.png</file>`,
+vorher relativer Pfad in den ExamplePlugin-Baum). `info.json`s `"icon": ":/CC/plugin/
+qSemiAutoRecon/images/icon.png"` bleibt unveraendert gueltig (Alias identisch). CMakeLists.txt
+hat keinen weiteren Icon-Verweis (nur die `.qrc` bindet das Bild ein). Build-Nachweis: rcc lief
+neu (`qrc_qSemiAutoRecon.cpp` neu generiert, enthaelt keinen `ExamplePlugin`-Verweis mehr),
+`qSemiAutoRecon.dll` neu verlinkt (Zeitstempel 02:22 -> 10:53, Groesse 676352 -> 677888 Bytes),
+`cmake --install` deployt dieselbe DLL nach `CloudCompare-install/CloudCompare/plugins/
+qSemiAutoRecon.dll` (identischer Zeitstempel/Groesse, kein Stale-DLL-Risiko -- nur ein Install-Ziel).
