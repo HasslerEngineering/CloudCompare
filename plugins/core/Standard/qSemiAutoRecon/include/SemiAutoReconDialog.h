@@ -1,9 +1,11 @@
 #pragma once
 
 // M1: generic QTabWidget-based container -- deliberately unaware of SeededPlanePlugin/
-// PlaneRelationsDialog specifics (those stay in qSemiAutoReconPlugin, which owns both this
-// dialog and the per-tab controllers) so tab 2 "Trim & Relations" (M2) and tab 3 "Evaluation"
-// (M3) can be added later without touching this class beyond the placeholder swap-out.
+// PlaneRelationsDialog/EvaluationController specifics (those stay in qSemiAutoReconPlugin, which
+// owns this dialog and all three per-tab controllers) so each tab's content can be swapped in
+// without touching this class beyond the placeholder swap-out. E1c (P09): all three tabs
+// ("Seeded Planes", "Trim & Relations", "Evaluation") are now real content -- no placeholder tabs
+// remain.
 
 #include <QDialog>
 
@@ -35,6 +37,11 @@ public:
 	//! than once or with a null widget.
 	void embedTrimRelationsTab(QWidget* trimRelationsWidget);
 
+	//! E1c (P09): same idea as embedSeededPlanesTab(), for the "Evaluation" tab -- embeds
+	//! 'evaluationWidget' exactly once, replacing its placeholder page. No-op if called more than
+	//! once or with a null widget.
+	void embedEvaluationTab(QWidget* evaluationWidget);
+
 	//! Switches to the "Seeded Planes" tab (used when (re-)activating the plugin action).
 	void activateSeededPlanesTab();
 
@@ -49,6 +56,11 @@ signals:
 	//! M2/V61: same idea as leavingSeededPlanesTab(), for "Trim & Relations" (index 1) -- the
 	//! wrapper plugin uses this to abort an in-progress Pick & Trim/Close Corner gesture.
 	void leavingTrimRelationsTab();
+	//! E1c (P09): same idea as leavingTrimRelationsTab(), for "Evaluation" (index 2) -- the
+	//! Evaluation tab has no interaction mode of its own (P09 point 4), so its handler
+	//! (EvaluationController::abortActiveGestureForTabSwitch()) is currently a no-op, kept only
+	//! for symmetry with the other two tabs (see that method's own doc comment).
+	void leavingEvaluationTab();
 	//! M1: emitted from closeEvent(), before QDialog::closeEvent() -- lets the wrapper forward
 	//! teardown to whichever tab controller(s) need it (e.g. SeededPlanePlugin::
 	//! finalizeAndClose() via the embedded SeededPlaneDialog's own close()).
@@ -64,10 +76,12 @@ private:
 	QTabWidget* m_tabs;
 	QWidget* m_seededPlanesPlaceholder;
 	QWidget* m_trimRelationsPlaceholder;
+	QWidget* m_evaluationPlaceholder;
 	bool m_seededPlanesEmbedded;
 	bool m_trimRelationsEmbedded;
+	bool m_evaluationEmbedded;
 	//! M2/V61: onCurrentTabChanged(int index) only gets the NEW index from Qt's
-	//! QTabWidget::currentChanged signal -- with two real (non-placeholder) tabs now live, which
+	//! QTabWidget::currentChanged signal -- with three real (non-placeholder) tabs now live, which
 	//! leaving-signal to emit depends on which tab was active BEFORE the switch, so that state
 	//! has to be tracked explicitly (a switch from tab 2 to tab 3 must still emit
 	//! leavingTrimRelationsTab(), which a bare "index != kSeededPlanesTabIndex" check would have

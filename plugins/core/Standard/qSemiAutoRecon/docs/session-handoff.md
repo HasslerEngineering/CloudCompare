@@ -1641,7 +1641,7 @@ Smoke-Pfad in diesem Schritt.
   diesem Build) + `QCORE_IO_PLUGIN.dll` im Install-Plugins-Ordner, keine
   `SeededPlanePlugin.dll`/`qPlaneRelations.dll`-Reste.
 
-### Naechster Schritt
+### Naechster Schritt (Stand vor P09)
 
 **E1b ist umgesetzt.** Naechster Schritt gemaess `docs/prompts/README.md`-Reihenfolge: P09 (E1c,
 Evaluation-Reiter-UI, konsumiert `EvaluationAdapter::evaluateSelectedFacets()` erstmals, Kennzahlen-
@@ -1655,3 +1655,252 @@ Ansonsten unveraendert: Johannes fuehrt die M2-P1-P4-Pruefliste durch (deckt bei
 SeededPlane-Teil der weiterhin offenen M1-P1-P4-Liste faktisch mit ab, s. o.), plus die
 M3-P1-P2-Pruefliste oben. Bei Befund zu einem der vorherigen Batches: Minimalrepro, betroffene
 Stelle, kleiner Fix-Task.
+
+## E1c umgesetzt (2026-07-13, P09-Session): Evaluation-Reiter-UI -- E1 abgeschlossen
+
+**Auftrag erfuellt wie in P09 spezifiziert.** Reiter 3 ("Evaluation") ist ab jetzt echter Inhalt
+statt Platzhalter -- konsumiert `EvaluationAdapter::evaluateSelectedFacets()` (E1b) erstmals.
+
+### Embed-Entscheidung: dritter, schlanker Controller (nicht Wrapper-direkt)
+
+**Neuer `EvaluationController` (`Evaluation/include/EvaluationController.h` +
+`src/EvaluationController.cpp`), analog zu `SeededPlanePlugin`/`qPlaneRelations` fuer ihre Tabs,
+aber bewusst ein PLAIN `QObject` statt `ccStdPluginInterface`.** Begruendung:
+
+- Die beiden Bestandscontroller sind volle `ccStdPluginInterface`-Subklassen nur deshalb, weil sie
+  vor dem Merge JEWEILS EIN EIGENES Plugin waren (`QAction`/`getIcon()`/`getDescription()`/
+  `Q_INTERFACES` sind Altlasten dieser Herkunft, s. M1-Abschnitt oben) -- fuer einen komplett NEUEN
+  dritten Tab gibt es keinen entsprechenden Vor-Merge-Zustand nachzubilden.
+  `ccStdPluginInterface`s Convenience bringt nur EINEN tatsaechlich genutzten Mehrwert
+  (`m_app`/`setMainAppInterface()`), den ein simpler `ccMainAppInterface* m_app`-Member plus eigene
+  `setMainAppInterface(ccMainAppInterface*)`-Methode identisch leistet, ohne die schwerere
+  Basisklasse (inkl. `QAction`, Icon/Description-Overrides, die fuer einen reinen Tab-internen
+  Controller nie gebraucht werden) mitzuschleppen.
+  - **Wrapper-direkt (Alternative, verworfen):** haette `qSemiAutoReconPlugin::doAction()`/
+    `setMainAppInterface()`/`onDialogAboutToClose()` mit Evaluation-spezifischer Logik
+    (DB-Selektion filtern, `EvaluationAdapter` aufrufen, CSV-Dateidialog) direkt vollgestopft --
+    verletzt die bestehende Architekturregel "Wrapper bleibt duenn/orchestrierend, Fachlogik lebt
+    im jeweiligen Modul" (s. AGENTS.md-Architekturtabelle: SeededPlanePlugin/qPlaneRelations sind
+    ebenfalls NICHT im Wrapper). Waere zudem inkonsistent mit der bestehenden Drei-Modul-Struktur
+    (`SeededPlanes/`, `TrimRelations/`, `Evaluation/`, s. projectPlan.md-Architekturdiagramm) --
+    Evaluation haette als einziges Modul keinen eigenen Controller gehabt.
+- Der neue Controller bleibt bewusst schlank: `setMainAppInterface()`, `activateForEmbedding()`
+  (KEIN Selektionsguard -- anders als die beiden Bestandscontroller, s. u.),
+  `abortActiveGestureForTabSwitch()` (No-Op, s. u.), zwei private Slots fuer die Dialog-Signale.
+- **`activateForEmbedding()` hat KEINEN Selektionsguard.** Die beiden Bestandscontroller lehnen die
+  Embed-Anfrage ab, wenn die aktuelle Selektion ihren fachlichen Voraussetzungen nicht genuegt
+  (SeededPlane: genau eine Punktwolke; qPlaneRelations: nicht-leere Selektion) -- Evaluation
+  braucht keinen solchen Guard, weil die Facet-Quelle laut P09 explizit die Selektion **beim
+  Compute-Klick**, nicht beim Embed-Zeitpunkt ist (P09 Punkt 2: "die AKTUELLE DB-Selektion beim
+  Klick"). Ein leerer/facet-loser Selektionszustand beim ERSTEN `doAction()`-Klick blockiert die
+  Tab-Einbettung also nicht -- das waere unnoetig restriktiv fuer einen Reiter, dessen einziger
+  Zweck es ist, spaeter (nach Wechsel der Selektion) benutzt zu werden.
+
+### `...EverEmbedded`-Muster und `onDialogAboutToClose()`-Randfall
+
+Beide wie in P09 gefordert beachtet, drittes Analogon zu den beiden Bestandsflags:
+
+- `qSemiAutoReconPlugin::m_evaluationEverEmbedded` (`include/qSemiAutoReconPlugin.h`), gesetzt in
+  `doAction()` (`src/qSemiAutoReconPlugin.cpp`) sobald `m_evaluation->activateForEmbedding()` einen
+  Widget-Zeiger liefert -- was WEGEN des fehlenden Selektionsguards oben **immer** der Fall ist,
+  sobald `m_app` gesetzt ist (garantiert, da `doAction()` fruehzeitig auf `m_app` prueft). Der
+  Evaluation-Tab wird also bei JEDEM `doAction()`-Aufruf eingebettet, nicht nur bedingt wie die
+  beiden anderen -- das einzige Zwei-Zustands-Verhalten (guard erfuellt/nicht erfuellt), das die
+  beiden Bestandsflags eigentlich absichern, existiert fuer Evaluation gar nicht. Das Flag bleibt
+  trotzdem bestehen (statt es wegzulassen), damit `onDialogAboutToClose()`s drei Zweige weiterhin
+  strukturell symmetrisch sind (leichter zu lesen/warten als ein Sonderfall "Evaluation ruft
+  `activateForEmbedding()` ungated auf").
+- `qSemiAutoReconPlugin::onDialogAboutToClose()` ruft `evaluationWidget->close()` genau wie bei den
+  beiden anderen Tabs, gated durch `m_evaluationEverEmbedded` -- praktisch immer erfuellt (s. o.),
+  aber der Guard schadet nicht und haelt den Code fuer alle drei Zweige identisch lesbar.
+- `EvaluationDialog` ist wie `SeededPlaneDialog`/`PlaneRelationsDialog` ein `QDialog(parent,
+  Qt::Tool)`, das NIE top-level `show()`t (nur per `insertTab()` eingebettet) -- exakt derselbe
+  Reparenting-Effekt wie im AGENTS.md-Fakt "Tab-Embedding-Fakt (aus B31/P02)". Da dieser Tab
+  keinen eigenen `isVisible()`-gegateten Shortcut hat (kein Interaktionsmodus, s. u.), war dieser
+  Fakt fuer E1c nicht sicherheitsrelevant, aber die strukturelle Analogie ist vollstaendig.
+
+### UI-Umfang (P09 Punkt 2, exakt wie gefordert, keine Erweiterung)
+
+`EvaluationDialog` (`Evaluation/include/EvaluationDialog.h` + `src/EvaluationDialog.cpp`), im
+selben Baustil wie `PlaneRelationsDialog` (QGroupBox fuer Parameter, `QFormLayout`, elidiertes
+Statuslabel nach B26-Konvention):
+
+- Facet-Quelle: KEINE eigene Verwaltungsliste -- `EvaluationController::onComputeRequested()`
+  liest bei jedem Klick frisch `m_app->getSelectedEntities()`.
+- "Max distance"-DoubleSpinBox (Meter, Default 0.05, 4 Nachkommastellen wie die aehnlichen
+  TrimRelations-Spinboxen).
+- "Compute distances"-Button.
+- Kennzahlen-Tabelle: Name / Point count / RMS / Mean / Max (genau die 5 Spalten aus P09, keine
+  weiteren -- insbesondere keine Coverage/Abdeckungs-Spalte, die `EvaluationMetrics` laut E1b
+  bewusst nicht liefert).
+- "Warn if RMS >"-DoubleSpinBox (Default 0.01); Aenderung loest sofort `refreshWarnHighlighting()`
+  aus (kein separater Apply-Schritt) -- Zeilen mit `rms > threshold` bekommen einen hellroten
+  Qt-Standard-Hintergrund (`QTableWidgetItem::setBackground()`), keine eigene Farbskalen-UI.
+- "Export CSV..."-Button (deaktiviert bis die Tabelle mindestens eine Zeile hat).
+- KEINE weiteren Parameter (P09-Abgrenzung: keine allgemeine Distanz-Konfigurations-UI). Der
+  `contourTolerance`-Parameter aus `EvaluationParams` wird bewusst hartcodiert auf `0.0` gesetzt
+  (kein UI-Feld dafuer -- P09 nennt nur "Max distance" als Parameter).
+
+### Facet-Erkennung (P09 Punkt 2: "via PlanarEntityAdapter-Logik")
+
+`EvaluationController::collectSelectedFacets()` (anonymer Namespace, `EvaluationController.cpp`)
+ruft `PlanarEntityAdapter::collect(app->getSelectedEntities())` (bestehende rekursive
+Selektions-/Dedup-Logik aus TrimRelations, WIEDERVERWENDET statt neu gebaut) und filtert das
+Ergebnis auf `CC_TYPES::FACET`-Entities -- `ccPlane`-Treffer aus der Selektion werden still
+ignoriert (die `EvaluationAdapter`-API aus E1b nimmt ausschliesslich `ccFacet*`; ein rohes,
+ungetrimmtes `ccPlane`-Ergebnis aus Reiter 1 hat ohnehin keine echte Kontur, s. V70a).
+
+### CSV-Export (P09 Punkt 2: DxfCsvBuilder-Konventionen pruefen und uebernehmen, nicht duplizieren)
+
+`DxfCsvBuilder` (`TrimRelations/include/DxfCsvBuilder.h`) exportiert genau EINE Funktion
+(`buildFacetCsv(const std::vector<PlanarSurface>&)`), deren feste Spaltenform (Support-Punkt,
+Normale, Ebenen-Gleichung, variable Boundary-Punktliste) NICHT zur Kennzahlen-Tabelle dieses
+Reiters passt -- kein wiederverwendbarer Formatierungs-Helfer auf oeffentlicher API-Ebene
+vorhanden (die beiden Bausteine `formatReal()`/`csvQuote()` sind `DxfCsvBuilder.cpp`-lokal im
+anonymen Namespace, nicht exportiert). Uebernommen wurden daher die KONVENTIONEN, nicht der Code
+(kurze Literal-Duplizierung der beiden kleinen Helfer in `EvaluationController.cpp`, exakt wie
+`DxfCsvBuilder.cpp` selbst schon einen literal-duplizierten `formatReal()` gegenueber
+`qPlaneRelations.cpp` hat -- dokumentiertes Repo-Praezedenzmuster, s. `DxfCsvBuilder.h`s eigener
+Kommentar "duplicated literal on purpose"):
+- Volle Rundtrip-Praezision (`std::setprecision(17)`), Dezimalpunkt (kein lokalisiertes Komma).
+- RFC-4180-Quoting: Name-Spalte immer in Anfuehrungszeichen, interne Anfuehrungszeichen verdoppelt.
+- UTF-8/Byte-genauer Schreibvorgang ueber `QFile::write(csv.data(), csv.size())` auf den
+  `std::string`-Ergebnispuffer (identisch zu `onExportDxfRequested()`s CSV-Companion-Schreibpfad
+  in `qPlaneRelations.cpp`).
+- Spalten: `Name,FacetUID,PointCount,RMS,Mean,Max` -- Tabellenspalten PLUS Facet-UID (P09-Vorgabe),
+  UID als zusaetzliche Spalte statt Tabellenspalte (P09 nennt sie nur fuer den CSV-Export, nicht
+  fuer die Bildschirmtabelle -- Facet-Name reicht dort zur Orientierung, gleiche Konvention wie
+  `PlaneRelationsDialog`s Tabelle, die ebenfalls keine UID-Spalte zeigt).
+- `QFileDialog::getSaveFileName()`-Muster identisch zu `onExportDxfRequested()` (Abbruch ohne
+  Statusmeldung, Erfolg/Fehler jeweils mit einer).
+
+### Statuszeile (P09 Punkt 3)
+
+`EvaluationController::onComputeRequested()` setzt nach jedem Lauf
+`"Evaluated %1 facet(s) against %2 point(s)."`, wobei `%2` die SUMME der In-Scope-Punktzahlen ueber
+alle Facets dieses Laufs ist (nicht die Gesamtpunktzahl der gescannten Szene -- waere hier nicht
+aussagekraeftig, der ganze Sinn des Scopings ist ja, dass der Grossteil der Szene NICHT im Scope
+liegt). Zusaetzlich in die CC-Konsole gespiegelt (`m_app->dispToConsole()`, Praefix
+"[EvaluationController]", gleiches Muster wie `qPlaneRelations::logToConsole()`).
+
+### Fehlerpfade (P09 Punkt 5)
+
+- Leere Selektion / Selektion ohne Facets: `collectSelectedFacets()` liefert eine leere Liste ->
+  `onComputeRequested()` setzt eine Statuszeilen-Meldung ("select at least one facet first"),
+  leert die Tabelle, kein Dialog/keine MessageBox, kein Abbruch/Crash.
+  **Wichtig fuer die manuelle Pruefung:** `PlanarEntityAdapter::collect()` schliesst
+  `ccPlane`-Treffer NICHT aus (nur `ccFacet` wird von `collectSelectedFacets()` nachtraeglich
+  herausgefiltert) -- eine Selektion aus ausschliesslich `ccPlane`-Ergebnissen (Reiter 1, ungekeept
+  oder gekeept, aber nie getrimmt) fuehrt also zu genau diesem Fehlerpfad, nicht zu einem
+  Crash/einer Sonderbehandlung.
+- Quellwolke nicht gefunden: bereits auf `EvaluationAdapter`-Ebene (E1b) abgefangen --
+  `FacetEvaluationOutcome.metrics.count == 0` fuer das betroffene Facet, die Tabelle zeigt eine
+  Zeile mit "Point count" 0 statt den Gesamtlauf abzubrechen (E1b-Verhalten, hier nur konsumiert,
+  nicht neu implementiert).
+
+### Tab-Wechsel-Guard (P09 Punkt 4)
+
+**Kein Interaktionsmodus noetig -- STOPP-Bedingung trat NICHT ein.** Der Evaluation-Tab hat nur
+Buttons/Spinboxen/eine Tabelle, kein Picking, keine GL-Fenster-Signalverbindung, keinen
+`QShortcut`. `EvaluationController::abortActiveGestureForTabSwitch()` ist dementsprechend ein
+reiner No-Op (nur zur strukturellen Symmetrie mit den beiden anderen Controllern vorhanden, s.
+Header-Doc-Kommentar) -- `SemiAutoReconDialog::leavingEvaluationTab()`/`qSemiAutoReconPlugin::
+onLeavingEvaluationTab()` existieren rein aus Konsistenzgruenden mit den beiden Bestandssignalen,
+loesen aber praktisch nichts aus. Nichts kann beim Tab-Wechsel haengen bleiben, weil nichts
+gestartet wird.
+
+### Geaenderte/neue Dateien
+
+Neu:
+- `Evaluation/include/EvaluationDialog.h`, `Evaluation/src/EvaluationDialog.cpp`
+- `Evaluation/include/EvaluationController.h`, `Evaluation/src/EvaluationController.cpp`
+
+Geaendert:
+- `Evaluation/include/CMakeLists.txt`, `Evaluation/src/CMakeLists.txt` (neue Dateien ergaenzt)
+- `include/qSemiAutoReconPlugin.h`, `src/qSemiAutoReconPlugin.cpp` (dritter Controller, dritte
+  `...EverEmbedded`-Flag, `onLeavingEvaluationTab()`, `onDialogAboutToClose()`-Erweiterung)
+- `include/SemiAutoReconDialog.h`, `src/SemiAutoReconDialog.cpp` (`embedEvaluationTab()`,
+  `leavingEvaluationTab()`-Signal, dritter Platzhalter durch echten Inhalt ersetzbar)
+- `docs/projectPlan.md` (Evaluation-Abschnitt "implementiert (E1a-E1c)", Architekturdiagramm,
+  Migrationsplan-Eintrag, neuer "Stand 2026-07-13 (E1c)"-Absatz)
+- `AGENTS.md` (M2-Platzhalterhinweis auf "Reiter 3 implementiert" korrigiert)
+
+Kein CSV-Format-Unit-Test ergaenzt (P09-Selbsttest-Bedingung "falls als reine String-/
+Format-Logik geschnitten"): der CSV-Baustein ist NICHT als eigenstaendiges, Qt-/qCC-freies Modul
+geschnitten (anders als `DxfCsvBuilder`), sondern lebt inline im Qt-gebundenen
+`EvaluationController` -- exakt dieselbe Situation wie `qPlaneRelations::onExportDxfRequested()`s
+eigener CSV-Companion-Schreibpfad, der ebenfalls keinen eigenen Unit-Test hat (nur `DxfCsvBuilder`
+selbst ist testbar und bleibt es).
+
+### Build-/Test-/Install-Nachweis (2026-07-13)
+
+- `cmake --build C:\AI\CloudCompare\CloudCompare-build --config Release --parallel` -- gruen (ein
+  Fehler zwischenzeitlich: fehlendes `#include <QMainWindow>` in `EvaluationController.cpp` fuer
+  `m_app->getMainWindow()`, sofort behoben, danach sauberer Build ohne neue Warnings).
+- `SeededPlanePluginTests.exe`: **12/12** unveraendert.
+- `qPlaneRelationsTests.exe`: **65/65** unveraendert.
+- `EvaluationEngineTests.exe`: **8/8** unveraendert (`EvaluationDialog`/`EvaluationController` sind
+  qCC_db-/Qt-UI-gebunden, kein automatisierter Test moeglich, wie
+  `PlaneRelationsDialog`/`qPlaneRelations` auch keinen haben).
+- `cmake --install C:\AI\CloudCompare\CloudCompare-build --config Release` -- gruen. Stale-DLL-
+  Check: NUR `qSemiAutoRecon.dll` (frisch, Zeitstempel nach diesem Build) im Install-Plugins-Ordner
+  von `CloudCompare-install/CloudCompare/plugins/`, keine `SeededPlanePlugin.dll`/
+  `qPlaneRelations.dll`-Reste.
+
+### Manuelle Pruefung (E1c) -- DER E1-GESAMTNACHWEIS
+
+1. **Durchstich Reiter 1 -> 2 -> 3:** Wolke laden, Reiter 1 ("Seeded Planes"): Seed setzen, fitten
+   (ODER direkt eine bestehende Flaeche verwenden). Reiter 2 ("Trim & Relations"): diese Flaeche
+   (oder zwei Flaechen) trimmen (Pick & Trim), sodass ein getrimmtes Facet entsteht. Das getrimmte
+   Facet selektieren (DB-Baum-Klick). Reiter 3 ("Evaluation"): "Compute distances" klicken.
+   Erwartet: kein Crash, Statuszeile aktualisiert sich, Tabelle bekommt eine Zeile.
+2. **SF-Anzeige nur im Scope:** Nach Schritt 1 die Quellwolke ansehen (Scalar-Field-Ansicht ist
+   bereits aktiviert -- `showSF(true)` laeuft automatisch). Erwartet: `SASR_Deviation`-SF aktiv,
+   symmetrische Farbskala um 0 (blau-weiss-rot-artig, CC-Standardrampe); NUR Punkte innerhalb der
+   getrimmten Facet-Kontur sind eingefaerbt, der Rest der Wolke ist NaN/grau. Fehlschlag: die
+   GESAMTE Wolke ist eingefaerbt, oder die Faerbung reicht ueber die getrimmte Kontur hinaus in den
+   abgeschnittenen Bereich.
+3. **Getrimmter Bereich ohne Werte (P3-Kriterium):** den Teil der Original-Punktwolke, der beim
+   Trim in Schritt 1 ABGESCHNITTEN wurde, gezielt ansehen (z. B. durch Rotieren/Zoomen auf den
+   Rand). Erwartet: dort NaN/grau, keine Deviation-Werte -- die AKTUELLE (getrimmte) Kontur zaehlt,
+   nicht die urspruengliche Facet-Ausdehnung vor dem Trim.
+4. **Tabelle plausibel + Warnfaerbung:** Kennzahlen-Tabelle zeigt Name/Point count/RMS/Mean/Max mit
+   plausiblen Werten (RMS/Mean/Max nahe 0 fuer eine gut sitzende Ebene, Point count > 0). "Warn if
+   RMS >" auf einen sehr kleinen Wert setzen (z. B. 0.0001, kleiner als die angezeigte RMS) ->
+   Erwartet: die Zeile bekommt sofort einen hellroten Hintergrund (ohne erneuten Compute-Klick,
+   `refreshWarnHighlighting()` reagiert live auf die Spinbox). Schwelle wieder hochsetzen ->
+   Faerbung verschwindet wieder.
+5. **Zweitlauf-NaN-Reset:** eine ANDERE Facet-Auswahl treffen (z. B. ein zweites, raeumlich
+   getrenntes Facet selektieren, das erste NICHT mitselektieren) und erneut "Compute distances"
+   klicken. Erwartet: die Scope-Punkte des ERSTEN Laufs sind jetzt wieder NaN/grau (kompletter
+   Reset, keine additiven Reste aus dem vorherigen Lauf) -- nur die Punkte des NEUEN Laufs sind
+   eingefaerbt. Fehlschlag: die alten Werte bleiben zusaetzlich zu den neuen sichtbar.
+6. **CSV-Export:** "Export CSV..." klicken, Speicherort waehlen, Datei in Editor/Excel oeffnen.
+   Erwartet: Spalten `Name,FacetUID,PointCount,RMS,Mean,Max`, Werte stimmen mit der Tabelle
+   ueberein (RMS/Mean/Max auf 17 Stellen Praezision, Tabelle zeigt nur 4 -- das ist beabsichtigt,
+   keine Diskrepanz), Facet-Name in Anfuehrungszeichen. Fehlschlag: fehlende/vertauschte Spalten,
+   Werte weichen von der Tabelle ab (ausser der erwarteten Rundungsdifferenz), Datei laesst sich
+   nicht oeffnen (Encoding-Problem).
+7. **Tab-Wechsel-Matrix:** waehrend/nach einem Compute-Lauf zwischen allen drei Reitern hin- und
+   herwechseln (1->2->3->1->3->2 usw.), inkl. mitten in einem Reiter-1-Seed-Capture oder einer
+   Reiter-2-Pick&Trim-Geste zu Reiter 3 wechseln. Erwartet: nichts haengt, kein Interaktionsmodus
+   bleibt aktiv, keine GL-Fenster-Verwirrung, Reiter 1/2 brechen ihre Gesten wie gewohnt ab (B30/
+   V61-Verhalten unveraendert), Reiter 3 selbst hat ohnehin nichts abzubrechen.
+8. **Fehlerpfad -- nichts selektiert:** DB-Selektion aufheben (Klick auf leeren Bereich im
+   DB-Baum), Reiter 3, "Compute distances" klicken. Erwartet: Statuszeile zeigt eine saubere
+   Meldung ("select at least one facet first" o. ae.), Tabelle bleibt leer, KEIN Crash, KEINE
+   MessageBox/kein Dialog-Popup.
+
+**Fehlschlag-Kriterien (E1-Gesamtnachweis):** irgendeiner der obigen 8 Punkte weicht vom
+"Erwartet"-Verhalten ab. Bei Fehlschlag: Minimalrepro (welcher Schritt, welche Szene), betroffene
+Datei/Methode falls erkennbar, kleiner Fix-Task fuer die naechste Session.
+
+### Naechster Schritt
+
+**E1 (E1a-E1c) ist damit vollstaendig abgeschlossen.** Kein weiterer E1-Nachfolge-Task in
+`docs/prompts/README.md` (P09 war der letzte Eintrag der Tabelle). Ggf. Upstream-RFC nach
+Fertigstellung (s. `projectPlan.md` "Vision") -- liegt bei der Planungsebene/Johannes, kein
+Sonnet-Auftrag.
+
+Weiterhin unveraendert offen (unabhaengig von E1): die T27-Pruefliste, M1/M2-P1-P4-Listen,
+M3-P1-P2-Liste (s. jeweils oben) -- alle warten auf Johannes' manuelle qCC-Durchfuehrung.

@@ -11,10 +11,12 @@ Reconstruction"), Pfad `plugins/core/Standard/qSemiAutoRecon`. Roadmap und gekl�
 technische Fakten: `plugins/core/Standard/qSemiAutoRecon/docs/projectPlan.md`. Aktueller
 Sessionstand: `plugins/core/Standard/qSemiAutoRecon/docs/session-handoff.md`.
 
-**Hinweis (2026-07-10, M2):** Die beiden vormals separaten Plugins `SeededPlanePlugin`
-(seed-basierte Ebenenextraktion) und `qPlaneRelations` (Fl채chenbeziehungen, quellenagnostisch)
-sind vollst채ndig zu `qSemiAutoRecon` fusioniert (Reiter "Seeded Planes"/"Trim & Relations";
-dritter Reiter "Evaluation" noch Platzhalter, Batch M3). Beide alten Plugins sind aus dem Build
+**Hinweis (2026-07-10, M2; aktualisiert 2026-07-13, E1c):** Die beiden vormals separaten Plugins
+`SeededPlanePlugin` (seed-basierte Ebenenextraktion) und `qPlaneRelations` (Fl채chenbeziehungen,
+quellenagnostisch) sind vollst채ndig zu `qSemiAutoRecon` fusioniert (Reiter "Seeded Planes"/"Trim &
+Relations"; dritter Reiter "Evaluation" ist seit E1c ebenfalls implementiert, siehe
+`plugins/core/Standard/qSemiAutoRecon/docs/projectPlan.md` "Evaluation-Reiter" -- kein Platzhalter
+mehr). Beide alten Plugins sind aus dem Build
 entfernt (kein `PLUGIN_STANDARD_SEEDED_PLANE`/`PLUGIN_STANDARD_QPLANE_RELATIONS` mehr). Die
 Arbeitsregeln und das Build-Recipe dieser Datei gelten unver채ndert f체r `qSemiAutoRecon`; die
 unten dokumentierten Fakten (Datei+Zeile) beziehen sich weiterhin auf dieselben Klassen/Methoden

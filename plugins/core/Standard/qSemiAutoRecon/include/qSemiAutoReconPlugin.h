@@ -14,12 +14,13 @@
 
 class SeededPlanePlugin;
 class qPlaneRelations;
+class EvaluationController;
 class SemiAutoReconDialog;
 
-//! M1/M2: the ONE ccStdPluginInterface CloudCompare actually loads for this DLL. Owns/drives the
-//! per-tab controllers (SeededPlanePlugin for "Seeded Planes", qPlaneRelations for "Trim &
-//! Relations"; "Evaluation" is still an empty placeholder, see SemiAutoReconDialog) and the
-//! shared QTabWidget-based SemiAutoReconDialog they're embedded into.
+//! M1/M2/E1c: the ONE ccStdPluginInterface CloudCompare actually loads for this DLL. Owns/drives
+//! the per-tab controllers (SeededPlanePlugin for "Seeded Planes", qPlaneRelations for "Trim &
+//! Relations", EvaluationController for "Evaluation") and the shared QTabWidget-based
+//! SemiAutoReconDialog they're embedded into.
 class qSemiAutoReconPlugin : public QObject, public ccStdPluginInterface
 {
 	Q_OBJECT
@@ -47,6 +48,11 @@ private slots:
 	//! M2/V61: same idea as onLeavingSeededPlanesTab(), forwarded from SemiAutoReconDialog::
 	//! leavingTrimRelationsTab() -- aborts an in-progress Pick & Trim/Close Corner gesture.
 	void onLeavingTrimRelationsTab();
+	//! E1c/P09: same idea as onLeavingTrimRelationsTab(), forwarded from SemiAutoReconDialog::
+	//! leavingEvaluationTab() -- currently a no-op forward (see EvaluationController::
+	//! abortActiveGestureForTabSwitch()'s own doc comment: the Evaluation tab has no interaction
+	//! mode), kept for symmetry with the other two tabs.
+	void onLeavingEvaluationTab();
 	//! M1: forwarded from SemiAutoReconDialog::aboutToClose() -- since the embedded
 	//! SeededPlaneDialog/PlaneRelationsDialog are no longer top-level, their own OS close events
 	//! never fire anymore; this explicitly calls close() on both instead, reproducing the exact
@@ -69,6 +75,7 @@ private:
 	QPointer<SemiAutoReconDialog> m_dialog;
 	SeededPlanePlugin* m_seededPlanes;
 	qPlaneRelations* m_planeRelations;
+	EvaluationController* m_evaluation;
 	//! M2: guards onDialogAboutToClose() against calling a tab controller's
 	//! activateForEmbedding() for a tab that was NEVER actually embedded this session --
 	//! without this, a tab whose selection guard failed on every doAction() click would still
@@ -80,4 +87,9 @@ private:
 	//! controllers themselves).
 	bool m_seededPlanesEverEmbedded;
 	bool m_trimRelationsEverEmbedded;
+	//! E1c/P09: same idea, for the Evaluation tab. EvaluationController::activateForEmbedding()
+	//! has no selection guard of its own (see its doc comment) -- it never fails once m_app is
+	//! set -- so this is set unconditionally alongside the other two in doAction(), for the same
+	//! close()-teardown symmetry.
+	bool m_evaluationEverEmbedded;
 };

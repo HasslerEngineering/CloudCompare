@@ -4,6 +4,8 @@
 #include "../SeededPlanes/include/SeededPlaneDialog.h"
 #include "../TrimRelations/include/qPlaneRelations.h"
 #include "../TrimRelations/include/PlaneRelationsDialog.h"
+#include "../Evaluation/include/EvaluationController.h"
+#include "../Evaluation/include/EvaluationDialog.h"
 
 #include <ccHObject.h>
 #include <ccMainAppInterface.h>
@@ -17,8 +19,10 @@ qSemiAutoReconPlugin::qSemiAutoReconPlugin(QObject* parent)
 	, m_dialog(nullptr)
 	, m_seededPlanes(new SeededPlanePlugin(this))
 	, m_planeRelations(new qPlaneRelations(this))
+	, m_evaluation(new EvaluationController(this))
 	, m_seededPlanesEverEmbedded(false)
 	, m_trimRelationsEverEmbedded(false)
+	, m_evaluationEverEmbedded(false)
 {
 	// B31: wired here in the constructor (both controllers exist from this point on, and the
 	// signal cannot fire before setMainAppInterface() anyway -- every emit site requires m_app).
@@ -34,6 +38,7 @@ void qSemiAutoReconPlugin::setMainAppInterface(ccMainAppInterface* app)
 	ccStdPluginInterface::setMainAppInterface(app);
 	m_seededPlanes->setMainAppInterface(app);
 	m_planeRelations->setMainAppInterface(app);
+	m_evaluation->setMainAppInterface(app);
 }
 
 void qSemiAutoReconPlugin::onNewSelection(const ccHObject::Container& selectedEntities)
@@ -75,6 +80,7 @@ void qSemiAutoReconPlugin::ensureDialog()
 	m_dialog = new SemiAutoReconDialog(m_app ? m_app->getMainWindow() : nullptr);
 	connect(m_dialog, &SemiAutoReconDialog::leavingSeededPlanesTab, this, &qSemiAutoReconPlugin::onLeavingSeededPlanesTab);
 	connect(m_dialog, &SemiAutoReconDialog::leavingTrimRelationsTab, this, &qSemiAutoReconPlugin::onLeavingTrimRelationsTab);
+	connect(m_dialog, &SemiAutoReconDialog::leavingEvaluationTab, this, &qSemiAutoReconPlugin::onLeavingEvaluationTab);
 	connect(m_dialog, &SemiAutoReconDialog::aboutToClose, this, &qSemiAutoReconPlugin::onDialogAboutToClose);
 }
 
@@ -110,10 +116,22 @@ void qSemiAutoReconPlugin::doAction()
 		m_trimRelationsEverEmbedded = true;
 	}
 
-	if (!seededPlanesWidget && !trimRelationsWidget)
+	// E1c/P09: EvaluationController::activateForEmbedding() has no selection guard of its own
+	// (the facet source is whatever is selected at "Compute distances" time, not at embed time,
+	// see its doc comment) -- it only returns nullptr if m_app was never set, which cannot happen
+	// here (doAction() requires m_app, checked above). Embedded unconditionally alongside the
+	// other two tabs, every activation.
+	EvaluationDialog* evaluationWidget = m_evaluation->activateForEmbedding();
+	if (evaluationWidget)
 	{
-		// Neither tab's guard was satisfied -- nothing usable to show; both controllers already
-		// logged their own error.
+		m_dialog->embedEvaluationTab(evaluationWidget);
+		m_evaluationEverEmbedded = true;
+	}
+
+	if (!seededPlanesWidget && !trimRelationsWidget && !evaluationWidget)
+	{
+		// No tab's guard was satisfied -- nothing usable to show; the two guarded controllers
+		// already logged their own error.
 		return;
 	}
 
@@ -145,6 +163,11 @@ void qSemiAutoReconPlugin::onLeavingSeededPlanesTab()
 void qSemiAutoReconPlugin::onLeavingTrimRelationsTab()
 {
 	m_planeRelations->abortActiveGestureForTabSwitch();
+}
+
+void qSemiAutoReconPlugin::onLeavingEvaluationTab()
+{
+	m_evaluation->abortActiveGestureForTabSwitch();
 }
 
 void qSemiAutoReconPlugin::onSeededPlaneEntityAboutToBeRemoved(ccHObject* entity)
@@ -190,6 +213,19 @@ void qSemiAutoReconPlugin::onDialogAboutToClose()
 		if (PlaneRelationsDialog* trimRelationsWidget = m_planeRelations->activateForEmbedding())
 		{
 			trimRelationsWidget->close();
+		}
+	}
+	// E1c/P09: EvaluationDialog has no closeEvent()-driven teardown chain of its own (no
+	// interaction mode/gesture to tear down, see EvaluationController::
+	// abortActiveGestureForTabSwitch()'s doc comment) -- close() here is only for consistency
+	// with the other two tabs (and so the embedded dialog's own QCloseEvent-based Qt cleanup,
+	// if any is ever added later, still fires). Same m_evaluationEverEmbedded guard rationale as
+	// the other two flags above.
+	if (m_evaluationEverEmbedded)
+	{
+		if (EvaluationDialog* evaluationWidget = m_evaluation->activateForEmbedding())
+		{
+			evaluationWidget->close();
 		}
 	}
 }

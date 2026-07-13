@@ -1,0 +1,173 @@
+#include "../include/EvaluationDialog.h"
+
+#include <QAbstractItemView>
+#include <QColor>
+#include <QDoubleSpinBox>
+#include <QFontMetrics>
+#include <QFormLayout>
+#include <QGroupBox>
+#include <QHBoxLayout>
+#include <QHeaderView>
+#include <QLabel>
+#include <QPalette>
+#include <QPushButton>
+#include <QResizeEvent>
+#include <QSizePolicy>
+#include <QTableWidget>
+#include <QTableWidgetItem>
+#include <QVBoxLayout>
+
+namespace
+{
+	enum Column
+	{
+		ColumnName = 0,
+		ColumnPointCount,
+		ColumnRms,
+		ColumnMean,
+		ColumnMax,
+		ColumnCount
+	};
+
+	//! Same content-appropriate-width convention as PlaneRelationsDialog's makeToleranceSpinBox().
+	QDoubleSpinBox* makeDistanceSpinBox(QWidget* parent, double defaultValue)
+	{
+		QDoubleSpinBox* spin = new QDoubleSpinBox(parent);
+		spin->setDecimals(4);
+		spin->setRange(0.0, 1000.0);
+		spin->setSingleStep(0.01);
+		spin->setValue(defaultValue);
+		spin->setMaximumWidth(90);
+		return spin;
+	}
+}
+
+EvaluationDialog::EvaluationDialog(QWidget* parent)
+	// Same non-modal tool-dialog pattern as SeededPlaneDialog/PlaneRelationsDialog (AGENTS.md
+	// T18): QDialog(parent, Qt::Tool). Embedded into SemiAutoReconDialog's QTabWidget, never
+	// shown top-level -- see EvaluationController::activateForEmbedding().
+	: QDialog(parent, Qt::Tool)
+	, m_maxDistanceSpin(makeDistanceSpinBox(this, 0.05))
+	, m_warnRmsSpin(makeDistanceSpinBox(this, 0.01))
+	, m_computeButton(new QPushButton(tr("Compute distances"), this))
+	, m_exportCsvButton(new QPushButton(tr("Export CSV..."), this))
+	, m_table(new QTableWidget(this))
+	, m_statusLabel(new QLabel(this))
+{
+	setWindowTitle(tr("Evaluation"));
+
+	QGroupBox* paramGroup = new QGroupBox(tr("Parameters"), this);
+	QFormLayout* paramLayout = new QFormLayout(paramGroup);
+	paramLayout->addRow(tr("Max distance"), m_maxDistanceSpin);
+	paramLayout->addRow(tr("Warn if RMS >"), m_warnRmsSpin);
+
+	QHBoxLayout* buttonLayout = new QHBoxLayout();
+	buttonLayout->addWidget(m_computeButton);
+	buttonLayout->addWidget(m_exportCsvButton);
+	// P09: CSV export needs a computed table first -- disabled until setTableRows() has
+	// something to export (re-enabled there).
+	m_exportCsvButton->setEnabled(false);
+
+	m_table->setColumnCount(ColumnCount);
+	m_table->setHorizontalHeaderLabels({ tr("Name"), tr("Point count"), tr("RMS"), tr("Mean"), tr("Max") });
+	m_table->horizontalHeader()->setStretchLastSection(true);
+	m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+	m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
+
+	// Same "never let the status label drive the dialog's width" convention as
+	// PlaneRelationsDialog (B26).
+	m_statusLabel->setSizePolicy(QSizePolicy::Ignored, m_statusLabel->sizePolicy().verticalPolicy());
+
+	QVBoxLayout* mainLayout = new QVBoxLayout(this);
+	mainLayout->addWidget(paramGroup);
+	mainLayout->addLayout(buttonLayout);
+	mainLayout->addWidget(m_table);
+	mainLayout->addWidget(m_statusLabel);
+
+	connect(m_computeButton, &QPushButton::clicked, this, &EvaluationDialog::computeRequested);
+	connect(m_exportCsvButton, &QPushButton::clicked, this, &EvaluationDialog::exportCsvRequested);
+	// P09: the warn threshold is re-read live (no separate "apply" step) -- changing it
+	// re-highlights the CURRENT table immediately, same on-demand-read spirit as
+	// PlaneRelationsDialog's trimBothSides()/trimAllSurfaces() but for a value that visibly
+	// affects already-displayed rows.
+	connect(m_warnRmsSpin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [this](double) {
+		refreshWarnHighlighting();
+	});
+
+	setStatusMessage(tr("No results yet -- select facets and click Compute distances."));
+}
+
+double EvaluationDialog::maxDistance() const
+{
+	return m_maxDistanceSpin->value();
+}
+
+double EvaluationDialog::warnRmsThreshold() const
+{
+	return m_warnRmsSpin->value();
+}
+
+void EvaluationDialog::setTableRows(const std::vector<EvaluationTableRow>& rows)
+{
+	m_rows = rows;
+
+	m_table->setRowCount(static_cast<int>(rows.size()));
+	for (int row = 0; row < static_cast<int>(rows.size()); ++row)
+	{
+		const EvaluationTableRow& data = rows[static_cast<std::size_t>(row)];
+		m_table->setItem(row, ColumnName, new QTableWidgetItem(data.name));
+		m_table->setItem(row, ColumnPointCount, new QTableWidgetItem(QString::number(data.pointCount)));
+		m_table->setItem(row, ColumnRms, new QTableWidgetItem(QString::number(data.rms, 'f', 4)));
+		m_table->setItem(row, ColumnMean, new QTableWidgetItem(QString::number(data.mean, 'f', 4)));
+		m_table->setItem(row, ColumnMax, new QTableWidgetItem(QString::number(data.maxAbsolute, 'f', 4)));
+	}
+
+	m_exportCsvButton->setEnabled(!rows.empty());
+	refreshWarnHighlighting();
+}
+
+void EvaluationDialog::refreshWarnHighlighting()
+{
+	const double threshold = warnRmsThreshold();
+	// Qt-standard background highlight (P09: "Qt-Standard, z. B. Hintergrund") -- no custom color
+	// scale UI, just a single warn color applied per-row.
+	const QColor warnColor(255, 205, 205);
+	const QColor normalColor = m_table->palette().color(QPalette::Base);
+
+	for (int row = 0; row < m_table->rowCount(); ++row)
+	{
+		if (row >= static_cast<int>(m_rows.size()))
+		{
+			continue;
+		}
+		const bool warn = m_rows[static_cast<std::size_t>(row)].rms > threshold;
+		const QColor background = warn ? warnColor : normalColor;
+		for (int col = 0; col < ColumnCount; ++col)
+		{
+			if (QTableWidgetItem* item = m_table->item(row, col))
+			{
+				item->setBackground(background);
+			}
+		}
+	}
+}
+
+void EvaluationDialog::setStatusMessage(const QString& message)
+{
+	m_fullStatusMessage = message;
+	updateStatusLabelDisplay();
+}
+
+void EvaluationDialog::updateStatusLabelDisplay()
+{
+	const QFontMetrics metrics(m_statusLabel->font());
+	const QString elided = metrics.elidedText(m_fullStatusMessage, Qt::ElideMiddle, m_statusLabel->width());
+	m_statusLabel->setText(elided);
+	m_statusLabel->setToolTip(m_fullStatusMessage);
+}
+
+void EvaluationDialog::resizeEvent(QResizeEvent* event)
+{
+	QDialog::resizeEvent(event);
+	updateStatusLabelDisplay();
+}

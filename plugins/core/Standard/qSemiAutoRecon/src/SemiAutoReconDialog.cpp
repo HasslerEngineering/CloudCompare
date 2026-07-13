@@ -7,8 +7,10 @@
 
 namespace
 {
-	//! Simple placeholder page for the not-yet-implemented tabs (M2 "Trim & Relations", M3
-	//! "Evaluation"). English per the repo's "new UI strings are English" M1 convention.
+	//! Simple placeholder page shown until a tab's real controller embeds its widget (M1/M2/E1c:
+	//! only used transiently, right after construction, until doAction() embeds all three tabs on
+	//! the very first activation). English per the repo's "new UI strings are English" M1
+	//! convention.
 	QWidget* makePlaceholderPage(QWidget* parent, const QString& text)
 	{
 		QWidget* page = new QWidget(parent);
@@ -30,8 +32,10 @@ SemiAutoReconDialog::SemiAutoReconDialog(QWidget* parent)
 	, m_tabs(new QTabWidget(this))
 	, m_seededPlanesPlaceholder(nullptr)
 	, m_trimRelationsPlaceholder(nullptr)
+	, m_evaluationPlaceholder(nullptr)
 	, m_seededPlanesEmbedded(false)
 	, m_trimRelationsEmbedded(false)
+	, m_evaluationEmbedded(false)
 	, m_previousTabIndex(kSeededPlanesTabIndex)
 {
 	setWindowTitle(tr("Semi-Automatic Surface Reconstruction"));
@@ -42,10 +46,10 @@ SemiAutoReconDialog::SemiAutoReconDialog(QWidget* parent)
 	m_tabs->addTab(m_seededPlanesPlaceholder, tr("Seeded Planes"));
 	m_trimRelationsPlaceholder = makePlaceholderPage(m_tabs, tr("Loading..."));
 	m_tabs->addTab(m_trimRelationsPlaceholder, tr("Trim && Relations"));
-	m_tabs->addTab(makePlaceholderPage(m_tabs, tr("Evaluation -- not implemented yet (planned: scoped "
-	                                               "cloud-to-facet distances as a scalar field, per-facet "
-	                                               "metrics, report/CSV export).")),
-	               tr("Evaluation"));
+	// E1c (P09): real content now embeds here too (embedEvaluationTab()) -- this placeholder is
+	// only ever shown transiently, before the first doAction() activation.
+	m_evaluationPlaceholder = makePlaceholderPage(m_tabs, tr("Loading..."));
+	m_tabs->addTab(m_evaluationPlaceholder, tr("Evaluation"));
 
 	QVBoxLayout* mainLayout = new QVBoxLayout(this);
 	mainLayout->addWidget(m_tabs);
@@ -95,6 +99,27 @@ void SemiAutoReconDialog::embedTrimRelationsTab(QWidget* trimRelationsWidget)
 	m_trimRelationsEmbedded = true;
 }
 
+void SemiAutoReconDialog::embedEvaluationTab(QWidget* evaluationWidget)
+{
+	if (!evaluationWidget || m_evaluationEmbedded)
+	{
+		return;
+	}
+
+	const int index = m_tabs->indexOf(m_evaluationPlaceholder);
+	if (index < 0)
+	{
+		return;
+	}
+
+	m_tabs->removeTab(index);
+	delete m_evaluationPlaceholder;
+	m_evaluationPlaceholder = nullptr;
+
+	m_tabs->insertTab(kEvaluationTabIndex, evaluationWidget, tr("Evaluation"));
+	m_evaluationEmbedded = true;
+}
+
 void SemiAutoReconDialog::activateSeededPlanesTab()
 {
 	m_tabs->setCurrentIndex(kSeededPlanesTabIndex);
@@ -118,6 +143,10 @@ void SemiAutoReconDialog::onCurrentTabChanged(int index)
 	else if (m_previousTabIndex == kTrimRelationsTabIndex)
 	{
 		emit leavingTrimRelationsTab();
+	}
+	else if (m_previousTabIndex == kEvaluationTabIndex)
+	{
+		emit leavingEvaluationTab();
 	}
 	m_previousTabIndex = index;
 }

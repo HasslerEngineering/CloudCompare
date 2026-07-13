@@ -39,13 +39,23 @@ belegt. Details/vollstaendige Herleitung in `session-handoff.md` Abschnitt "E1 V
 Zuschnitts-Freigabe durch die Planungsebene.
 
 Stand 2026-07-13 (E1a/E1b): **E1a implementiert** (`RelationEngine::isPointInsideConvexPolygon()`
-+ 7 Tests, `qPlaneRelationsTests.exe` 58 -> 65). **E1b implementiert** (dieser Batch): neuer
-Unterordner `Evaluation/` mit CC-armem `EvaluationEngine`-Kern (Kontur-Test via E1a + analytische
++ 7 Tests, `qPlaneRelationsTests.exe` 58 -> 65). **E1b implementiert**: neuer Unterordner
+`Evaluation/` mit CC-armem `EvaluationEngine`-Kern (Kontur-Test via E1a + analytische
 Ebenen-Distanz + Kennzahlen) und qCC_db-gebundenem `EvaluationAdapter` (Facet-/Wolken-/SF-Zugriff,
 Octree-Vorfilter, `SASR_Deviation`-Scalar-Field-Schreiben mit vollem NaN-Reset je Lauf) -- noch
 OHNE UI (Aufruf-API fuer P09). Details in `session-handoff.md` "E1b umgesetzt". Build+Tests
 (SeededPlane 12/12, Relations 65/65, neu EvaluationEngineTests 8/8) gruen, `cmake --install`
 erfolgreich.
+
+Stand 2026-07-13 (E1c, E1 abgeschlossen): **E1c implementiert:** Evaluation-Reiter-UI
+(`EvaluationDialog` + `EvaluationController`, `Evaluation/`-Modul), dritter, schlanker Controller
+(kein `ccStdPluginInterface` -- kein Interaktionsmodus noetig, s. `session-handoff.md` "E1c
+umgesetzt" fuer die Begruendung), eingebettet ueber denselben `SemiAutoReconDialog`-Mechanismus wie
+die beiden Bestandsreiter. UI: DB-Selektion als Facet-Quelle, "Max distance"-Spinbox (Default
+0.05), "Compute distances"-Button, Kennzahlen-Tabelle (Name/Point count/RMS/Mean/Max),
+"Warn if RMS >"-Schwelle (Default 0.01) mit Zeilen-Einfaerbung, CSV-Export (Facet-UID-Spalte).
+Damit ist der komplette Evaluation-Reiter (E1a-E1c) fertig. Build+Tests (SeededPlane 12/12,
+Relations 65/65, EvaluationEngineTests 8/8, unveraendert) gruen, `cmake --install` erfolgreich.
 
 ## Vision
 
@@ -57,8 +67,8 @@ QTabWidget-Dialog:
    T0-T26-Stand).
 2. **Trim & Relations** — Flaechenbeziehungen, Pick & Trim, Close Corner, DXF-/CSV-Export
    (bisheriger qPlaneRelations-Funktionsumfang, R1-R15-Stand).
-3. **Evaluation** — NEU, noch nicht implementiert: gescopte Cloud-zu-Facet-Distanzen als Scalar
-   Field, Kennzahlen je Flaeche, Berichts-/CSV-Export. Platzhalter bis zur Umsetzung.
+3. **Evaluation** — implementiert (E1a-E1c): gescopte Cloud-zu-Facet-Distanzen als Scalar Field,
+   Kennzahlen je Flaeche, CSV-Export.
 
 Ziel: Contribution ins CloudCompare-Upstream-Projekt (PR). Upstream-RFC (GitHub Discussion) wird
 vor Merge-Beginn (des fertigen Plugins ins Upstream-Repo, nicht zu verwechseln mit diesem
@@ -90,14 +100,14 @@ Zwei-Zeilen-Diff bleiben.
   (Teil 3). Teil 4 (feedback-abhaengige Umbenennungen: Plugin-Name, ggf. Klassen-/Dateinamen,
   CMake-Integration, Qt-Zielversion) NICHT ausgefuehrt -- kein Maintainer-Feedback vorlag (nur
   der Auftrags-Platzhalter); folgt in einer Folgesession, sobald es vorliegt.
-- **Evaluation-Reiter / E1 -- Zuschnitt freigegeben, E1a+E1b IMPLEMENTIERT, E1c (UI) offen:**
-  gescopte Cloud-zu-Facet-Distanzen als Scalar Field, Kennzahlen je Flaeche, Berichts-/CSV-Export.
-  V70-Kernfragen-Befund (Punkt-zu-Facet-Zuordnung, Rekonstruktionsoptionen, CC-SF-Muster) in
-  `session-handoff.md` "E1 V70" dokumentiert. E1a (`isPointInsideConvexPolygon()`) und E1b
-  (`Evaluation/`-Kern: `EvaluationEngine` + `EvaluationAdapter`, `SASR_Deviation`-SF) sind
-  umgesetzt, Details in `session-handoff.md` "E1a umgesetzt"/"E1b umgesetzt". E1c (Evaluation-
-  Reiter-UI, "Max distance"-Parameter, Kennzahlen-Anzeige, CSV-Export) steht noch aus. Ggf.
-  Upstream-RFC nach Fertigstellung.
+- **Evaluation-Reiter / E1 -- IMPLEMENTIERT (E1a-E1c):** gescopte Cloud-zu-Facet-Distanzen als
+  Scalar Field, Kennzahlen je Flaeche, CSV-Export. V70-Kernfragen-Befund (Punkt-zu-Facet-Zuordnung,
+  Rekonstruktionsoptionen, CC-SF-Muster) in `session-handoff.md` "E1 V70" dokumentiert. E1a
+  (`isPointInsideConvexPolygon()`), E1b (`Evaluation/`-Kern: `EvaluationEngine` +
+  `EvaluationAdapter`, `SASR_Deviation`-SF) und E1c (Evaluation-Reiter-UI: `EvaluationDialog` +
+  `EvaluationController`, "Max distance"-Parameter, Kennzahlen-Tabelle, Warnschwelle, CSV-Export)
+  sind umgesetzt, Details in `session-handoff.md` "E1a umgesetzt"/"E1b umgesetzt"/"E1c umgesetzt".
+  Ggf. Upstream-RFC nach Fertigstellung.
 
 ## Evaluation-Reiter: fachlicher Rahmen (Abgrenzung, E1-Auftrag)
 
@@ -125,12 +135,14 @@ additive Akkumulation ueber mehrere Laeufe hinweg). Begruendung: Vorhersagbarkei
 haengt nur von der aktuellen Auswahl ab, nie von der Lauf-Historie), s. Herleitung in
 `session-handoff.md` "E1 V70" (Offene Design-Frage).
 
-## Architektur (Stand nach M2)
+## Architektur (Stand nach E1c, E1 abgeschlossen)
 
 ```text
 qSemiAutoRecon/
   docs/                              # diese Doku
-  include/, src/                     # Plugin-Wrapper (Tab-Dialog, Registrierung)
+  include/, src/                     # Plugin-Wrapper (Tab-Dialog, Registrierung; besitzt alle
+                                      # drei Tab-Controller: SeededPlanePlugin, qPlaneRelations,
+                                      # EvaluationController)
   SeededPlanes/                      # M1: kompletter SeededPlane-Code (git mv, Klassennamen
                                       # unveraendert -- Umbenennung erst Batch 3)
     include/PlaneFitter.h, RegionGrower.h, SeedRegion.h, SeedManager.h,
@@ -145,14 +157,16 @@ qSemiAutoRecon/
             qPlaneRelations.h, DxfCsvBuilder.h, DxfExporter.h
     src/... (Spiegelbild)
     tests/                           # eigenstaendiges Test-Executable (qPlaneRelationsTests,
-                                      # Name unveraendert), unveraendert gruen (58/58)
+                                      # Name unveraendert), unveraendert gruen (65/65)
     experiments/                     # R10-V0 Facet-Fidelity-Experiment (eigene Option, nicht
                                       # Teil des Standard-Builds)
-  Evaluation/                        # E1a/E1b: neu, CC-armer Kern + qCC_db-Adapter getrennt
-    include/EvaluationEngine.h, EvaluationAdapter.h
+  Evaluation/                        # E1a-E1c: CC-armer Kern + qCC_db-Adapter + UI, alle getrennt
+    include/EvaluationEngine.h, EvaluationAdapter.h, EvaluationDialog.h, EvaluationController.h
     src/... (Spiegelbild)
-    tests/                           # eigenstaendiges Test-Executable (EvaluationEngineTests,
-                                      # neu), gruen (8/8)
+    tests/                           # eigenstaendiges Test-Executable (EvaluationEngineTests),
+                                      # gruen (8/8) -- EvaluationDialog/-Controller sind qCC_db-/
+                                      # Qt-UI-gebunden, kein automatisierter Test (wie
+                                      # PlaneRelationsDialog/qPlaneRelations)
 ```
 
 Details zur V60-Machbarkeitsanalyse (Dialog-Basisklassen, Reparenting-Nachweis,
