@@ -56,14 +56,19 @@ public:
 	//! T25: 0 disables the seed-offset rollback check (only consulted when
 	//! regionGrowingAdaptiveRefit() is true).
 	double regionGrowingMaxSeedOffset() const;
-	//! T26: RMS/NDT ratio at or below which a seed's color marker is green (default 0.6, see
-	//! SeedColorMapping.h's kDefaultGreenFactor doc comment for the B34a auto-NDT rationale;
-	//! was 0.005 2026-07-10 to 2026-07-13, was 0.5 before that).
-	double rmsColorGreenFactor() const;
-	//! T26: RMS/NDT ratio at or above which a seed's color marker is red (default 0.85, see
-	//! SeedColorMapping.h's kDefaultRedFactor doc comment; was 0.02 2026-07-10 to 2026-07-13, was
-	//! 1.0 before that). Ratios strictly between the green and red factor are yellow.
-	double rmsColorRedFactor() const;
+	//! B34b: absolute RMS (project unit, meters) at or below which a seed's color marker is green
+	//! (default 0.005 m == 5 mm, see SeedColorMapping.h's kDefaultGreenThresholdMeters doc comment
+	//! for the root-cause rationale -- was an rms/ndt RATIO factor of 0.6 2026-07-13 (B34a) to
+	//! 2026-07-13 (same-day B34b fix), 0.005 (ALSO a ratio, despite the numeric coincidence with
+	//! this method's current absolute-meters default) 2026-07-10 to 2026-07-13, 0.5 before that).
+	//! Spinbox displays/edits this value in millimeters (see SeededPlaneDialog.cpp); this getter
+	//! returns the converted meters value ready for SeedColorMapping::classify().
+	double rmsColorGreenThresholdMeters() const;
+	//! B34b: absolute RMS (project unit, meters) at or above which a seed's color marker is red
+	//! (default 0.02 m == 20 mm, see SeedColorMapping.h's kDefaultRedThresholdMeters doc comment).
+	//! RMS values strictly between the green and red threshold are yellow. Spinbox displays/edits
+	//! this value in millimeters; this getter returns the converted meters value.
+	double rmsColorRedThresholdMeters() const;
 	//! T27: current sphere color mode selection (default RmsQuality).
 	SeedSphereColorMode sphereColorMode() const;
 	//! Displays the last auto-computed normal distance as an informational label only (T9:
@@ -183,8 +188,10 @@ private:
 	QDoubleSpinBox* m_maxAreaSpinBox;
 	QCheckBox* m_adaptiveRefitCheckBox;
 	QDoubleSpinBox* m_maxSeedOffsetSpinBox;
-	QDoubleSpinBox* m_rmsColorGreenFactorSpinBox;
-	QDoubleSpinBox* m_rmsColorRedFactorSpinBox;
+	//! B34b: displays/edits in millimeters (project unit is meters, see
+	//! rmsColorGreenThresholdMeters()/rmsColorRedThresholdMeters()).
+	QDoubleSpinBox* m_rmsColorGreenThresholdSpinBoxMm;
+	QDoubleSpinBox* m_rmsColorRedThresholdSpinBoxMm;
 	QComboBox* m_sphereColorModeComboBox;
 	QTableWidget* m_seedTable;
 	//! T28: opens the "Assign group" prompt for the table's current (possibly multi-row)

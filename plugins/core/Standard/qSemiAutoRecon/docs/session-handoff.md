@@ -3254,3 +3254,115 @@ deren Scopes ueberlappen) laden, Reiter 3 (Evaluation) aktivieren.
 Punkt aus P17. Naechster Schritt gemaess `docs/prompts/README.md`: keine weitere Datei in der
 Prompt-Tabelle nach P17 vorgesehen (Stand `README.md`) -- ggf. Upstream-RFC-Vorbereitung oder neue
 Prompts nach weiterem Nutzer-Feedback.
+
+## B34b umgesetzt (2026-07-13, P18-Session Task 1): Kugelfarbe auf absolute RMS-Schwellen (mm)
+
+Nachbefund von Johannes nach B34a/E2: "Farbe folgt dem RMS immer noch nicht -- eher so ein
+Gelbton", egal wie gut/schlecht der Fit tatsaechlich ist. B34a hatte die Farbschwellen
+(0.6/0.85) an die falsche Basis angepasst, statt die Basis selbst zu hinterfragen.
+
+### Wurzelursache (verifiziert, nicht nur B34a-Nachjustierung)
+
+`SeedColorMapping::classify()` bewertete seit T26 das VERHAELTNIS `rms/ndt`, nicht die absolute
+RMS. Im Auto-NDT-Default (der ganz normale, unveraenderte Standardfall) gilt
+`params.maxNormalDistance = std::max(2.0 * plane.rmsError, 1.0e-6)`
+(`SeededPlanePlugin.cpp`, unveraendert seit vor T26) -- ndt ist also BY CONSTRUCTION knapp das
+Doppelte der VOR-Wachstum-RMS. Damit misst rms/ndt strukturell nur "wie stark ist RMS relativ zu
+sich selbst gestiegen", nie die absolute Flaechenqualitaet: das Verhaeltnis startet bei ~0.5 und
+kann durch den Wachstums-Abbruchtest selbst nie ueber ~1.0 steigen -- auf einer echt ebenen,
+rauscharmen Flaeche landet es strukturell im Mittelband, unabhaengig vom tatsaechlichen Fit.
+B34a hat exakt dieses Mittelband (0.5-1.0) neu in drei sichtbare Baender aufgeteilt (0.6/0.85)
+und damit den H-A-Bug (kein Zwischen-Repaint) und den H-C-Diagnosewunsch (Konsolenzeile) korrekt
+geloest -- aber die eigentliche B34-Restsymptomatik ("konstanter Gelbton") blieb, weil die
+Verhaeltnis-Basis selbst nie absolute Qualitaet ausdruecken konnte.
+
+Indiz fuer die Korrektur: Die URSPRUENGLICHEN T26-Defaults (0.005/0.02, vor Commit `ecd3ba93`)
+entsprechen exakt 5 mm / 20 mm -- mutmasslich von Anfang an als absolute Meter-Schwellen gedacht;
+die Division durch ndt war der eigentliche, seit T26 bestehende Fehler.
+
+### Entscheidung der Planungsebene (P18, verbindlich umgesetzt)
+
+Farbband haengt jetzt am ABSOLUTEN RMS in der Projekteinheit Meter, Anzeige/Eingabe in mm:
+Gruen bei RMS <= Gruen-Schwelle (Default 5 mm), Rot bei RMS >= Rot-Schwelle (Default 20 mm),
+sonst Gelb. Kein ndt/Max.-Normal-Distance-Bezug mehr. Entspricht dem Nutzer-Erwartungsmodell
+("Farbe = wie weit daneben, in echten Einheiten") und dem bereits absoluten
+Evaluation-Reiter-Muster ("Warn if RMS >").
+
+### Fix (Datei:Zeile)
+
+- `SeededPlanes/include/SeedColorMapping.h`: `classify(rmsMeters, greenThresholdMeters,
+  redThresholdMeters)` -- kein `ndt`-Parameter mehr, reiner Schwellenvergleich (Zeile 51-64).
+  Neue Defaults `kDefaultGreenThresholdMeters = 0.005`, `kDefaultRedThresholdMeters = 0.02`
+  (Zeile 40-45). Header-Kommentar komplett auf die neue Basis + Historie (T26-Urdefaults waren
+  absolut gemeint, B34a-Fehlkorrektur) umgeschrieben (Zeile 3-25).
+- `SeededPlanes/include/SeededPlaneDialog.h`: Getter umbenannt zu
+  `rmsColorGreenThresholdMeters()`/`rmsColorRedThresholdMeters()` (Zeile 59-70), Member
+  `m_rmsColorGreenThresholdSpinBoxMm`/`m_rmsColorRedThresholdSpinBoxMm` (Zeile 186-188).
+- `SeededPlanes/src/SeededPlaneDialog.cpp`: Spinboxen jetzt in mm (`setSuffix(" mm")`,
+  Range 0.01-1000, 2 Nachkommastellen, Default 5/20 mm via
+  `DxfUnits::kMetersToMillimeters * SeedColorMapping::kDefault...ThresholdMeters`, Zeile
+  193-217); Labels "Green if RMS <=" / "Red if RMS >=" (Zeile 249-250, vorher "RMS Color:
+  Green <="/"RMS Color: Red >=", vorher ratio-basiert); Getter konvertieren mm->m ueber
+  `DxfUnits::millimetersToMeters()` (Zeile 454-462). Neuer Include
+  `../../TrimRelations/include/DxfUnits.h` (Cross-Include-Muster bereits durch
+  Evaluation/EvaluationAdapter.cpp etabliert, CMake akkumuliert Include-Pfade pro Target).
+- `SeededPlanes/src/SeededPlanePlugin.cpp`: `rmsFeedbackColor()`-Wrapper auf
+  `(rms, greenThresholdMeters, redThresholdMeters)` umgestellt (Zeile 54-72); beide Farbpfade
+  (`fitSeedUnit()` ~Zeile 1132-1245, `restoreVisualsFromSeedState()` ~Zeile 1826-1893) rufen
+  jetzt `m_dialog->rmsColorGreenThresholdMeters()`/`rmsColorRedThresholdMeters()` auf; der
+  `effectiveNormalDistance > 0.0`-Guard ist als FARB-Bedingung ersatzlos entfallen (beide
+  `if (plane.valid && ...)`-Bloecke pruefen nur noch `plane.valid`/`m_selectedCloud`/`m_dialog`)
+  -- `effectiveNormalDistance` selbst bleibt unveraendert fuer Region-Growing-Parameter,
+  Undo-Vergleich (`sameDouble(...)` Zeile 1034) und Metadaten-Persistierung
+  (`kMetaMaxNormalDistance` Zeile 2010) in Gebrauch, nur der Farb-Bezug ist entfernt. Beide
+  Diagnose-Logzeilen jetzt in mm: `rms=<mm> mm (green<=<mm> mm, red>=<mm> mm) -> <Farbe>`.
+  Neuer Include `../../TrimRelations/include/DxfUnits.h`.
+
+### Tests
+
+`SeededPlanes/tests/test_seed_color_mapping.cpp` komplett auf die neue Signatur umgeschrieben
+(kein `ndt`-Parameter mehr): Grenzwerte exakt (5 mm -> Gruen inklusive, 20 mm -> Rot inklusive),
+3 mm -> Gruen, 10 mm -> Gelb, 25 mm -> Rot (P18-Beispielwerte), Default-Werte == urspruengliche
+T26-Zahlen (0.005/0.02), sowie ein expliziter Regressionstest
+`SeedColorMapping_FlatWallDoesNotCollapseToYellow` (1 mm RMS -> Gruen, haette unter der alten
+Ratio-Basis nie konstruierbar auf Gruen gelandet sein koennen, weil kein `ndt`-Parameter mehr
+existiert).
+
+### Build-/Test-/Install-Nachweis (2026-07-13, B34b)
+
+- `cmake --build C:\AI\CloudCompare\CloudCompare-build --config Release --parallel`: gruen,
+  keine Fehler/Warnings zu diesem Fix.
+- `SeededPlanePluginTests`: **28/28** gruen (27 bestehende + 1 neuer Testfall gegenueber der
+  P18-Vorgabe "27 + angepasste Mapping-Tests" -- die B34a-Ratio-Tests wurden 1:1 durch
+  aequivalente Absolut-mm-Tests ersetzt, nicht zusaetzlich behalten, da die alte Signatur nicht
+  mehr existiert).
+- `qPlaneRelationsTests`: 82/82 gruen (unveraendert).
+- `EvaluationEngineTests`: 15/15 gruen (unveraendert).
+- **Install: AUSSTEHEND.** `tasklist` zeigt eine laufende `CloudCompare.exe` (PID 43812) --
+  gemaess Arbeitsregel wurde `cmake --install` uebersprungen, um die laufende Instanz nicht zu
+  gefaehrden. Siehe Manuelle Pruefung (B34b) Punkt 0.
+
+### Manuelle Pruefung (B34b)
+
+0. **Voraussetzung:** falls noch eine alte qCC-Instanz laeuft -- schliessen, dann
+   `cmake --install C:\AI\CloudCompare\CloudCompare-build --config Release` nachholen (dieser
+   Task hat den Install-Schritt uebersprungen, s. o.), erst danach neu starten und testen.
+1. **Dialog-Beschriftung:** Reiter 1 (Seeded Planes) oeffnen -- die beiden Schwellen-Spinboxen
+   heissen jetzt "Green if RMS <=" / "Red if RMS >=", zeigen "5,00 mm" / "20,00 mm" (Suffix
+   " mm"), nicht mehr "RMS Color: Green <=" mit einer nackten Zahl ~0.6/0.85. Fehlschlag:
+   alte Beschriftung/alte ratio-artigen Werte sichtbar.
+2. **Ebene Flaeche wird gruen:** eine erkennbar ebene, rauscharme Flaeche seeden + fitten
+   (Region Growing an, Auto Max. Normal Distance). Kugel muss GRUEN sein (RMS typischerweise
+   deutlich unter 5 mm auf einer echten Ebene). Fehlschlag: Kugel bleibt gelb, obwohl die
+   Flaeche sichtbar eben ist (das war exakt der gemeldete Bug).
+3. **Konsolenzeile in mm:** Konsole pruefen -- Zeile
+   `rms=X.XXX mm (green<=5.000 mm, red>=20.000 mm) -> green` (oder yellow/red je nach Flaeche),
+   keine `ndt=`/`ratio=`-Angaben mehr. Fehlschlag: alte Ratio-Zeile oder gar keine Zeile.
+4. **Schwelle veraendern wirkt sofort erkennbar:** Rot-Schwelle auf z. B. 2 mm herunterdrehen,
+   erneut fitten -- eine zuvor gruene Flaeche mit RMS > 2 mm muss jetzt rot sein. Fehlschlag:
+   Farbe reagiert nicht auf die geaenderte Schwelle.
+5. **Rauere Flaeche wird rot/gelb, nicht identisch zur ebenen:** eine erkennbar unebenere/
+   rauere Flaeche (oder Kante/Ueberlappzone) seeden+fitten -- deren Kugel muss sich farblich von
+   Schritt 2 unterscheiden (gelb oder rot, nicht wieder gruen mit aehnlichem RMS-Wert wie eine
+   echte Ebene). Fehlschlag: beide Flaechen landen trotz sichtbar unterschiedlicher Qualitaet in
+   derselben Farbe (das war das strukturelle B34b-Symptom).

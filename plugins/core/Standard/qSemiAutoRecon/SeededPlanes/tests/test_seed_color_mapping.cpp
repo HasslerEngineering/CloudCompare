@@ -2,66 +2,74 @@
 
 #include "../include/SeedColorMapping.h"
 
-// B34a (H-C): unit tests for the extracted RMS/NDT -> traffic-light mapping, covering ratios
-// below/between/above the (now-default) green/red factors, plus the auto-NDT operating range
-// [0.5, 1.0] that motivated revising those defaults in the first place.
+// B34b: unit tests for the absolute-RMS (meters) -> traffic-light mapping. Replaces the B34a
+// ratio-based tests (rms/ndt) -- classify() no longer takes an ndt parameter at all, see
+// SeedColorMapping.h's doc comment for why the ratio basis itself was the B34b root cause.
 
-TEST_CASE(SeedColorMapping_RatioAtOrBelowGreenFactor_IsGreen)
+TEST_CASE(SeedColorMapping_RmsAtOrBelowGreenThreshold_IsGreen)
 {
-	// ratio == greenFactor exactly (boundary is inclusive, "<=", same as the pre-B34a code).
-	CHECK(SeedColorMapping::classify(0.006, 0.01, 0.6, 0.85) == SeedColorMapping::Band::Green,
-		"ratio == greenFactor must be Green (inclusive boundary)");
-	CHECK(SeedColorMapping::classify(0.001, 0.01, 0.6, 0.85) == SeedColorMapping::Band::Green,
-		"a ratio well below greenFactor must be Green");
+	// rms == greenThreshold exactly (boundary is inclusive, "<=", unchanged convention from
+	// pre-B34b code).
+	CHECK(SeedColorMapping::classify(0.005, 0.005, 0.02) == SeedColorMapping::Band::Green,
+		"rms == greenThreshold must be Green (inclusive boundary)");
+	CHECK(SeedColorMapping::classify(0.001, 0.005, 0.02) == SeedColorMapping::Band::Green,
+		"an rms well below greenThreshold must be Green");
+	// P18 example: 3 mm -> Green (default 5/20 mm thresholds).
+	CHECK(SeedColorMapping::classify(0.003, SeedColorMapping::kDefaultGreenThresholdMeters,
+			SeedColorMapping::kDefaultRedThresholdMeters) == SeedColorMapping::Band::Green,
+		"3 mm rms must be Green with the default 5/20 mm thresholds");
 }
 
-TEST_CASE(SeedColorMapping_RatioBetweenFactors_IsYellow)
+TEST_CASE(SeedColorMapping_RmsBetweenThresholds_IsYellow)
 {
-	CHECK(SeedColorMapping::classify(0.007, 0.01, 0.6, 0.85) == SeedColorMapping::Band::Yellow,
-		"a ratio strictly between green and red factors must be Yellow");
+	CHECK(SeedColorMapping::classify(0.01, 0.005, 0.02) == SeedColorMapping::Band::Yellow,
+		"an rms strictly between green and red thresholds must be Yellow");
+	// P18 example: 10 mm -> Yellow (default 5/20 mm thresholds).
+	CHECK(SeedColorMapping::classify(0.010, SeedColorMapping::kDefaultGreenThresholdMeters,
+			SeedColorMapping::kDefaultRedThresholdMeters) == SeedColorMapping::Band::Yellow,
+		"10 mm rms must be Yellow with the default 5/20 mm thresholds");
 }
 
-TEST_CASE(SeedColorMapping_RatioAtOrAboveRedFactor_IsRed)
+TEST_CASE(SeedColorMapping_RmsAtOrAboveRedThreshold_IsRed)
 {
-	// ratio == redFactor exactly (boundary is inclusive on the Red side, "< redFactor" is the
-	// Yellow condition, so == redFactor falls through to Red, same as the pre-B34a code).
-	CHECK(SeedColorMapping::classify(0.0085, 0.01, 0.6, 0.85) == SeedColorMapping::Band::Red,
-		"ratio == redFactor must be Red (falls through the strict Yellow upper bound)");
-	CHECK(SeedColorMapping::classify(0.0095, 0.01, 0.6, 0.85) == SeedColorMapping::Band::Red,
-		"a ratio well above redFactor must be Red");
+	// rms == redThreshold exactly (boundary is inclusive on the Red side, "< redThreshold" is the
+	// Yellow condition, so == redThreshold falls through to Red, unchanged convention).
+	CHECK(SeedColorMapping::classify(0.02, 0.005, 0.02) == SeedColorMapping::Band::Red,
+		"rms == redThreshold must be Red (falls through the strict Yellow upper bound)");
+	CHECK(SeedColorMapping::classify(0.03, 0.005, 0.02) == SeedColorMapping::Band::Red,
+		"an rms well above redThreshold must be Red");
+	// P18 example: 25 mm -> Red (default 5/20 mm thresholds).
+	CHECK(SeedColorMapping::classify(0.025, SeedColorMapping::kDefaultGreenThresholdMeters,
+			SeedColorMapping::kDefaultRedThresholdMeters) == SeedColorMapping::Band::Red,
+		"25 mm rms must be Red with the default 5/20 mm thresholds");
 }
 
-TEST_CASE(SeedColorMapping_AutoNdtOperatingRange_DiscriminatesAcrossDefaultBands)
+TEST_CASE(SeedColorMapping_DefaultThresholds_MatchOriginalT26Values)
 {
-	// B34a root-cause check: with the auto-NDT formula (ndt = 2 * initial rms), a fit that grew
-	// with (almost) no additional RMS increase sits near ratio 0.5 -- must be Green with the
-	// revised defaults (it would have been Red with the old 0.005/0.02 defaults, which is exactly
-	// the bug this task fixes).
-	const double ndt = 1.0; // stand-in for "2 * initial rms" with initial rms == 0.5
-	CHECK(SeedColorMapping::classify(0.5, ndt, SeedColorMapping::kDefaultGreenFactor, SeedColorMapping::kDefaultRedFactor)
-			== SeedColorMapping::Band::Green,
-		"an auto-NDT fit near the un-grown rms (ratio ~0.5) must be Green with the revised defaults");
+	// B34b root-cause check: the default thresholds are exactly the ORIGINAL T26 defaults
+	// (0.005 / 0.02), now correctly interpreted as absolute meters instead of an rms/ndt ratio.
+	CHECK(SeedColorMapping::kDefaultGreenThresholdMeters == 0.005, "default green threshold must be 5 mm (0.005 m)");
+	CHECK(SeedColorMapping::kDefaultRedThresholdMeters == 0.02, "default red threshold must be 20 mm (0.02 m)");
+}
 
-	// A fit that grew enough to noticeably raise its RMS (ratio ~0.7) should read as a cautionary
-	// Yellow, not an immediate Red.
-	CHECK(SeedColorMapping::classify(0.7, ndt, SeedColorMapping::kDefaultGreenFactor, SeedColorMapping::kDefaultRedFactor)
-			== SeedColorMapping::Band::Yellow,
-		"an auto-NDT fit with moderately increased RMS (ratio ~0.7) must be Yellow");
-
-	// A fit hugging the region-growing acceptance ceiling (ratio -> 1.0) must be Red.
-	CHECK(SeedColorMapping::classify(0.95, ndt, SeedColorMapping::kDefaultGreenFactor, SeedColorMapping::kDefaultRedFactor)
-			== SeedColorMapping::Band::Red,
-		"an auto-NDT fit near the growth acceptance ceiling (ratio ~0.95) must be Red");
+TEST_CASE(SeedColorMapping_FlatWallDoesNotCollapseToYellow)
+{
+	// The actual user-facing regression (P18/B34b): a genuinely flat, low-noise surface must be
+	// Green, not stuck in a constant middle (yellow) band regardless of ndt/growth history -- the
+	// whole point of removing the rms/ndt ratio basis. No ndt parameter exists anymore to even
+	// construct the old failure mode.
+	CHECK(SeedColorMapping::classify(0.001, SeedColorMapping::kDefaultGreenThresholdMeters,
+			SeedColorMapping::kDefaultRedThresholdMeters) == SeedColorMapping::Band::Green,
+		"a near-perfect flat-wall fit (1 mm rms) must be Green");
 }
 
 TEST_CASE(SeedColorMapping_TwoSeedsDifferentRms_YieldDifferentBands)
 {
-	// The actual user-facing requirement (P15 point 2): two seeds with clearly different RMS
-	// (same ndt) must classify into visibly different bands, not collapse to the same one.
-	const double ndt = 0.01;
-	const SeedColorMapping::Band smoothWall = SeedColorMapping::classify(0.003, ndt,
-		SeedColorMapping::kDefaultGreenFactor, SeedColorMapping::kDefaultRedFactor);
-	const SeedColorMapping::Band roughEdge = SeedColorMapping::classify(0.009, ndt,
-		SeedColorMapping::kDefaultGreenFactor, SeedColorMapping::kDefaultRedFactor);
-	CHECK(smoothWall != roughEdge, "a low-RMS and a high-RMS seed (same ndt) must land in different color bands");
+	// P15 point 2 (still valid under the new basis): two seeds with clearly different RMS must
+	// classify into visibly different bands, not collapse to the same one.
+	const SeedColorMapping::Band smoothWall = SeedColorMapping::classify(0.003,
+		SeedColorMapping::kDefaultGreenThresholdMeters, SeedColorMapping::kDefaultRedThresholdMeters);
+	const SeedColorMapping::Band roughEdge = SeedColorMapping::classify(0.025,
+		SeedColorMapping::kDefaultGreenThresholdMeters, SeedColorMapping::kDefaultRedThresholdMeters);
+	CHECK(smoothWall != roughEdge, "a low-RMS and a high-RMS seed must land in different color bands");
 }

@@ -5,6 +5,10 @@
 #include "../include/SeedGroupPalette.h"
 #include "../include/SeedRegion.h"
 
+// B34b: reuses the single isolated meters<->millimeters conversion factor (already established by
+// R19/B33 for the DXF export) instead of duplicating a 1000.0 literal here.
+#include "../../TrimRelations/include/DxfUnits.h"
+
 #include <QAbstractSpinBox>
 #include <QApplication>
 #include <QCheckBox>
@@ -92,8 +96,8 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 	, m_maxAreaSpinBox(new QDoubleSpinBox(this))
 	, m_adaptiveRefitCheckBox(new QCheckBox(tr("Adaptive refit"), this))
 	, m_maxSeedOffsetSpinBox(new QDoubleSpinBox(this))
-	, m_rmsColorGreenFactorSpinBox(new QDoubleSpinBox(this))
-	, m_rmsColorRedFactorSpinBox(new QDoubleSpinBox(this))
+	, m_rmsColorGreenThresholdSpinBoxMm(new QDoubleSpinBox(this))
+	, m_rmsColorRedThresholdSpinBoxMm(new QDoubleSpinBox(this))
 	, m_sphereColorModeComboBox(new QComboBox(this))
 	, m_seedTable(new QTableWidget(this))
 	, m_assignGroupButton(new QPushButton(tr("Assign group..."), this))
@@ -186,29 +190,32 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 		"plane, that refit is rolled back and growth stops there instead of running away from the seed. "
 		"Only used when Adaptive refit is on."));
 
-	// T26: thresholds are ratios of RMS to the (per-unit) effective Max. Normal Distance, not
-	// hard-coded absolute values -- so they stay meaningful across presets/scans with very
-	// different noise levels. B34a: the 2026-07-10 revision (green <= 0.005x, red >= 0.02x) was a
-	// pure spinbox range/precision cleanup (commit ecd3ba93) that never re-checked those factors
-	// against the SAME DAY's auto Max. Normal Distance formula (ndt = 2 * initial rms when "Max.
-	// Normal Distance" is left at its "Auto" default of 0, see fitSeedUnit()) -- for that default
-	// path, rms/ndt starts at ~0.5 and can only rise toward 1.0 as growth proceeds, so 0.005/0.02
-	// were unreachable in practice and every auto-NDT fit landed in the Red band regardless of
-	// actual surface quality (the reported B34a symptom). Revised defaults (0.6 / 0.85, see
-	// SeedColorMapping.h) bracket that real [0.5, 1.0] operating range into three visually
-	// distinguishable bands; still equally meaningful for a manually configured (non-auto) NDT.
-	m_rmsColorGreenFactorSpinBox->setDecimals(4);
-	m_rmsColorGreenFactorSpinBox->setRange(0.0001, 10.0);
-	m_rmsColorGreenFactorSpinBox->setValue(SeedColorMapping::kDefaultGreenFactor);
-	m_rmsColorGreenFactorSpinBox->setSingleStep(0.001);
-	m_rmsColorGreenFactorSpinBox->setToolTip(tr("Seed color marker is green while RMS / Max. Normal Distance stays at or below this factor."));
+	// B34b (Planungsebene-Entscheidung, 2026-07-13): thresholds are now ABSOLUTE RMS values, no
+	// longer a ratio of RMS to the (auto-derived, self-referential) effective Max. Normal Distance
+	// -- see SeedColorMapping.h's doc comment for the full root-cause writeup (short version: in
+	// the default auto-NDT path, ndt = 2 * initial rms BY CONSTRUCTION, so rms/ndt only ever
+	// measured "how much did RMS grow relative to itself", never absolute surface quality; a
+	// genuinely flat wall landed in a constant middle/yellow band regardless of fit quality, the
+	// B34a-era retuning (0.6/0.85) only re-tuned the wrong axis). Displayed/edited in millimeters
+	// (matches the Evaluation tab's "Warn if RMS >" convention, also absolute/mm), converted to the
+	// project's native meters unit at the getter (rmsColorGreenThresholdMeters()/
+	// rmsColorRedThresholdMeters()) via the single isolated DxfUnits::millimetersToMeters() factor.
+	// Defaults 5 mm / 20 mm are exactly the ORIGINAL T26 defaults (0.005 / 0.02), now correctly
+	// read as the absolute meter values they were almost certainly always meant to be.
+	m_rmsColorGreenThresholdSpinBoxMm->setDecimals(2);
+	m_rmsColorGreenThresholdSpinBoxMm->setRange(0.01, 1000.0);
+	m_rmsColorGreenThresholdSpinBoxMm->setValue(DxfUnits::kMetersToMillimeters * SeedColorMapping::kDefaultGreenThresholdMeters);
+	m_rmsColorGreenThresholdSpinBoxMm->setSingleStep(0.5);
+	m_rmsColorGreenThresholdSpinBoxMm->setSuffix(tr(" mm"));
+	m_rmsColorGreenThresholdSpinBoxMm->setToolTip(tr("Seed color marker is green while RMS stays at or below this value (millimeters)."));
 
-	m_rmsColorRedFactorSpinBox->setDecimals(4);
-	m_rmsColorRedFactorSpinBox->setRange(0.0001, 10.0);
-	m_rmsColorRedFactorSpinBox->setValue(SeedColorMapping::kDefaultRedFactor);
-	m_rmsColorRedFactorSpinBox->setSingleStep(0.001);
-	m_rmsColorRedFactorSpinBox->setToolTip(tr("Seed color marker is red once RMS / Max. Normal Distance reaches this factor "
-		"(yellow in between the green and red factor)."));
+	m_rmsColorRedThresholdSpinBoxMm->setDecimals(2);
+	m_rmsColorRedThresholdSpinBoxMm->setRange(0.01, 1000.0);
+	m_rmsColorRedThresholdSpinBoxMm->setValue(DxfUnits::kMetersToMillimeters * SeedColorMapping::kDefaultRedThresholdMeters);
+	m_rmsColorRedThresholdSpinBoxMm->setSingleStep(0.5);
+	m_rmsColorRedThresholdSpinBoxMm->setSuffix(tr(" mm"));
+	m_rmsColorRedThresholdSpinBoxMm->setToolTip(tr("Seed color marker is red once RMS reaches this value (millimeters); "
+		"yellow in between the green and red threshold."));
 
 	// T27/T28: three entries -- RmsQuality (T26 default/current behavior), Uniform, and (T28)
 	// Group. Row index order matches SeedSphereColorMode declaration order (see
@@ -239,8 +246,8 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 	controlsLayout->addRow(tr("Max. Area"), m_maxAreaSpinBox);
 	controlsLayout->addRow(QString(), m_adaptiveRefitCheckBox);
 	controlsLayout->addRow(tr("Max. Seed Offset"), m_maxSeedOffsetSpinBox);
-	controlsLayout->addRow(tr("RMS Color: Green <="), m_rmsColorGreenFactorSpinBox);
-	controlsLayout->addRow(tr("RMS Color: Red >="), m_rmsColorRedFactorSpinBox);
+	controlsLayout->addRow(tr("Green if RMS <="), m_rmsColorGreenThresholdSpinBoxMm);
+	controlsLayout->addRow(tr("Red if RMS >="), m_rmsColorRedThresholdSpinBoxMm);
 	controlsLayout->addRow(tr("Sphere color mode"), m_sphereColorModeComboBox);
 	controlsLayout->addRow(QString(), m_lastUsedNormalDistanceLabel);
 
@@ -444,14 +451,14 @@ double SeededPlaneDialog::regionGrowingMaxSeedOffset() const
 	return m_maxSeedOffsetSpinBox->value();
 }
 
-double SeededPlaneDialog::rmsColorGreenFactor() const
+double SeededPlaneDialog::rmsColorGreenThresholdMeters() const
 {
-	return m_rmsColorGreenFactorSpinBox->value();
+	return DxfUnits::millimetersToMeters(m_rmsColorGreenThresholdSpinBoxMm->value());
 }
 
-double SeededPlaneDialog::rmsColorRedFactor() const
+double SeededPlaneDialog::rmsColorRedThresholdMeters() const
 {
-	return m_rmsColorRedFactorSpinBox->value();
+	return DxfUnits::millimetersToMeters(m_rmsColorRedThresholdSpinBoxMm->value());
 }
 
 SeedSphereColorMode SeededPlaneDialog::sphereColorMode() const

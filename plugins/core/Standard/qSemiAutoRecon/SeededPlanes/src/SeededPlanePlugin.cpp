@@ -3,6 +3,10 @@
 #include "../include/DwellWarning.h"
 #include "../include/SeedColorMapping.h"
 
+// B34b: reuses the single isolated meters<->millimeters conversion factor (R19/B33) for the
+// millimeter-formatted console diagnostic line below, same as SeededPlaneDialog.cpp.
+#include "../../TrimRelations/include/DxfUnits.h"
+
 #include <ccColorTypes.h>
 #include <ccGenericGLDisplay.h>
 #include <ccGLMatrix.h>
@@ -51,15 +55,16 @@ namespace
 	// out of scope for this "erwarteter Kleinaufwand" task per its own spec).
 	constexpr double kSeedColorMarkerRadiusFactor = 0.2;
 
-	//! T26: green/yellow/red from RMS relative to the effective Max. Normal Distance (NDT) used
-	//! for this fit -- thresholds are the dialog's configurable factors, never hard-coded, so
-	//! they stay meaningful across presets/scans with different noise levels (spec point 1).
-	//! B34a: the actual banding decision now lives in the CC-/Qt-free SeedColorMapping::classify()
-	//! (unit-tested in SeededPlanePluginTests) -- this wrapper only adds the ccColor::Rgb mapping,
-	//! which needs Qt/CC types and therefore can't live in that header.
-	ccColor::Rgb rmsFeedbackColor(double rms, double ndt, double greenFactor, double redFactor)
+	//! B34b: green/yellow/red from the ABSOLUTE fit RMS (project unit, meters) against the
+	//! dialog's configurable absolute thresholds (also meters) -- no longer a ratio to the
+	//! effective Max. Normal Distance (NDT), see SeedColorMapping.h's doc comment for why that
+	//! ratio basis was itself the B34b root cause. The actual banding decision lives in the
+	//! CC-/Qt-free SeedColorMapping::classify() (unit-tested in SeededPlanePluginTests) -- this
+	//! wrapper only adds the ccColor::Rgb mapping, which needs Qt/CC types and therefore can't
+	//! live in that header.
+	ccColor::Rgb rmsFeedbackColor(double rms, double greenThresholdMeters, double redThresholdMeters)
 	{
-		switch (SeedColorMapping::classify(rms, ndt, greenFactor, redFactor))
+		switch (SeedColorMapping::classify(rms, greenThresholdMeters, redThresholdMeters))
 		{
 		case SeedColorMapping::Band::Green:
 			return ccColor::Rgb(0, 200, 0);
@@ -1135,16 +1140,18 @@ void SeededPlanePlugin::fitSeedUnit(const std::vector<SeedRegion*>& members,
 		// (P13/B34 root cause: a pre-existing T26 gap, not a T27 regression -- T27 only changed
 		// HOW setSeedColorMarker() colors, never WHEN it's called). Cheap: fires only at actual
 		// refit cadence points inside a real fit/refit action, never per hover/mouse-move event.
-		const double ndtForColor = (params.maxNormalDistance > 0.0) ? params.maxNormalDistance : 0.0;
-		auto recolorMembers = [this, &members, ndtForColor](const FittedPlane& intermediatePlane)
+		// B34b: no longer needs an ndt guard -- the color is now the ABSOLUTE fit RMS against the
+		// dialog's absolute thresholds, meaningful regardless of whether/how a Max. Normal Distance
+		// was computed.
+		auto recolorMembers = [this, &members](const FittedPlane& intermediatePlane)
 		{
-			if (!intermediatePlane.valid || ndtForColor <= 0.0 || !m_selectedCloud || !m_dialog)
+			if (!intermediatePlane.valid || !m_selectedCloud || !m_dialog)
 			{
 				return;
 			}
 
-			const ccColor::Rgb color = rmsFeedbackColor(intermediatePlane.rmsError, ndtForColor,
-				m_dialog->rmsColorGreenFactor(), m_dialog->rmsColorRedFactor());
+			const ccColor::Rgb color = rmsFeedbackColor(intermediatePlane.rmsError,
+				m_dialog->rmsColorGreenThresholdMeters(), m_dialog->rmsColorRedThresholdMeters());
 			const double markerRadius = std::max(m_dialog->seedRadius() * kSeedColorMarkerRadiusFactor, 1.0e-6);
 			for (SeedRegion* member : members)
 			{
@@ -1202,42 +1209,43 @@ void SeededPlanePlugin::fitSeedUnit(const std::vector<SeedRegion*>& members,
 		member->fitParameters = usedParameters;
 	}
 
-	// T26: live RMS color feedback. Only meaningful with a positive effective Normal Distance
-	// Threshold (region growing off, or growing that never got to compute/apply one, leaves it
-	// at 0 -- no NDT to be "a ratio of", so no color is applied and any pre-existing marker is
-	// left as-is rather than guessed at). `plane` here is already the FINAL fit result for this
-	// unit -- for adaptive refit (T25), RegionGrower's seed-offset rollback already replaced it
-	// with the rolled-back state before returning, so this naturally uses the RMS of the
-	// restored state, not the discarded one (spec point 4), with no special-casing needed.
-	// Groups (T24) share one `plane`/RMS for the whole unit, so every member gets the exact same
-	// color (spec point 2) -- only the position (each member's own anchor) differs per marker.
-	if (plane.valid && usedParameters.effectiveNormalDistance > 0.0 && m_selectedCloud && m_dialog)
+	// B34b: live RMS color feedback from the ABSOLUTE fit RMS against the dialog's absolute
+	// thresholds -- no longer gated on a positive effective Normal Distance (that guard existed
+	// only because the OLD rms/ndt ratio basis was undefined/meaningless without a positive ndt;
+	// an absolute RMS is meaningful regardless of whether region growing ran or computed an NDT).
+	// `plane` here is already the FINAL fit result for this unit -- for adaptive refit (T25),
+	// RegionGrower's seed-offset rollback already replaced it with the rolled-back state before
+	// returning, so this naturally uses the RMS of the restored state, not the discarded one (spec
+	// point 4), with no special-casing needed. Groups (T24) share one `plane`/RMS for the whole
+	// unit, so every member gets the exact same color (spec point 2) -- only the position (each
+	// member's own anchor) differs per marker.
+	if (plane.valid && m_selectedCloud && m_dialog)
 	{
-		const double greenFactor = m_dialog->rmsColorGreenFactor();
-		const double redFactor = m_dialog->rmsColorRedFactor();
-		const ccColor::Rgb color = rmsFeedbackColor(plane.rmsError, usedParameters.effectiveNormalDistance, greenFactor, redFactor);
+		const double greenThresholdMeters = m_dialog->rmsColorGreenThresholdMeters();
+		const double redThresholdMeters = m_dialog->rmsColorRedThresholdMeters();
+		const ccColor::Rgb color = rmsFeedbackColor(plane.rmsError, greenThresholdMeters, redThresholdMeters);
 		const double markerRadius = std::max(m_dialog->seedRadius() * kSeedColorMarkerRadiusFactor, 1.0e-6);
 		for (SeedRegion* member : members)
 		{
 			m_seedVisualizationManager.setSeedColorMarker(m_selectedCloud, member->id, member->anchorPoint, markerRadius, color);
 		}
 
-		// B34a (H-C diagnosis aid): one line per completed fit (NOT per intermediate refit tick --
-		// the RefitObserver above can fire many times per grow() call, which would flood the
+		// B34a (H-C diagnosis aid), B34b: one line per completed fit (NOT per intermediate refit
+		// tick -- the RefitObserver above can fire many times per grow() call, which would flood the
 		// console) naming the exact numbers that decided the final color, so a user re-testing
 		// this can see WHY a sphere ended up green/yellow/red instead of just observing the color.
-		// Console (ccLog::Print), not a trace channel: this fires only once per user-triggered fit
-		// action (Fit/Update Fits/Refit All), same rate as the existing region-growing summary line
-		// a few lines above in this function -- not hot enough to need gating behind a trace flag.
-		ccLog::Print(QString("[SeededPlanePlugin] %1 %2: rms=%3 ndt=%4 ratio=%5 (green<=%6, red>=%7) -> %8")
+		// Now in millimeters (matches the dialog's mm spinboxes and the Evaluation tab's absolute
+		// "Warn if RMS >" convention). Console (ccLog::Print), not a trace channel: this fires only
+		// once per user-triggered fit action (Fit/Update Fits/Refit All), same rate as the existing
+		// region-growing summary line a few lines above in this function -- not hot enough to need
+		// gating behind a trace flag.
+		ccLog::Print(QString("[SeededPlanePlugin] %1 %2: rms=%3 mm (green<=%4 mm, red>=%5 mm) -> %6")
 			.arg(groupId > 0 ? tr("Group") : tr("Seed"))
 			.arg(groupId > 0 ? groupId : primary.id)
-			.arg(plane.rmsError, 0, 'f', 6)
-			.arg(usedParameters.effectiveNormalDistance, 0, 'f', 6)
-			.arg(plane.rmsError / usedParameters.effectiveNormalDistance, 0, 'f', 4)
-			.arg(greenFactor, 0, 'f', 4)
-			.arg(redFactor, 0, 'f', 4)
-			.arg(bandName(SeedColorMapping::classify(plane.rmsError, usedParameters.effectiveNormalDistance, greenFactor, redFactor))));
+			.arg(plane.rmsError * DxfUnits::kMetersToMillimeters, 0, 'f', 3)
+			.arg(greenThresholdMeters * DxfUnits::kMetersToMillimeters, 0, 'f', 3)
+			.arg(redThresholdMeters * DxfUnits::kMetersToMillimeters, 0, 'f', 3)
+			.arg(bandName(SeedColorMapping::classify(plane.rmsError, greenThresholdMeters, redThresholdMeters))));
 	}
 
 	if (m_selectedCloud)
@@ -1818,16 +1826,16 @@ void SeededPlanePlugin::restoreVisualsFromSeedState()
 			// B34: same intermediate-refit recoloring as fitSeedUnit() (see the comment there for
 			// the root-cause explanation) -- this is a separate grow() call site (undo rebuild
 			// path), so it needs its own callback rather than relying on fitSeedUnit() having run.
-			const double ndtForColor = (params.maxNormalDistance > 0.0) ? params.maxNormalDistance : 0.0;
-			auto recolorMembers = [this, &members, ndtForColor](const FittedPlane& intermediatePlane)
+			// B34b: no longer needs an ndt guard, same reasoning as fitSeedUnit()'s recolorMembers().
+			auto recolorMembers = [this, &members](const FittedPlane& intermediatePlane)
 			{
-				if (!intermediatePlane.valid || ndtForColor <= 0.0 || !m_selectedCloud || !m_dialog)
+				if (!intermediatePlane.valid || !m_selectedCloud || !m_dialog)
 				{
 					return;
 				}
 
-				const ccColor::Rgb color = rmsFeedbackColor(intermediatePlane.rmsError, ndtForColor,
-					m_dialog->rmsColorGreenFactor(), m_dialog->rmsColorRedFactor());
+				const ccColor::Rgb color = rmsFeedbackColor(intermediatePlane.rmsError,
+					m_dialog->rmsColorGreenThresholdMeters(), m_dialog->rmsColorRedThresholdMeters());
 				const double markerRadius = std::max(m_dialog->seedRadius() * kSeedColorMarkerRadiusFactor, 1.0e-6);
 				for (SeedRegion* member : members)
 				{
@@ -1857,31 +1865,30 @@ void SeededPlanePlugin::restoreVisualsFromSeedState()
 			member->pointIndices = unionIndices;
 		}
 
-		// T26: same color-feedback rule as fitSeedUnit() -- restoreVisualsFromSeedState() is a
-		// separate rebuild path (undo), so the marker has to be recreated here too rather than
+		// B34b: same absolute-RMS color-feedback rule as fitSeedUnit() -- restoreVisualsFromSeedState()
+		// is a separate rebuild path (undo), so the marker has to be recreated here too rather than
 		// relying on fitSeedUnit() having run.
-		if (plane.valid && primary.fitParameters.effectiveNormalDistance > 0.0 && m_selectedCloud && m_dialog)
+		if (plane.valid && m_selectedCloud && m_dialog)
 		{
-			const double greenFactor = m_dialog->rmsColorGreenFactor();
-			const double redFactor = m_dialog->rmsColorRedFactor();
-			const ccColor::Rgb color = rmsFeedbackColor(plane.rmsError, primary.fitParameters.effectiveNormalDistance, greenFactor, redFactor);
+			const double greenThresholdMeters = m_dialog->rmsColorGreenThresholdMeters();
+			const double redThresholdMeters = m_dialog->rmsColorRedThresholdMeters();
+			const ccColor::Rgb color = rmsFeedbackColor(plane.rmsError, greenThresholdMeters, redThresholdMeters);
 			const double markerRadius = std::max(m_dialog->seedRadius() * kSeedColorMarkerRadiusFactor, 1.0e-6);
 			for (SeedRegion* member : members)
 			{
 				m_seedVisualizationManager.setSeedColorMarker(m_selectedCloud, member->id, member->anchorPoint, markerRadius, color);
 			}
 
-			// B34a (H-C diagnosis aid): same one-line-per-completed-fit console diagnostic as
-			// fitSeedUnit() -- this is a separate code path (undo rebuild), so it needs its own line.
-			ccLog::Print(QString("[SeededPlanePlugin] %1 %2 (undo restore): rms=%3 ndt=%4 ratio=%5 (green<=%6, red>=%7) -> %8")
+			// B34a (H-C diagnosis aid), B34b: same one-line-per-completed-fit console diagnostic
+			// (now in millimeters) as fitSeedUnit() -- this is a separate code path (undo rebuild),
+			// so it needs its own line.
+			ccLog::Print(QString("[SeededPlanePlugin] %1 %2 (undo restore): rms=%3 mm (green<=%4 mm, red>=%5 mm) -> %6")
 				.arg(primary.groupId > 0 ? tr("Group") : tr("Seed"))
 				.arg(primary.groupId > 0 ? primary.groupId : primary.id)
-				.arg(plane.rmsError, 0, 'f', 6)
-				.arg(primary.fitParameters.effectiveNormalDistance, 0, 'f', 6)
-				.arg(plane.rmsError / primary.fitParameters.effectiveNormalDistance, 0, 'f', 4)
-				.arg(greenFactor, 0, 'f', 4)
-				.arg(redFactor, 0, 'f', 4)
-				.arg(bandName(SeedColorMapping::classify(plane.rmsError, primary.fitParameters.effectiveNormalDistance, greenFactor, redFactor))));
+				.arg(plane.rmsError * DxfUnits::kMetersToMillimeters, 0, 'f', 3)
+				.arg(greenThresholdMeters * DxfUnits::kMetersToMillimeters, 0, 'f', 3)
+				.arg(redThresholdMeters * DxfUnits::kMetersToMillimeters, 0, 'f', 3)
+				.arg(bandName(SeedColorMapping::classify(plane.rmsError, greenThresholdMeters, redThresholdMeters))));
 		}
 
 		m_fittedPlanes.push_back(plane);
