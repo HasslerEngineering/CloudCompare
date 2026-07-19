@@ -735,6 +735,27 @@ void SeededPlanePlugin::hideSeedPreview()
 
 	m_seedRadiusPreview->setVisible(false);
 
+	// B34c: the preview is going away (capture end / drag / failed pick) -- any dwell-analysis
+	// color it was showing is now meaningless, reset it so it doesn't reappear stale the next
+	// time the preview is shown. resetSeedPreviewColor() covers the repaint that used to happen
+	// here directly.
+	resetSeedPreviewColor();
+}
+
+//! B34c: neutral state for the hover-preview sphere's RMS color feedback (see performDwellAnalysis()
+//! below) -- yellow, matching ensureSeedPreview()'s original construction-time color, with an
+//! immediate repaint using the same only2D redraw the rest of the preview path already uses
+//! (updateSeedPreview()/hideSeedPreview()), since addToOwnDB() entities are redrawn every frame
+//! independent of the 3D-layer cache (AGENTS.md Hover-Vorschau-Fakten).
+void SeededPlanePlugin::resetSeedPreviewColor()
+{
+	if (!m_seedRadiusPreview)
+	{
+		return;
+	}
+
+	m_seedRadiusPreview->setTempColor(ccColor::yellow, true);
+
 	if (m_captureWindow)
 	{
 		m_captureWindow->redraw(true, false);
@@ -752,6 +773,10 @@ void SeededPlanePlugin::restartDwellTimer(const CCVector3& hoverPoint)
 		m_dialog->clearDwellAnalysis();
 	}
 
+	// B34c: the sphere is about to keep moving with the cursor -- its last dwell RMS color no
+	// longer describes the (now stale) previous position, so it must not visually "stick" there.
+	resetSeedPreviewColor();
+
 	m_dwellTimer->start(kDwellTimerIntervalMs);
 }
 
@@ -763,6 +788,10 @@ void SeededPlanePlugin::stopDwellTimer()
 	{
 		m_dialog->clearDwellAnalysis();
 	}
+
+	// B34c: dwell analysis is being abandoned outright (capture stopping) -- same staleness
+	// reasoning as restartDwellTimer().
+	resetSeedPreviewColor();
 }
 
 void SeededPlanePlugin::performDwellAnalysis()
@@ -778,6 +807,8 @@ void SeededPlanePlugin::performDwellAnalysis()
 	if (points.size() < 3)
 	{
 		m_dialog->clearDwellAnalysis();
+		// B34c: too few points for a meaningful fit -- no RMS to color by, fall back to neutral.
+		resetSeedPreviewColor();
 		return;
 	}
 
@@ -785,11 +816,31 @@ void SeededPlanePlugin::performDwellAnalysis()
 	if (!plane.valid)
 	{
 		m_dialog->clearDwellAnalysis();
+		// B34c: fit failed -- same fallback as the too-few-points case above.
+		resetSeedPreviewColor();
 		return;
 	}
 
 	const bool warning = DwellWarning::shouldWarn(plane, radius);
 	m_dialog->showDwellAnalysis(static_cast<int>(points.size()), plane.rmsError, plane.eigenValueRatio, warning);
+
+	// B34c: this is the actual feature -- color the PREVIEW sphere at the cursor (not just the
+	// post-fit marker) using the same absolute-RMS thresholds as the final marker color, so the
+	// user can read fit quality directly off the cursor before placing the seed, instead of having
+	// to check the dialog's dwell-analysis text. Reuses the same rmsFeedbackColor() wrapper/
+	// thresholds as fitSeedUnit()/restoreVisualsFromSeedState() (B34b) for one consistent color
+	// scale across preview and result.
+	if (m_seedRadiusPreview)
+	{
+		const ccColor::Rgb color = rmsFeedbackColor(plane.rmsError,
+			m_dialog->rmsColorGreenThresholdMeters(), m_dialog->rmsColorRedThresholdMeters());
+		m_seedRadiusPreview->setTempColor(color, true);
+
+		if (m_captureWindow)
+		{
+			m_captureWindow->redraw(true, false);
+		}
+	}
 }
 
 void SeededPlanePlugin::updateSeedPreview(int x, int y, Qt::MouseButtons buttons)

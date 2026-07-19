@@ -91,6 +91,12 @@ private:
 	void updateSeedPreviewRadius(double radius);
 	void ensureSeedPreview();
 	void hideSeedPreview();
+	//! B34c: resets the hover-preview sphere to neutral yellow (and repaints) whenever the dwell
+	//! RMS-color feedback becomes stale -- movement invalidating the last dwell analysis, the
+	//! dwell timer stopping, an in-progress dwell analysis turning out too-few-points/invalid, or
+	//! the preview hiding outright. No-op if m_seedRadiusPreview is null (not yet created / no
+	//! active capture).
+	void resetSeedPreviewColor();
 	void restartDwellTimer(const CCVector3& hoverPoint);
 	void stopDwellTimer();
 	void performDwellAnalysis();
