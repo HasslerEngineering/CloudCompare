@@ -118,6 +118,18 @@ protected slots:
 	//! progress (same guard as onUndoRequested()).
 	void onRedoRequested();
 
+	//! S1: "Regularize planes..." button (Automatic group). Two-stage flow (Johannes, 2026-07-19):
+	//! analyzes the current selection via PlaneRegularizer::computeProposals(), shows the mandatory
+	//! RegularizeReportDialog (nothing in the scene is touched yet), and -- only if the user clicks
+	//! "Apply" -- rotates every checked plane's boundary about its own centroid onto the reported
+	//! exact normal (createRegularizedFacetEntity()), supersedes its source, refreshes affected
+	//! edges/corners via the EXISTING maintainAffectedEdges()/rebuildCornersFromExistingEdges()
+	//! machinery (no new relations/corners code path), and pushes ONE combined UndoEntry for the
+	//! whole run (same "atomic multi-entity action" pattern performCloseCorner() already
+	//! established -- UndoEntry natively supports multiple createdEntityUids/
+	//! supersededSourceUids/deletedSourceSnapshots per entry, so no new undo mechanism was needed).
+	void onRegularizePlanesRequested();
+
 	//! R13: "Export DXF..." button. Same scoping convention as onUpdateCornersRequested()
 	//! (current selection's common ancestor -> its results root for edges/corners); facet
 	//! outlines are gathered from the whole selection via PlanarEntityAdapter::collect(), not
@@ -231,6 +243,21 @@ private:
 	                                    const CCVector3d& keepPoint,
 	                                    const std::vector<TrimConstraint>& appliedConstraints = {},
 	                                    const std::vector<TrimConstraint>& overriddenConstraints = {});
+
+	//! S1: builds a ccFacet from a PlaneRegularizer::rotateBoundaryToNormal() result (a pure
+	//! rotation of `sourceEntity`'s own boundary about its centroid -- no cutter involved, unlike
+	//! createTrimmedFacetEntity()). Reuses createTrimmedFacetEntity()'s exact provenance metadata
+	//! keys (PlaneRelations.TrimSourceUniqueID/TrimSourceChain/TrimConstraints, see that method's
+	//! doc comment) so every downstream mechanism that already understands a plugin-owned trim
+	//! facet (supersedeSource()'s delete-vs-hide decision, lineage/supersession redirects, edge/
+	//! corner maintenance) treats a regularized facet identically -- no TrimCutterUniqueID is
+	//! written (there is no cutter; grep-verified nothing else reads that key). `snapKindLabel`/
+	//! `deviationDeg`/`familyLeaderEntity` (nullptr if not applicable/is itself the leader) are
+	//! purely informational S1 metadata for later inspection, not read by any existing machinery.
+	ccHObject* createRegularizedFacetEntity(ccHObject* sourceEntity, const std::vector<CCVector3d>& polygon,
+	                                        const CCVector3d& newNormal, double newD,
+	                                        const QString& snapKindLabel, double deviationDeg,
+	                                        ccHObject* familyLeaderEntity);
 	//! R10b/R11e: the existing edge under `root` (its direct children plus its Interactive
 	//! subfolder) whose SourceA/BUniqueID metadata matches the PAIR IDENTITY of
 	//! {entityA, entityB}, if any -- nullptr otherwise. R11e/B18-Rest: pair identity is

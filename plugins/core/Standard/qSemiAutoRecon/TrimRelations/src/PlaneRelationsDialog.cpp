@@ -94,6 +94,10 @@ PlaneRelationsDialog::PlaneRelationsDialog(QWidget* parent)
 	, m_coplanarDistanceSpin(makeToleranceSpinBox(this, 0.02, 100.0))
 	, m_minEdgeLengthSpin(makeToleranceSpinBox(this, 0.01, 100.0))
 	, m_maxCornerDistanceSpin(makeToleranceSpinBox(this, 1.0, 1000.0))
+	// S1: default 1.0 deg (Roadmap S1/Johannes 2026-07-19 decision), a single +/- tolerance value,
+	// max 45 deg (see PlaneRegularizer::computeProposals()'s doc comment: past that a plane could
+	// satisfy both the horizontal and vertical gate simultaneously -- not a meaningful UI value).
+	, m_snapToleranceSpin(makeToleranceSpinBox(this, 1.0, 45.0))
 	, m_extendEdgesCheck(new QCheckBox(tr("Extend edges to corners"), this))
 	, m_hidePointCloudsCheck(new QCheckBox(tr("Hide point clouds"), this))
 	, m_hidePlanesCheck(new QCheckBox(tr("Hide planes"), this))
@@ -103,6 +107,7 @@ PlaneRelationsDialog::PlaneRelationsDialog(QWidget* parent)
 	, m_exportCsvCompanionCheck(new QCheckBox(tr("Export CSV companion"), this))
 	, m_computeButton(new QPushButton(tr("Compute Relations"), this))
 	, m_updateCornersButton(new QPushButton(tr("Update Corners"), this))
+	, m_regularizeButton(new QPushButton(tr("Regularize planes..."), this))
 	, m_pickTrimButton(new QPushButton(tr("Pick & Trim (Esc)"), this))
 	, m_closeCornerButton(new QPushButton(tr("Close Corner (Esc)"), this))
 	, m_markHoleButton(new QPushButton(tr("Mark Hole (Esc)"), this))
@@ -171,11 +176,17 @@ PlaneRelationsDialog::PlaneRelationsDialog(QWidget* parent)
 	paramLayout->addRow(tr("Coplanar distance tolerance"), m_coplanarDistanceSpin);
 	paramLayout->addRow(tr("Min. edge length"), m_minEdgeLengthSpin);
 	paramLayout->addRow(tr("Max. corner distance"), m_maxCornerDistanceSpin);
+	// S1: "Snap tolerance [deg]" grouped with the other Automatic-group parameters (button-
+	// placement decision, Johannes 2026-07-19).
+	paramLayout->addRow(tr("Snap tolerance [deg]"), m_snapToleranceSpin);
 	paramLayout->addRow(QString(), m_extendEdgesCheck);
 	automationLayout->addLayout(paramLayout);
 	QHBoxLayout* automationButtonLayout = new QHBoxLayout();
 	automationButtonLayout->addWidget(m_updateCornersButton);
 	automationButtonLayout->addWidget(m_computeButton);
+	// S1: same row as Compute Relations/Update Corners (Johannes, 2026-07-19: "neben 'Compute
+	// Relations'/'Update Corners'").
+	automationButtonLayout->addWidget(m_regularizeButton);
 	automationLayout->addLayout(automationButtonLayout);
 
 	// R13: fifth group, same QGroupBox style as R12b's four -- CAD-/DXF-Export.
@@ -222,6 +233,7 @@ PlaneRelationsDialog::PlaneRelationsDialog(QWidget* parent)
 
 	connect(m_computeButton, &QPushButton::clicked, this, &PlaneRelationsDialog::computeRequested);
 	connect(m_updateCornersButton, &QPushButton::clicked, this, &PlaneRelationsDialog::updateCornersRequested);
+	connect(m_regularizeButton, &QPushButton::clicked, this, &PlaneRelationsDialog::regularizePlanesRequested);
 	connect(m_pickTrimButton, &QPushButton::clicked, this, &PlaneRelationsDialog::pickTrimButtonClicked);
 	connect(m_closeCornerButton, &QPushButton::clicked, this, &PlaneRelationsDialog::closeCornerButtonClicked);
 	connect(m_markHoleButton, &QPushButton::clicked, this, &PlaneRelationsDialog::markHoleButtonClicked);
@@ -316,6 +328,11 @@ bool PlaneRelationsDialog::exportCsvCompanion() const
 	return m_exportCsvCompanionCheck->isChecked();
 }
 
+double PlaneRelationsDialog::snapToleranceDeg() const
+{
+	return m_snapToleranceSpin->value();
+}
+
 void PlaneRelationsDialog::applyConfigDefaults(const QVariantMap& values)
 {
 	if (values.contains(QStringLiteral("proximityGate")))
@@ -374,6 +391,10 @@ void PlaneRelationsDialog::applyConfigDefaults(const QVariantMap& values)
 	if (values.contains(QStringLiteral("holeDiameterMm")))
 	{
 		m_holeDiameterSpin->setValue(values.value(QStringLiteral("holeDiameterMm")).toDouble());
+	}
+	if (values.contains(QStringLiteral("snapToleranceDeg")))
+	{
+		m_snapToleranceSpin->setValue(values.value(QStringLiteral("snapToleranceDeg")).toDouble());
 	}
 }
 

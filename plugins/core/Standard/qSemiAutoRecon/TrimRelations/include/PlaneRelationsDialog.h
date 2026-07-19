@@ -107,10 +107,22 @@ public:
 	//! tab (task spec point 2: presets are Reiter-1-only).
 	void applyConfigDefaults(const QVariantMap& values);
 
+	//! S1: reads the "Snap tolerance [deg]" spinbox -- the single +/- tolerance value (Johannes,
+	//! 2026-07-13/2026-07-19: one value, no separate lot/waagerecht bounds in the UI) that
+	//! PlaneRegularizer::computeProposals() gates every horizontal/vertical/azimuth-family
+	//! decision on. Read on demand, like relationParams() -- never cached.
+	double snapToleranceDeg() const;
+
 signals:
 	void computeRequested();
 	//! R9h: "Update Corners" button clicked.
 	void updateCornersRequested();
+	//! S1: "Regularize planes..." button clicked (Automatic group, next to Compute Relations/
+	//! Update Corners per Johannes' 2026-07-19 button-placement decision). A single click always
+	//! starts the two-stage analyze-then-report flow -- unlike Pick & Trim/Close Corner/Mark Hole
+	//! this is not an interactive viewport gesture with its own active/inactive state, so there is
+	//! no companion setXActive() toggle here.
+	void regularizePlanesRequested();
 	//! R9/R10b: emitted on every click of the "Pick & Trim" button, regardless of current
 	//! state -- qPlaneRelations decides whether this starts the mode, cancels the current
 	//! gesture, or exits the mode entirely (two-stage semantics, see AGENTS.md T17). R12a: no
@@ -190,6 +202,8 @@ private:
 	QDoubleSpinBox* m_coplanarDistanceSpin;
 	QDoubleSpinBox* m_minEdgeLengthSpin;
 	QDoubleSpinBox* m_maxCornerDistanceSpin;
+	//! S1: "Snap tolerance [deg]" -- see snapToleranceDeg().
+	QDoubleSpinBox* m_snapToleranceSpin;
 	QCheckBox* m_extendEdgesCheck;
 	QCheckBox* m_hidePointCloudsCheck;
 	QCheckBox* m_hidePlanesCheck;
@@ -199,6 +213,8 @@ private:
 	QCheckBox* m_exportCsvCompanionCheck;
 	QPushButton* m_computeButton;
 	QPushButton* m_updateCornersButton;
+	//! S1: "Regularize planes..." -- see regularizePlanesRequested().
+	QPushButton* m_regularizeButton;
 	QPushButton* m_pickTrimButton;
 	QPushButton* m_closeCornerButton;
 	//! R16: "Mark Hole" -- third exclusive interactive mode, alongside Pick & Trim/Close Corner.

@@ -1,6 +1,8 @@
 #include "../include/qPlaneRelations.h"
 #include "../include/PlanarEntityAdapter.h"
+#include "../include/PlaneRegularizer.h"
 #include "../include/PlaneRelationsDialog.h"
+#include "../include/RegularizeReportDialog.h"
 #include "../include/DxfCsvBuilder.h"
 #include "../include/DxfExporter.h"
 #include "../include/DxfUnits.h"
@@ -103,6 +105,13 @@ namespace
 	// (RelationEngine.h) and PlanarEntityAdapter::readTrimConstraints() (the reader, same
 	// literal duplicated there per the kMetaSuperseded/kMetaTrimSourceChain precedent).
 	const char* kMetaTrimConstraints = "PlaneRelations.TrimConstraints";
+	// S1 (Regularize planes): purely informational provenance on a regularized facet -- nothing in
+	// this file (or any other known consumer) reads these back; a regularized facet is otherwise
+	// indistinguishable from a trim facet to the rest of the machinery (see
+	// createRegularizedFacetEntity()'s doc comment).
+	const char* kMetaRegularizeSnapKind = "PlaneRelations.RegularizeSnapKind";
+	const char* kMetaRegularizeDeviationDeg = "PlaneRelations.RegularizeDeviationDeg";
+	const char* kMetaRegularizeFamilyLeaderUniqueId = "PlaneRelations.RegularizeFamilyLeaderUniqueID";
 
 	// Corner-point metadata (R6).
 	const char* kMetaSourceC = "PlaneRelations.SourceC";
@@ -903,6 +912,7 @@ PlaneRelationsDialog* qPlaneRelations::activateForEmbedding()
 		connect(m_dialog, &PlaneRelationsDialog::hidePointCloudsToggled, this, &qPlaneRelations::onHidePointCloudsToggled);
 		connect(m_dialog, &PlaneRelationsDialog::hidePlanesToggled, this, &qPlaneRelations::onHidePlanesToggled);
 		connect(m_dialog, &PlaneRelationsDialog::updateCornersRequested, this, &qPlaneRelations::onUpdateCornersRequested);
+		connect(m_dialog, &PlaneRelationsDialog::regularizePlanesRequested, this, &qPlaneRelations::onRegularizePlanesRequested);
 		connect(m_dialog, &PlaneRelationsDialog::undoRequested, this, &qPlaneRelations::onUndoRequested);
 		connect(m_dialog, &PlaneRelationsDialog::redoRequested, this, &qPlaneRelations::onRedoRequested);
 		connect(m_dialog, &PlaneRelationsDialog::exportDxfRequested, this, &qPlaneRelations::onExportDxfRequested);
@@ -1017,6 +1027,202 @@ void qPlaneRelations::onUpdateCornersRequested()
 	}
 	m_dialog->setStatusMessage(message);
 	logToConsole(message);
+}
+
+void qPlaneRelations::onRegularizePlanesRequested()
+{
+	if (!m_app || !m_dialog)
+	{
+		return;
+	}
+
+	const std::vector<PlanarEntityAdapter::CollectedEntity> collected =
+	    PlanarEntityAdapter::collect(m_app->getSelectedEntities());
+	if (collected.empty())
+	{
+		const QString msg = tr("Regularize planes: select at least one planar entity first.");
+		m_dialog->setStatusMessage(msg);
+		logToConsole(msg);
+		return;
+	}
+
+	// S1 (D5): area + centroid per collected entity -- the engine's `id` is simply the index into
+	// `collected`, opaque to PlaneRegularizer itself. Real polygon area is always computable from
+	// a facet's/plane's own boundary (see PlaneRegularizer.h's RegularizerPlaneInfo::area doc
+	// comment) -- unlike Reiter 1's seeds, Reiter-2 entities never need the point-count fallback.
+	std::vector<RegularizerPlaneInfo> planeInfos;
+	std::vector<CCVector3d> centroids;
+	planeInfos.reserve(collected.size());
+	centroids.reserve(collected.size());
+	for (size_t i = 0; i < collected.size(); ++i)
+	{
+		double area = 0.0;
+		CCVector3d centroid;
+		PlaneRegularizer::computePolygonAreaAndCentroid(collected[i].surface.boundary, area, centroid);
+
+		RegularizerPlaneInfo info;
+		info.id = static_cast<int>(i);
+		info.normal = collected[i].surface.normal;
+		info.centroid = centroid;
+		info.area = area;
+		planeInfos.push_back(info);
+		centroids.push_back(centroid);
+	}
+
+	const double toleranceDeg = m_dialog->snapToleranceDeg();
+	const std::vector<RegularizerSnapProposal> proposals = PlaneRegularizer::computeProposals(planeInfos, toleranceDeg);
+	if (proposals.empty())
+	{
+		const QString msg = tr("Regularize planes: no plane within %1 deg of horizontal/vertical -- nothing to do.").arg(toleranceDeg, 0, 'f', 2);
+		m_dialog->setStatusMessage(msg);
+		logToConsole(msg);
+		return;
+	}
+
+	// Report is mandatory (Johannes, 2026-07-19) -- nothing in the scene is touched before the
+	// user reviews and confirms. Snap-target label mirrors the engine's own classification, with
+	// the family leader's NAME resolved for readability (the engine only knows its opaque `id`).
+	std::vector<RegularizeReportRow> rows;
+	rows.reserve(proposals.size());
+	for (const RegularizerSnapProposal& proposal : proposals)
+	{
+		RegularizeReportRow row;
+		row.id = proposal.id;
+		row.planeName = collected[static_cast<size_t>(proposal.id)].entity->getName();
+		row.deviationDeg = proposal.deviationDeg;
+		if (proposal.kind == RegularizerSnapKind::Horizontal)
+		{
+			row.snapTarget = tr("Horizontal");
+		}
+		else if (proposal.isFamilyLeader)
+		{
+			row.snapTarget = tr("Vertical (leads family)");
+		}
+		else
+		{
+			const QString leaderName = collected[static_cast<size_t>(proposal.familyLeaderId)].entity->getName();
+			row.snapTarget = tr("Vertical (family of '%1')").arg(leaderName);
+		}
+		rows.push_back(row);
+	}
+
+	RegularizeReportDialog reportDialog(rows, m_dialog);
+	if (reportDialog.exec() != QDialog::Accepted)
+	{
+		const QString msg = tr("Regularize planes: cancelled, no changes made.");
+		m_dialog->setStatusMessage(msg);
+		logToConsole(msg);
+		return;
+	}
+
+	const std::vector<RegularizeReportRow> resolvedRows = reportDialog.rows();
+
+	// R11d/B18-style single combined undo entry for the WHOLE run (Johannes, 2026-07-19: "EIN
+	// Undo-Schritt fuer den ganzen Lauf, nicht je Ebene") -- UndoEntry already natively supports
+	// multiple created/superseded entities per entry (see performCloseCorner()'s identical
+	// precedent), so no new undo mechanism was needed.
+	UndoEntry undoEntry;
+	std::vector<ccHObject*> touchedSourceEntities;
+	QStringList summaryLines;
+
+	for (const RegularizeReportRow& row : resolvedRows)
+	{
+		if (!row.apply)
+		{
+			continue;
+		}
+		const RegularizerSnapProposal* proposal = nullptr;
+		for (const RegularizerSnapProposal& candidate : proposals)
+		{
+			if (candidate.id == row.id)
+			{
+				proposal = &candidate;
+				break;
+			}
+		}
+		if (!proposal)
+		{
+			continue; // defensive -- every report row was built from a proposal, should not happen
+		}
+
+		const size_t index = static_cast<size_t>(row.id);
+		ccHObject* sourceEntity = collected[index].entity;
+		const PlanarSurface& sourceSurface = collected[index].surface;
+		const CCVector3d& centroid = centroids[index];
+
+		const std::vector<CCVector3d> rotatedBoundary =
+		    PlaneRegularizer::rotateBoundaryToNormal(sourceSurface.boundary, centroid, sourceSurface.normal, proposal->newNormal);
+		const double newD = proposal->newNormal.dot(centroid);
+		const QString snapKindLabel = (proposal->kind == RegularizerSnapKind::Horizontal) ? QStringLiteral("Horizontal") : QStringLiteral("Vertical");
+		ccHObject* familyLeaderEntity = (proposal->kind == RegularizerSnapKind::Vertical && !proposal->isFamilyLeader)
+		    ? collected[static_cast<size_t>(proposal->familyLeaderId)].entity
+		    : nullptr;
+
+		ccHObject* newFacet = createRegularizedFacetEntity(sourceEntity, rotatedBoundary, proposal->newNormal, newD,
+		                                                    snapKindLabel, proposal->deviationDeg, familyLeaderEntity);
+		if (!newFacet)
+		{
+			logToConsole(tr("Regularize planes: failed to build the regularized ccFacet for '%1' -- skipped.").arg(sourceEntity->getName()));
+			continue;
+		}
+
+		supersedeSource(sourceEntity, undoEntry);
+		undoEntry.createdEntityUids.push_back(newFacet->getUniqueID());
+		touchedSourceEntities.push_back(sourceEntity);
+
+		// Per-plane summary (Johannes, 2026-07-19 spec point "Verschlechterung ausweisen"): angle
+		// change is always available; an RMS column is deliberately NOT computed here -- see
+		// docs/session-handoff.md "S1 umgesetzt" for why (Trim & Relations entities carry no
+		// persisted point-index basis back to their source cloud, only a boundary polygon).
+		summaryLines << tr("'%1' -> %2, angle change %3 deg")
+		                    .arg(newFacet->getName(), row.snapTarget, QString::number(row.deviationDeg, 'f', 2));
+	}
+
+	if (undoEntry.createdEntityUids.empty())
+	{
+		const QString msg = tr("Regularize planes: no plane applied -- no changes made.");
+		m_dialog->setStatusMessage(msg);
+		logToConsole(msg);
+		return;
+	}
+
+	undoEntry.description = tr("Regularize %1 plane(s)").arg(undoEntry.createdEntityUids.size());
+
+	// Refresh affected relations/corners via the EXISTING machinery (Johannes' spec: "mit der
+	// VORHANDENEN Maschinerie" -- same maintainAffectedEdges()/rebuildCornersFromExistingEdges()
+	// calls performTrim()/performCloseCorner() already use after replacing source entities).
+	ccHObject* commonParent = findCommonAncestor(touchedSourceEntities);
+	ccHObject* root = findExistingResultsRoot(commonParent);
+	int cornerCount = 0;
+	int maintainedEdgeCount = 0;
+	if (root)
+	{
+		const RelationParams params = m_dialog->relationParams();
+		const MaintainEdgesResult maintainResult = maintainAffectedEdges(root, commonParent, {}, params, undoEntry);
+		maintainedEdgeCount = maintainResult.maintainedCount;
+
+		const ccHObject::Container parentSelection = { commonParent };
+		const std::vector<PlanarEntityAdapter::CollectedEntity> refreshedCollected = PlanarEntityAdapter::collect(parentSelection);
+		const std::unordered_map<unsigned, unsigned> refreshedRedirects = PlanarEntityAdapter::collectSupersessionRedirects(parentSelection);
+		QStringList skippedEdges;
+		cornerCount = rebuildCornersFromExistingEdges(root, refreshedCollected, refreshedRedirects, params, &skippedEdges);
+		undoEntry.cornerRootUid = root->getUniqueID();
+	}
+
+	pushUndoEntry(std::move(undoEntry));
+	refreshResultsView();
+
+	QString message = tr("Regularize planes: %1 plane(s) applied.").arg(summaryLines.size());
+	if (root)
+	{
+		message += tr(" %1 corner(s), %2 other edge(s) refreshed.").arg(cornerCount).arg(maintainedEdgeCount);
+	}
+	m_dialog->setStatusMessage(message);
+	logToConsole(message);
+	for (const QString& line : summaryLines)
+	{
+		logToConsole(QStringLiteral("Regularize planes: %1").arg(line));
+	}
 }
 
 ccPolyline* qPlaneRelations::createEdgeEntity(const PlaneRelation& relation, ccHObject* entityA,
@@ -1228,6 +1434,90 @@ ccHObject* qPlaneRelations::createTrimmedFacetEntity(ccHObject* sourceEntity, co
 	// setVisible()/lockVisibility() (see session-handoff.md V14-V16): the facet's own
 	// visible/lock state is already correct (ccFacet's constructor sets it), so this display
 	// propagation is the actual and only fix needed.
+	if (ccGenericGLDisplay* display = sourceEntity->getDisplay())
+	{
+		facet->setDisplay_recursive(display);
+	}
+
+	return facet;
+}
+
+ccHObject* qPlaneRelations::createRegularizedFacetEntity(ccHObject* sourceEntity, const std::vector<CCVector3d>& polygon,
+                                                          const CCVector3d& newNormal, double newD,
+                                                          const QString& snapKindLabel, double deviationDeg,
+                                                          ccHObject* familyLeaderEntity)
+{
+	if (!sourceEntity || polygon.size() < 3)
+	{
+		return nullptr;
+	}
+
+	ccPointCloud* cloud = new ccPointCloud();
+	if (!cloud->reserve(static_cast<unsigned>(polygon.size())))
+	{
+		delete cloud;
+		return nullptr;
+	}
+	for (const CCVector3d& p : polygon)
+	{
+		cloud->addPoint(toCCVector3(p));
+	}
+
+	// Explicit plane equation, same reasoning as createTrimmedFacetEntity(): the rotated polygon
+	// already lies exactly in the new plane (PlaneRegularizer::rotateBoundaryToNormal() is a rigid
+	// rotation about the boundary's own centroid), so ccFacet::Create() must not re-fit it.
+	const PointCoordinateType planeEquation[4] = {
+		static_cast<PointCoordinateType>(newNormal.x),
+		static_cast<PointCoordinateType>(newNormal.y),
+		static_cast<PointCoordinateType>(newNormal.z),
+		static_cast<PointCoordinateType>(newD)
+	};
+	ccFacet* facet = ccFacet::Create(cloud, /*maxEdgeLength=*/0, /*transferOwnership=*/true, planeEquation);
+	if (!facet)
+	{
+		delete cloud;
+		return nullptr;
+	}
+	ensureFacetPolygonMesh(facet);
+
+	facet->setName(stripTrimmedSuffix(sourceEntity->getName()) + QStringLiteral(" (regularized)"));
+	facet->setVisible(true);
+	facet->lockVisibility(false);
+
+	// S1: chain(new) = chain(sourceEntity) + [UID(sourceEntity)] -- identical accumulation pattern
+	// to createTrimmedFacetEntity(), so a regularized facet's own lineage (and any later re-trim's)
+	// still resolves back through it.
+	QStringList trimSourceChain;
+	if (sourceEntity->hasMetaData(kMetaTrimSourceChain))
+	{
+		trimSourceChain = sourceEntity->getMetaData(kMetaTrimSourceChain).toStringList();
+	}
+	trimSourceChain.push_back(QString::number(sourceEntity->getUniqueID()));
+
+	// Prior trim constraints (real cuts already applied to sourceEntity) carry over UNCHANGED: each
+	// TrimConstraint is an absolute world-space half-space (normal/d) independent of this facet's
+	// own plane orientation, so a pure rotation of the facet's plane doesn't invalidate any of them.
+	const std::vector<TrimConstraint> trimConstraints = PlanarEntityAdapter::readTrimConstraints(sourceEntity);
+
+	QVariantMap metadata;
+	metadata[kMetaSchemaVersion] = kPlaneRelationsMetadataSchemaVersion;
+	metadata[kMetaSource] = QString(kSourceInteractive);
+	metadata[kMetaTrimSourceUniqueId] = sourceEntity->getUniqueID();
+	metadata[kMetaTrimSourceChain] = trimSourceChain;
+	metadata[kMetaTrimConstraints] = serializeConstraints(trimConstraints);
+	metadata[kMetaRegularizeSnapKind] = snapKindLabel;
+	metadata[kMetaRegularizeDeviationDeg] = deviationDeg;
+	if (familyLeaderEntity && familyLeaderEntity != sourceEntity)
+	{
+		metadata[kMetaRegularizeFamilyLeaderUniqueId] = familyLeaderEntity->getUniqueID();
+	}
+	facet->setMetaData(metadata, true);
+
+	// Sibling of the source (same parent), never under the results root -- same convention as
+	// createTrimmedFacetEntity(). R17: autoExpand=false, same rationale (contour/mesh children
+	// aren't user-selection-relevant).
+	attachResultsRoot(facet, sourceEntity->getParent(), false);
+
 	if (ccGenericGLDisplay* display = sourceEntity->getDisplay())
 	{
 		facet->setDisplay_recursive(display);
