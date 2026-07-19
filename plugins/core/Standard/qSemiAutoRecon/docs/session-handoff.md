@@ -3702,3 +3702,120 @@ unsichtbaren Bedarfsfenster-Kind re-armiert nur das "sichtbar mit Parent"-Verhal
    Bedarfsfenster (das waere ein fehlendes Re-Show nach dem Reparenting).
 3. **Zyklus:** Bedarfsfenster schliessen, erneut oeffnen, Reiter wechseln -- Inhalt bleibt sichtbar,
    kein neuer Geist im Reiter.
+
+## S0 umgesetzt (2026-07-19): JSON-Konfigurationsmechanismus fuer alle Plugin-Standardwerte + Presets fuer Seeded Planes
+
+**Auftrag (Johannes, 2026-07-19):** Der in der Roadmap unter S1 skizzierte JSON-Config-Mechanismus
+wurde als eigener, vorgezogener Task S0 umgesetzt -- EINE JSON-Datei fuer alle Standardwerte aller
+drei Reiter, zusaetzlich benannte Presets NUR fuer Reiter 1 (Seeded Planes), von Hand editiert
+(kein Settings-Editor, kein Schreiben aus der UI).
+
+**Umsetzung:**
+
+- Neue Klasse `PluginConfig` (`include/PluginConfig.h`, 89 Zeilen; `src/PluginConfig.cpp`,
+  294 Zeilen) laedt `QStandardPaths::AppDataLocation + "/qSemiAutoRecon/config.json"`. Pfad wird
+  bei JEDEM Ladeversuch per `ccLog::Print` geloggt (`PluginConfig::load()` :186ff, Log-Zeile
+  :195). Existiert die Datei nicht, wird sie mit allen aktuellen Code-Defaults + zwei
+  Beispiel-Presets angelegt (`writeTemplateFile()` :101-184). Ungueltiges JSON, fehlendes File,
+  unbekannte Keys -> jeweils `ccLog::Warning`, alle drei Defaults-Maps/Preset-Liste bleiben dann
+  leer bzw. der betroffene Key wird einzeln ignoriert -- niemals Absturz, niemals blockierter
+  Dialog (Robustheitsanforderung vollstaendig umgesetzt, s. `docs/config.md` "Robustheit").
+- `qSemiAutoReconPlugin::doAction()` (`src/qSemiAutoReconPlugin.cpp` :88ff, PluginConfig-Nutzung
+  :144-157) erzeugt bei JEDER Aktivierung (jedes Oeffnen des Plugin-Dialogs) eine frische,
+  kurzlebige `PluginConfig`-Instanz, `load()`t sie und verteilt die drei Reiter-Maps an
+  `SeededPlaneDialog::setConfigOptions()` / `PlaneRelationsDialog::applyConfigDefaults()` /
+  `EvaluationDialog::applyConfigDefaults()` -- fuer jeden der drei Tab-Widgets nur, wenn dieser
+  Klick ihn tatsaechlich (wieder) embedded hat. Kein qCC-Neustart noetig: JSON editieren,
+  Plugin-Fenster schliessen, erneut oeffnen genuegt (die drei Reiter-Dialoge sind versteckte
+  Singletons, s. AGENTS.md/M1 -- derselbe `doAction()`-Aufruf laedt bei jedem erneuten Oeffnen
+  neu).
+- **Reiter 1** (`SeededPlaneDialog.h`/`.cpp`): neues Preset-Dropdown ("Preset:", oberste Zeile
+  des bestehenden `QFormLayout`, `SeededPlaneDialog.cpp` :256) mit `(Defaults)` + einem Eintrag
+  je JSON-Preset, Tooltip zeigt den aufgeloesten Config-Dateipfad. Aufloesung dreistufig
+  (`applyResolvedPreset()`, `SeededPlaneDialog.cpp`): `codeDefaultsMap()` (Code-Defaults als
+  Basis-Layer) -> ueberlagert von `defaults.seededPlanes` aus der JSON -> ueberlagert vom
+  gewaehlten Presets eigenen (moeglicherweise nur teilweisen) Werten -- Presets duerfen also
+  gezielt nur einzelne Keys ueberschreiben, alle anderen fallen sauber durch bis zum Code-Default.
+  Auswahlwechsel wendet sofort an (`onPresetComboBoxIndexChanged()`), `(Defaults)` ist nach jedem
+  `setConfigOptions()`-Aufruf (= jedem Dialog-Oeffnen) aktiv, unabhaengig davon, was beim letzten
+  Mal gewaehlt war. B38-Lektion beachtet: das neue Dropdown ist von Anfang an im `QFormLayout`
+  eingehaengt (keine Geister-Widget-Gefahr).
+- **Reiter 2/3** (`PlaneRelationsDialog::applyConfigDefaults()`, `EvaluationDialog::
+  applyConfigDefaults()`): kein Preset-Dropdown (Task-Vorgabe Punkt 2) -- wenden beim Oeffnen
+  einfach jeden in der JSON vorhandenen bekannten Key direkt auf das zugehoerige Control an,
+  unbekannte/fehlende Keys bleiben unangetastet (Code-Default oder vom Nutzer zur Laufzeit
+  bereits geaenderter Wert bleibt stehen). `hidePointClouds`/`hidePlanes` werden dabei per
+  `QSignalBlocker` gesetzt (dieselbe Konvention wie `setHidePointCloudsChecked()`/
+  `setHidePlanesChecked()`), damit das Anwenden eines Konfig-Defaults keine echte
+  Sichtbarkeits-Toggle-Aktion in qPlaneRelations ausloest.
+- Vollstaendige Key-Referenztabelle (Key | Reiter | Einheit | Code-Default | Bedeutung) und ein
+  Beispiel mit den zwei Template-Presets: neue Datei `docs/config.md`. `Roadmap.md`s S1-Abschnitt
+  um einen Hinweis ergaenzt, dass der dort skizzierte JSON-Mechanismus bereits mit S0 umgesetzt
+  ist -- S1 fuegt kuenftig nur noch einen weiteren Key hinzu, kein neuer Mechanismus.
+
+**Architekturentscheidung/Begruendung (Qt-Bindung, aus dem Auftrag uebernommen):** `PluginConfig`
+ist bewusst Qt-gebunden (`QJsonDocument`, `QStandardPaths`, `QVariantMap`) -- anders als
+`PlaneFitter`/`RegionGrower`/`RelationEngine`/`EvaluationEngine` (AGENTS.md-Architekturregel: CC-/
+Qt-freie Algorithmik) ist hier die Qt-Bindung selbst der Zweck der Klasse (Datei-I/O,
+`QStandardPaths`-Pfadaufloesung, JSON-Parsing). Sie kann daher NICHT vom bestehenden
+`SeededPlanePluginTests`/`qPlaneRelationsTests`/`EvaluationEngineTests`-Executable-Trio
+mitgetestet werden (die bleiben CC-/Qt-frei). Ausgleich: durchgaengig defensive Fehlerpfade (jede
+Fehlerquelle -- fehlendes Verzeichnis, fehlende Datei, nicht lesbare Datei, ungueltiges JSON,
+falscher Wertetyp, unbekannter Key -- fuehrt zu `ccLog::Warning` + Fortsetzung mit Code-Defaults,
+nie zu einer Exception/einem Crash) plus die manuelle Pruefliste unten.
+
+**Build/Test/Install (2026-07-19):** Build gruen (`PluginConfig.cpp`/`.h` neu, drei Dialoge +
+`qSemiAutoReconPlugin.cpp` geaendert; keine neuen Compiler-Warnings). `SeededPlanePluginTests`
+26/26, `qPlaneRelationsTests` (TrimRelations/tests) 82/82, `EvaluationEngineTests` 15/15 --
+alle unveraendert (S0 beruehrt keinen der drei CC-/Qt-freien Test-Executables, s. o.).
+**Install AUSSTEHEND:** `Get-Process CloudCompare` zeigte eine laufende Instanz (PID 23840)
+waehrend der gesamten Session -- Install gemaess Arbeitsregel uebersprungen. Vor dem Test: qCC
+schliessen, `cmake --install C:\AI\CloudCompare\CloudCompare-build --config Release`,
+Stale-DLL-Check, neu starten.
+
+### Manuelle Pruefung (S0)
+
+0. **Zuerst installieren** (s. o., Install war wegen laufender qCC-Instanz ausstehend).
+1. **Template-Erzeugung beim ersten Oeffnen:** falls `%APPDATA%\...\qSemiAutoRecon\config.json`
+   noch nicht existiert (oder vorher geloescht wird): Plugin oeffnen -- CC-Konsole zeigt
+   `[qSemiAutoRecon][PluginConfig] Config file: <Pfad>` gefolgt von "No config file found --
+   writing a template..." und "Template config file created at '<Pfad>'.". Die Datei existiert
+   danach mit allen Defaults + zwei Presets (s. `docs/config.md`). Fehlschlag: keine Datei, keine
+   Logzeilen, oder eine leere/kaputte Datei.
+2. **Editierter Default wirkt nach Plugin-Neuoeffnen in allen drei Reitern:** Plugin schliessen,
+   in der JSON z. B. `defaults.seededPlanes.seedRadius` auf `0.5`, `defaults.trimRelations.
+   proximityGate` auf `0.2` und `defaults.evaluation.maxDistance` auf `0.3` setzen, Plugin erneut
+   oeffnen -- alle drei Werte erscheinen in den jeweiligen Spinboxen, ohne dass ein qCC-Neustart
+   noetig war. Fehlschlag: alter Wert bleibt stehen.
+3. **Preset-Wechsel setzt Reiter-1-Controls sofort:** im Preset-Dropdown "Fine seed (dense scan)"
+   waehlen -- `Seed Radius` springt auf 0.05, `Max. Normal Angle` auf 10 deg, die beiden
+   RMS-Farbschwellen auf 2/8 mm, sofort ohne weitere Aktion. Danach "Coarse seed (sparse scan)"
+   waehlen -- Werte springen auf 0.25/30/10/40. Fehlschlag: keine Aenderung oder verzoegerte
+   Aenderung.
+4. **Teilmengen-Preset laesst uebrige Werte unangetastet:** nach Schritt 3 (Coarse-Preset aktiv)
+   pruefen, dass z. B. `Pick Tolerance (px)`, `Show markers`, `Region growing` unveraendert auf
+   ihren `defaults.seededPlanes`-Werten stehen (beide Beispiel-Presets lassen diese Keys bewusst
+   weg). Fehlschlag: einer dieser Werte springt auf einen unerwarteten Wert oder auf 0/leer.
+5. **`(Defaults)` stellt Defaults wieder her:** im Dropdown zurueck auf `(Defaults)` waehlen --
+   alle Reiter-1-Controls springen auf die `defaults.seededPlanes`-Werte aus der JSON (bzw. die
+   Code-Defaults fuer dort fehlende Keys), NICHT auf die zuletzt gewaehlten Preset-Werte.
+   Fehlschlag: ein Preset-Wert bleibt haengen.
+6. **Kaputtes JSON -> Warning in Konsole + Code-Defaults, kein Crash:** in der Datei z. B. eine
+   schliessende `}` entfernen oder ein Komma falsch setzen, Plugin oeffnen -- CC-Konsole zeigt
+   `[qSemiAutoRecon][PluginConfig] Invalid JSON in '<Pfad>' at offset <N>: <Fehlertext> -- using
+   code defaults.`, der Dialog oeffnet trotzdem normal mit den eingebauten Code-Defaults (kein
+   Absturz, kein leerer/fehlender Dialog). Preset-Dropdown zeigt in diesem Fall nur `(Defaults)`
+   (keine Presets geladen). Fehlschlag: Absturz, hängender Dialog, oder KEINE Warnung in der
+   Konsole.
+7. **Unbekannter Key -> Warning + ignoriert:** in `defaults.seededPlanes` einen Tippfehler-Key
+   einfuegen (z. B. `"seedRadus": 0.9`) -- Konsole zeigt `Unknown key 'seedRadus' in
+   defaults.seededPlanes -- ignored.`, `Seed Radius` bleibt beim korrekten `seedRadius`-Wert (oder
+   Code-Default, falls dieser Key selbst fehlt), alle anderen bekannten Keys werden weiterhin
+   angewendet. Fehlschlag: Warnung fehlt, oder ein anderer/aller Werte werden durch den Tippfehler
+   verworfen.
+8. **B38-Regressionscheck:** Plugin frisch oeffnen, alle drei Reiter durchklicken -- kein neues
+   Geister-Widget links oben (insbesondere nicht durch das neue Preset-Dropdown, das von Anfang an
+   im Reiter-1-`QFormLayout` haengt, nie unparented erzeugt wird).
+9. **U1-Rahmenbedingung (Fenstergroesse):** Reiter 1 waechst durch das neue Dropdown um maximal
+   eine Zeile, bleibt aber weiterhin nicht durch den Nutzer groessenveraenderbar (kein Rahmen zum
+   Ziehen).

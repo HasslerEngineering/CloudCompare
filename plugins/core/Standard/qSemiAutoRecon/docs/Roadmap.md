@@ -107,10 +107,14 @@ Geometrie.
 - **Nutzeranforderung (2026-07-13):** Toleranz als EIN ±-Wert (z. B. ±1°) — keine
   getrennten Ober-/Untergrenzen in der UI, die werden aus dem Toleranzwert berechnet.
   Änderbar zur Laufzeit UND über eine JSON-Konfigurationsdatei "wie andere Grenzwerte".
-  *Hinweis Planungsebene:* Ein JSON-Parameter-Mechanismus existiert im Plugin bisher
-  NICHT (Grenzwerte sind Dialog-Spinboxen mit Code-Defaults) — S1 führt ihn ein; dabei
-  konsistent für die übrigen Grenzwerte mitdenken (eine Datei, ein Lade-/Speicherpfad).
-  Vor S1-Spec kurz mit Johannes klären, ob eine bestehende JSON-Datei gemeint war.
+  **Update (2026-07-19, S0 umgesetzt):** Der hier skizzierte JSON-Parameter-Mechanismus
+  wurde als eigener, vorgezogener Task S0 umgesetzt (`PluginConfig`,
+  `AppDataLocation/qSemiAutoRecon/config.json`, ein "defaults"-Block je Reiter +
+  Seeded-Planes-Presets) — siehe `docs/config.md` und `docs/session-handoff.md` "S0
+  umgesetzt". S1 führt bei der Snap-Winkeltoleranz also KEINEN neuen Mechanismus mehr
+  ein, sondern ergänzt lediglich einen weiteren Key (z. B. `snapAngleToleranceDeg`) im
+  bestehenden `defaults.trimRelations`- bzw. einem neuen `defaults`-Abschnitt, je nachdem
+  wo die Regularisierung landet.
 - **Abweichungsreport ist Pflicht:** Tabelle "Ebene / Snap-Ziel / Winkelabweichung vor
   Snap / angewendet ja-nein". Der Anwender muss unterscheiden können, ob 89,6° Rauschen
   oder echte Bauwerksschiefe ist — Snapping einzelner Ebenen abwählbar.
