@@ -153,7 +153,6 @@ SeededPlanePlugin::SeededPlanePlugin(QObject* parent)
 	, m_planeResultsRoot(nullptr)
 	, m_keptResultsCount(0)
 	, m_seedRadiusPreview(nullptr)
-	, m_inRefitRepaint(false)
 	, m_dwellTimer(new QTimer(this))
 	, m_lastHoverPoint(0, 0, 0)
 	, m_pendingClick(false)
@@ -641,40 +640,6 @@ bool SeededPlanePlugin::ensureCloudOctree(ccPointCloud* cloud) const
 	}
 
 	return true;
-}
-
-void SeededPlanePlugin::flushRefitRepaint()
-{
-	// Re-entrancy guard (B34a/H-A): processEvents() below can pump ANY pending event, including
-	// one that calls back into runFitForAllSeedsImpl() (e.g. a queued dialog signal) while the
-	// CURRENT grow() call is still on the stack. If that nested call is itself mid-growth and
-	// hits this function again, skip straight through -- its color update already happened via
-	// setSeedColorMarker() before this call, so nothing is lost, it just isn't force-painted
-	// again until the outermost call (or the next real event-loop turn) does it.
-	if (m_inRefitRepaint)
-	{
-		return;
-	}
-
-	// Same throttle window as the hover-preview pick gate (kSeedPreviewMinIntervalMs) -- this
-	// isn't a per-mouse-move hot path, but there's no reason to invent a second magic number:
-	// refits inside grow() can fire every refitEveryNPoints points / every BFS ring, potentially
-	// many times per second on a fast growth pass, and forcing a full immediate repaint on every
-	// single one would reintroduce the kind of lag T4b already had to fix once for hover picks.
-	if (m_refitRepaintThrottle.isValid() && m_refitRepaintThrottle.elapsed() < kSeedPreviewMinIntervalMs)
-	{
-		return;
-	}
-	m_refitRepaintThrottle.start();
-
-	m_inRefitRepaint = true;
-	// ExcludeUserInputEvents: only pump the paint/update machinery, not mouse/keyboard input --
-	// grow() runs synchronously in response to a single user action (Fit/Update Fits/Undo), and
-	// must not start processing a NEW click/key press re-entrantly while it's still executing
-	// (AGENTS.md Regel 3: no grow() architecture change, this stays a plain synchronous call with
-	// a deliberately narrow event pump around it, not a step toward async/threaded growth).
-	QApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
-	m_inRefitRepaint = false;
 }
 
 bool SeededPlanePlugin::pickAnchorPoint(int x, int y, unsigned& pickedPointIndex, CCVector3& pickedPoint) const
@@ -1184,43 +1149,16 @@ void SeededPlanePlugin::fitSeedUnit(const std::vector<SeedRegion*>& members,
 			anchorPoints.push_back(member->anchorPoint);
 		}
 
-		// B34: recolors every member's live-feedback sphere immediately on each intermediate
-		// refit performed INSIDE grow() (point-count cadence, T25 ring cadence, and adaptive-
-		// refit rollback) -- previously the sphere only ever saw the FINAL post-grow() RMS, since
-		// grow() ran to completion before any color code observed a single intermediate result
-		// (P13/B34 root cause: a pre-existing T26 gap, not a T27 regression -- T27 only changed
-		// HOW setSeedColorMarker() colors, never WHEN it's called). Cheap: fires only at actual
-		// refit cadence points inside a real fit/refit action, never per hover/mouse-move event.
-		// B34b: no longer needs an ndt guard -- the color is now the ABSOLUTE fit RMS against the
-		// dialog's absolute thresholds, meaningful regardless of whether/how a Max. Normal Distance
-		// was computed.
-		auto recolorMembers = [this, &members](const FittedPlane& intermediatePlane)
-		{
-			if (!intermediatePlane.valid || !m_selectedCloud || !m_dialog)
-			{
-				return;
-			}
-
-			const ccColor::Rgb color = rmsFeedbackColor(intermediatePlane.rmsError,
-				m_dialog->rmsColorGreenThresholdMeters(), m_dialog->rmsColorRedThresholdMeters());
-			const double markerRadius = std::max(m_dialog->seedRadius() * kSeedColorMarkerRadiusFactor, 1.0e-6);
-			for (SeedRegion* member : members)
-			{
-				m_seedVisualizationManager.setSeedColorMarker(m_selectedCloud, member->id, member->anchorPoint, markerRadius, color);
-			}
-
-			// B34a (H-A fix): grow() runs fully synchronously -- without forcing a paint here, the
-			// recoloring above only ever gets flushed once grow() returns (setSeedColorMarker()'s
-			// own redraw() merely POSTS a queued repaint, see flushRefitRepaint()'s doc comment).
-			// Throttled + re-entrancy-guarded, so this stays cheap even at a fast refit cadence.
-			flushRefitRepaint();
-		};
-
 		// Growth starts from the union of all member seeds' original points as one FIFO
 		// frontier -- RegionGrower already de-duplicates via its 'included' set, so this
 		// naturally implements "grow from every seed of the group, union the regions" (T24).
+		// B34c: no live-refit recoloring callback anymore (removed B34/B34a's RefitObserver
+		// machinery, see below) -- the sphere is now colored once from the FINAL fit result after
+		// grow() returns (unchanged post-grow() block a few lines down), which is all the user
+		// actually needs (spec: only the preview sphere before placement needs live color, not the
+		// marker during a synchronous grow() run).
 		ccOctree::Shared octree = m_selectedCloud->getOctree();
-		RegionGrowingResult grown = m_regionGrower.grow(octree.data(), primary.id, unionIndices, params, anchorPoints, recolorMembers);
+		RegionGrowingResult grown = m_regionGrower.grow(octree.data(), primary.id, unionIndices, params, anchorPoints);
 		growingParametersApplied = true;
 
 		if (grown.finalFit.valid && grown.points.size() > unionPoints.size())
@@ -1281,10 +1219,11 @@ void SeededPlanePlugin::fitSeedUnit(const std::vector<SeedRegion*>& members,
 			m_seedVisualizationManager.setSeedColorMarker(m_selectedCloud, member->id, member->anchorPoint, markerRadius, color);
 		}
 
-		// B34a (H-C diagnosis aid), B34b: one line per completed fit (NOT per intermediate refit
-		// tick -- the RefitObserver above can fire many times per grow() call, which would flood the
-		// console) naming the exact numbers that decided the final color, so a user re-testing
-		// this can see WHY a sphere ended up green/yellow/red instead of just observing the color.
+		// B34a (H-C diagnosis aid), B34b: one line per completed fit, naming the exact numbers that
+		// decided the final color, so a user re-testing this can see WHY a sphere ended up
+		// green/yellow/red instead of just observing the color. (B34c removed the intermediate
+		// per-refit color updates during grow() itself -- this is now the only marker-coloring
+		// path, so there is only ever one such line per fit action.)
 		// Now in millimeters (matches the dialog's mm spinboxes and the Evaluation tab's absolute
 		// "Warn if RMS >" convention). Console (ccLog::Print), not a trace channel: this fires only
 		// once per user-triggered fit action (Fit/Update Fits/Refit All), same rate as the existing
@@ -1874,33 +1813,11 @@ void SeededPlanePlugin::restoreVisualsFromSeedState()
 				anchorPoints.push_back(member->anchorPoint);
 			}
 
-			// B34: same intermediate-refit recoloring as fitSeedUnit() (see the comment there for
-			// the root-cause explanation) -- this is a separate grow() call site (undo rebuild
-			// path), so it needs its own callback rather than relying on fitSeedUnit() having run.
-			// B34b: no longer needs an ndt guard, same reasoning as fitSeedUnit()'s recolorMembers().
-			auto recolorMembers = [this, &members](const FittedPlane& intermediatePlane)
-			{
-				if (!intermediatePlane.valid || !m_selectedCloud || !m_dialog)
-				{
-					return;
-				}
-
-				const ccColor::Rgb color = rmsFeedbackColor(intermediatePlane.rmsError,
-					m_dialog->rmsColorGreenThresholdMeters(), m_dialog->rmsColorRedThresholdMeters());
-				const double markerRadius = std::max(m_dialog->seedRadius() * kSeedColorMarkerRadiusFactor, 1.0e-6);
-				for (SeedRegion* member : members)
-				{
-					m_seedVisualizationManager.setSeedColorMarker(m_selectedCloud, member->id, member->anchorPoint, markerRadius, color);
-				}
-
-				// B34a (H-A fix): same throttled immediate-repaint flush as fitSeedUnit()'s
-				// recolorMembers() -- see flushRefitRepaint()'s doc comment for why setSeedColorMarker()'s
-				// own redraw() alone isn't enough while grow() is still executing synchronously.
-				flushRefitRepaint();
-			};
-
+			// B34c: no live-refit recoloring callback anymore (same removal as fitSeedUnit(), see
+			// the comment there) -- this is a separate grow() call site (undo rebuild path), but it
+			// shares the same post-grow() final-fit coloring a few lines down.
 			ccOctree::Shared octree = m_selectedCloud->getOctree();
-			RegionGrowingResult grown = m_regionGrower.grow(octree.data(), primary.id, unionIndices, params, anchorPoints, recolorMembers);
+			RegionGrowingResult grown = m_regionGrower.grow(octree.data(), primary.id, unionIndices, params, anchorPoints);
 			if (grown.finalFit.valid && grown.points.size() > unionPoints.size())
 			{
 				unionPoints = std::move(grown.points);

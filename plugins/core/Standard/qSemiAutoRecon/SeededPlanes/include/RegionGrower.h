@@ -5,7 +5,6 @@
 
 #include <CCGeom.h>
 
-#include <functional>
 #include <vector>
 
 namespace CCCoreLib
@@ -79,17 +78,6 @@ struct RegionGrowingResult
 class RegionGrower
 {
 public:
-	//! B34: invoked once for every intermediate plane refit performed DURING grow() -- both the
-	//! point-count cadence (refitEveryNPoints) and the T25 per-ring cadence, including the
-	//! (unchanged, rolled-back) plane on an adaptive-refit rollback, since that's also "the RMS
-	//! was just recomputed and confirmed" from the caller's point of view. NOT invoked for the
-	//! very first pre-growth fit (the caller already has/colors that one before calling grow(),
-	//! T26) nor for the final fit (the caller uses RegionGrowingResult::finalFit for that,
-	//! unchanged). Kept as a free function instead of a member/virtual so RegionGrower stays
-	//! CC-/Qt-free (AGENTS.md) -- callers needing Qt-side effects (e.g. recoloring a sphere)
-	//! capture what they need in the closure.
-	using RefitObserver = std::function<void(const FittedPlane&)>;
-
 	//! seedAnchorPoints (T25): one point per contributing seed (its capture anchor), consulted
 	//! only when params.adaptiveRefit is true. Empty is fine when adaptiveRefit is false or
 	//! params.maxSeedOffset is 0 (the check is skipped either way).
@@ -97,8 +85,7 @@ public:
 	                          int                   seedId,
 	                          const std::vector<unsigned>& seedPointIndices,
 	                          const RegionGrowingParams&   params,
-	                          const std::vector<CCVector3>& seedAnchorPoints = {},
-	                          const RefitObserver& onRefit = {}) const;
+	                          const std::vector<CCVector3>& seedAnchorPoints = {}) const;
 
 	//! Area of the 2D axis-aligned bounding box of `points` projected onto `plane`'s local
 	//! frame (same basis createPlaneEntity() uses for the ccPlane extent). Exposed as a static
