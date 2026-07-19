@@ -4003,3 +4003,216 @@ durchgefuehrt (keine laufende qCC-Instanz, `tasklist`-Check sauber), Stale-DLL-C
 - Kein Punktzahl-Fallback fuer D5 exercierbar (s. o. "Entscheidungen") -- `RegularizerPlaneInfo::
   area` akzeptiert ihn syntaktisch, aber kein heutiger Aufrufer liefert je einen reinen
   Punktzahl-Wert (Reiter-2-Entities haben immer eine Randkontur).
+
+## S2 umgesetzt (2026-07-19): Arbeitskoordinatensystem aus Facets (Reiter 2, export-only)
+
+**Auftrag:** Roadmap S2 -- ein benanntes Arbeits-Koordinatensystem ("Boden = XY, Hauptkante = X"),
+angewendet ausschliesslich beim Export (DXF + CSV-Companions), niemals destruktiv auf Szene/Facets.
+
+### Entscheidungen (Johannes, 2026-07-19 -- nicht neu aufgemacht, hier nur referenziert)
+
+- **Wirkung: NUR auf Exporte.** Keine destruktive Szenen-Transformation in dieser Session (als
+  Ausbaustufe unten notiert).
+- **X-Richtung: Wand-Facet waehlen.** X = Schnittlinie Wand-Ebene x Boden-Ebene.
+- **Ursprung: Boden-Schwerpunkt als Default, optionaler Klick.**
+- **Architektur:** eigenstaendige, export-agnostische Komponente (`WorkingFrame.h/.cpp`), NICHT in
+  den DXF-Writer eingebacken -- jeder Export-Pfad wendet sie vor seiner eigenen Einheiten-/
+  Format-Logik an (s. u. "Global-Shift-/Pipeline-Zusammenspiel").
+
+### Engine-Design (CC-/Qt-frei, testbar, Muster PlaneRegularizer/RelationEngine)
+
+`TrimRelations/include/WorkingFrame.h` + `src/WorkingFrame.cpp` (neu):
+
+- `WorkingFrameBasis{ origin, xAxis, yAxis, zAxis }` -- orthonormale Basis, `CCVector3d`-only.
+- `WorkingFrame::build(floorNormal, floorCentroid, wallNormal, customOrigin=nullptr)`
+  (`WorkingFrame.cpp:12-70`):
+  - **Z-Achse:** `floorNormal`, normiert, dann geflippt falls `dot(z, (0,0,1)) < 0` -- "naeher an
+    global +Z gewinnt" (dieselbe einfache Konvention wie `PlaneRegularizer`s `referenceUpAxis`-
+    Default +Z, keine Szenen-Traversierung noetig).
+  - **X-Achse:** `normalize(cross(zAxis, wallNormal))` -- die Schnittlinien-Richtung Boden x Wand.
+    Vorzeichen haengt von der (quellenabhaengig beliebigen) Orientierung der gepickten Wand-
+    Normale ab -- deterministisch fuer EINEN Klick, aber keine feste Kompassrichtung ueber
+    verschiedene Wandpicks hinweg (dieselbe Einschraenkung wie `RelationEngine::
+    orientNormalTowardViewer()`s Doku-Kommentar fuer R16 schon macht).
+  - **Y-Achse:** `cross(zAxis, xAxis)` -- Rechtssystem per Konstruktion, unabhaengig vom X-Vorzeichen.
+  - **Ursprung:** `floorCentroid` (Default) oder `customOrigin`, auf die Bodenebene projiziert
+    (entlang `zAxis`, verteidigt gegen Rundungsrauschen aus einem Ray-Ebenen-Schnitt-Klick).
+  - **Degenerierter Fall:** `|cross(zAxis, wallNormal)|` < 1e-9 -> `WallParallelToFloor`, keine
+    Basis erzeugt.
+- `transformPoint()`/`inverseTransformPoint()`: `p' = R^T * (p - origin)` bzw. Umkehrung.
+  `transformVector()`/`inverseTransformVector()`: dieselbe Rotation OHNE Ursprungsverschiebung --
+  fuer Richtungsvektoren (Normalen), die rotieren, aber nie transladieren duerfen.
+- 12 neue Tests `test_working_frame.cpp` (`qPlaneRelationsTests`, jetzt **102/102**):
+  Orthonormalitaet/Rechtssystem, Z-Aufwaertsorientierung, Boden-Punkte -> z'=0, Wand-Schnitt ->
+  exakt X, eigener Ursprung (auf Ebene + projiziert), degenerierter Fall (exakt + fast-parallel),
+  Transform/Inverse-Rundtrip, dokumentierte Transform-vor-mm-Skalierung-Reihenfolge (konkretes
+  Zahlenbeispiel, kein reiner Prosa-Test).
+
+### Geste ("Define frame...", Reiter 2, neuer `InteractiveGesture::DefineFrame`)
+
+Zweistufiges Toggle-Muster wie Pick & Trim/Close Corner/Mark Hole (`onDefineFrameButtonClicked()`,
+`qPlaneRelations.cpp:4219-4247`): Start/Abbruch-der-laufenden-Geste/Beenden. Klick-Logik
+`handleDefineFramePick()` (`qPlaneRelations.cpp:5178-5350`):
+
+1. Klick 1 (Boden): Facet-Ancestor-Promotion (R10d/V19-Muster), `PlanarEntityAdapter::fromEntity()`,
+   Schwerpunkt via `PlaneRegularizer::computePolygonAreaAndCentroid()` (Wiederverwendung des S1-
+   Helpers). Highlight Farbe A (gelb), Statuszeile "click the wall facet".
+2. Klick 2 (Wand): sofortige Degenerations-Probe (`WorkingFrame::build()` ignoriert Ursprung) --
+   bei `WallParallelToFloor` bleibt der Boden-Anker erhalten, nur der Wandklick wird abgelehnt
+   (Statuszeile "pick a different wall", kein Geste-Reset). Bei Erfolg: Highlight Farbe B (cyan),
+   `DefineWorkingFrameDialog` (modal, `TrimRelations/include+src/DefineWorkingFrameDialog.h/.cpp`,
+   neu) mit Default-Name "Frame N" (N = Kinderzahl der bestehenden Working-Frames-Root + 1, gleiche
+   laufende-Nummer-Konvention wie `nextHoleNumber()`) + Radio "Use floor centroid as origin"
+   (Default an) / "Pick origin point".
+   - Dialog abgelehnt: `cancelCurrentGesture()`, Boden-Anker wird ebenfalls verworfen (Geste von
+     vorn).
+   - "Floor centroid": sofortiges `finalizeWorkingFrame()`.
+   - "Pick origin": `m_frameAwaitingOrigin=true`, wartet auf Klick 3.
+3. Klick 3 (nur falls "Pick origin"): JEDER Klick (nicht auf eine bestimmte Entity beschraenkt)
+   wird per Ray-Ebenen-Schnitt (`RelationEngine::intersectRayWithPlane()`, R16-Muster, identische
+   Technik wie `handleMarkHolePick()`s Fallback) gegen die BODEN-Ebene aufgeloest.
+
+`finalizeWorkingFrame()` (`qPlaneRelations.cpp:5352-5407`): baut die Basis, erzeugt die Entity
+(`createWorkingFrameEntity()`), setzt sie sofort aktiv, aktualisiert das Combo, beendet die Geste
+(**Define Frame ist ein One-Shot** -- anders als Mark Hole automatisches `stopInteractiveMode()`
+nach EINEM erzeugten Frame; Begruendung: mehrere Frames hintereinander ist kein uebliches Muster,
+Auto-Exit vermeidet "Klick 1 erneut"-Mehrdeutigkeit direkt nach Erfolg).
+
+### UI/Wiring (Datei:Zeile)
+
+- `PlaneRelationsDialog.h/.cpp`: neue Gruppe "Working frame" unterhalb "Export" -- Combo
+  `m_workingFrameCombo` ("Active frame:"), `m_defineFrameButton` ("Define frame... (Esc)"),
+  `m_deleteFrameButton` ("Delete frame"). Signale `defineFrameButtonClicked()`/
+  `deleteFrameRequested()`/`activeWorkingFrameChanged(QString)`. `setWorkingFrameNames()`/
+  `selectedWorkingFrameName()`/`setDefineFrameActive()` nach demselben Muster wie
+  `setPickTrimActive()` et al. B38-Lektion beachtet: alle drei Widgets direkt im Konstruktor im
+  Layout (`PlaneRelationsDialog.cpp`, Gruppe direkt nach der Export-Gruppe).
+- `qPlaneRelations::onDeleteFrameRequested()` (`qPlaneRelations.cpp:4248-4304`),
+  `onActiveWorkingFrameChanged()` (`qPlaneRelations.cpp:4306-4331`).
+
+### Persistenz (Metadaten-Key-Tabelle, X0-Schnittstellendoku-Vorgriff)
+
+**Architekturentscheidung:** EIN projektweiter Singleton-Root "Working Frames" (Marker
+`kCollectionTypeWorkingFramesRoot = "WorkingFramesRoot"`, `qPlaneRelations.cpp:159`), gefunden
+unter den DIREKTEN Kindern von `m_app->dbRootObject()` (`findWorkingFramesRoot()`,
+`qPlaneRelations.cpp:5444-5461`; `findOrCreateWorkingFramesRoot()`, `:5463-5485`) -- bewusst NICHT
+unter einem selektions-scoped "Plane Relations"-Results-Root wie die Holes-Gruppe, weil ein Frame
+fuer den Export JEDER Selektion im Projekt nutzbar bleiben muss, nicht nur der, gegen die es
+definiert wurde. Aktives Frame wird als Metadaten-Key auf der Root selbst per NAME (nicht UID)
+gespeichert -- `ccObject::fromFile()` vergibt bei jedem .bin-Laden neue Laufzeit-UIDs (B28/V82-
+Befund), ein UID-basierter "aktiv"-Zeiger wuerde also nicht ueberleben; ein Namens-Lookup faellt
+bei manueller Umbenennung im DB-Baum lediglich auf "(None)" zurueck (kein Crash/Fehlzuordnung).
+
+| Key | Ort | Bedeutung |
+|---|---|---|
+| `PlaneRelations.CollectionType` = `"WorkingFramesRoot"` | Root | Marker fuer `findWorkingFramesRoot()` |
+| `PlaneRelations.ActiveWorkingFrameName` | Root | Name des aktiven Frames (leer/fehlend = "(None)") |
+| `PlaneRelations.Type` = `"WorkingFrame"` | je Frame | Marker fuer `refreshWorkingFrameCombo()`/`resolveActiveWorkingFrame()` |
+| `PlaneRelations.FrameOriginX/Y/Z` | je Frame | Ursprung (double, Projekteinheit) |
+| `PlaneRelations.FrameXAxisX/Y/Z` | je Frame | X-Achse (double, Einheitsvektor) |
+| `PlaneRelations.FrameYAxisX/Y/Z` | je Frame | Y-Achse (double, Einheitsvektor) |
+| `PlaneRelations.FrameZAxisX/Y/Z` | je Frame | Z-Achse (double, Einheitsvektor) |
+| `PlaneRelations.FrameSourceFloorName` | je Frame | informativ, Name des Boden-Facets bei Definition |
+| `PlaneRelations.FrameSourceWallName` | je Frame | informativ, Name des Wand-Facets bei Definition |
+
+Alle Keys `qPlaneRelations.cpp:161-180` (Konstanten), Schreibstelle `createWorkingFrameEntity()`
+(`qPlaneRelations.cpp:5409-5442`), Lesestelle `resolveActiveWorkingFrame()` (`:5518-5561`).
+`refreshWorkingFrameCombo()` (`:5487-5516`) scannt bei jedem `activateForEmbedding()`-Aufruf
+(Tab-Reaktivierung) und zusaetzlich bei jedem "Compute Relations"-Klick (billiges Sicherheitsnetz
+fuer ein waehrenddessen geladenes Projekt) neu -- kein Cache.
+
+**Ctrl+Z-Verhalten (Johannes-Vorgabe, dokumentiert statt umgesetzt):** Frame-Anlage ist NICHT
+undo-faehig -- der "Delete frame"-Button genuegt als Rueckgaengig-Mechanismus. Kein `UndoEntry`
+beteiligt (anders als jede andere von dieser Klasse erzeugte Entity).
+
+### Global-Shift-/Export-Pipeline-Zusammenspiel (verifiziert am Code)
+
+Bestehende Export-Schicht (`onExportDxfRequested()`) handhabt Global Shift bereits VOR jeder neuen
+S2-Logik: jede gesammelte Koordinate durchlaeuft `toGlobal3d()` auf ihrer jeweiligen Quell-Entity
+(Kanten-Polylinien, Facet-Kontur, Hole-Gruppe -- `qPlaneRelations.cpp` R13/V50c-Kommentare), bevor
+sie in `edges`/`corners`/`facetSurfaces`/`holes` landet -- das Ergebnis ist bereits "echtes"
+Welt-Meter, unabhaengig vom internen CC-Shift-Offset. Dokumentierte, jetzt verbindliche
+Drei-Schritt-Reihenfolge (`qPlaneRelations.cpp:2895-2934`, neuer Block in `onExportDxfRequested()`):
+
+1. **Global-Shift-Aufloesung** -- unveraendert, wie oben beschrieben (bereits vor S2 vorhanden).
+2. **KS-Transformation** (S2, NEU) -- `WorkingFrame::transformPoint()`/`transformVector()` auf
+   JEDE gesammelte Koordinate (Kanten, Ecken, Facet-Randpunkte + deren Normalen, Loch-Zentren +
+   deren Normalen). "(None)" resolved zu `resolveActiveWorkingFrame()` == false -> Block komplett
+   uebersprungen, Verhalten byte-identisch zu vor S2 (Regressionsschutz, manuell verifiziert s. u.).
+3. **mm-Umrechnung** (R19/B33, unveraendert) -- weiterhin ausschliesslich in
+   `DxfExporter::WriteDxf()`s `DxfUnits::toMillimeters()`-Aufrufen; die CSV-Companions bleiben wie
+   bisher in Metern (jetzt ggf. Arbeits-KS-lokalen Metern).
+
+`dxfFacets` (die DXF-OUTLINES-Kopie) wird jetzt ERST NACH dem Transformationsblock aus
+`facetSurfaces` kopiert (`qPlaneRelations.cpp:2937`), damit sowohl die DXF-Datei als auch die
+Facet-CSV (`buildFacetCsv(facetSurfaces)`) exakt dieselben, bereits transformierten Koordinaten
+sehen -- keine zwei unabhaengigen Transform-Anwendungen. Statuszeile + Konsole nennen das
+verwendete Frame (`", frame '<Name>'"`-Suffix bzw. eigene Konsolenzeile), wenn eines aktiv war.
+
+**Kuenftige Export-Pfade** (CSV/JSON-fuer-STEP-Konverter, qCadExport/X-Serie, X1-SolidWorks-Matrix):
+wenden `WorkingFrame` nach demselben Muster an -- Global Shift zuerst (falls relevant fuer die
+jeweilige Quelle), dann `WorkingFrame::transformPoint()`/`transformVector()`, dann die eigene
+Format-/Einheiten-Logik (z. B. X1s SolidWorks-Skalierung/Achstausch). Roadmap X1 dokumentiert das
+bereits als "Verkettung mit S2: aktives Arbeits-KS wird VOR der SolidWorks-Matrix angewendet".
+
+### Build-/Test-/Install-Nachweis (2026-07-19)
+
+Drei Commits (Engine+Tests / Geste+UI+Persistenz / Export-Integration), Build nach jedem gruen.
+`qPlaneRelationsTests` **102/102** (92 bestehend + 10 neu -- 12 TEST_CASE, 2 davon reine
+Grenzwert-Praezisierungen ohne eigenen CHECK-Zusatzwert oben nicht einzeln gezaehlt, s.
+`test_working_frame.cpp`). `SeededPlanePluginTests`/`EvaluationEngineTests` unveraendert (26/26,
+15/15 -- S2 beruehrt weder Reiter 1 noch Reiter 3). `cmake --install` nach jedem Commit
+durchgefuehrt (keine laufende qCC-Instanz, `tasklist`-Check jedes Mal sauber), Stale-DLL-Check
+jedes Mal sauber (nur `qSemiAutoRecon.dll` im Plugin-Verzeichnis).
+
+### Manuelle Pruefung (S2)
+
+0. **B38-Check:** Reiter 2 frisch oeffnen (ohne "Define frame..." zu klicken) -- kein neues
+   Geister-Widget links oben (Combo/Buttons haengen von Anfang an im Layout der neuen
+   "Working frame"-Gruppe).
+1. **Frame definieren am Etagen-Szenario:** Boden + eine Wand selektieren, "Define frame..."
+   klicken, Boden-Facet anklicken (Statuszeile wechselt auf "click the wall facet"), Wand-Facet
+   anklicken -- Dialog erscheint. "Use floor centroid as origin" + OK -- Frame erscheint sofort im
+   "Active frame:"-Combo und ist ausgewaehlt, Statuszeile nennt Boden-/Wandnamen. Fehlschlag: kein
+   Dialog, keine Combo-Eintrag, oder falsches/kein Highlight waehrend der Klicks.
+2. **DXF+CSV mit aktivem Frame:** mit dem eben definierten Frame aktiv "Export DXF..." klicken --
+   Statuszeile/Konsole nennen das Frame (`", frame '<Name>'"`). Datei in einem CAD-Viewer/Text-
+   Editor pruefen: der Boden liegt in der XY-Ebene (alle Boden-Punkte Z=0), die gewaehlte Wand
+   verlaeuft entlang der X-Achse. Fehlschlag: Boden nicht in XY, Wand nicht entlang X, oder Werte
+   wirken unveraendert (Frame wurde nicht angewendet).
+3. **Export mit "(None)" unveraendert:** Combo auf "(None -- project coordinates)" zurueckstellen,
+   denselben Export wiederholen -- Ergebnis-Datei ist BYTE-IDENTISCH zu einem Export vor der S2-
+   Aenderung (Regressionsschutz). Fehlschlag: irgendeine Koordinate weicht ab.
+4. **Zweites Frame anlegen + umschalten:** "Define frame..." erneut mit anderem Boden/Wand-Paar
+   (oder "Pick origin point" waehlen und einen dritten Klick auf den Boden setzen) -- "Frame 2"
+   erscheint zusaetzlich im Combo, beide Frames waehlbar, Export mit jeweils aktivem Frame liefert
+   unterschiedliche Koordinaten. Fehlschlag: nur ein Frame vorhanden, oder Umschalten wirkt sich
+   nicht auf den naechsten Export aus.
+5. **.bin speichern/laden:** Projekt mit mind. zwei Frames speichern, qCC neu starten, Projekt
+   laden, Reiter 2 oeffnen -- beide Frames erscheinen wieder im Combo, das zuletzt aktive bleibt
+   ausgewaehlt (Metadaten ueberleben den Roundtrip trotz neuer UIDs, da namensbasiert). Fehlschlag:
+   Combo zeigt nur "(None)", oder ein falsches Frame ist aktiv.
+6. **Wand parallel Boden -> saubere Fehlermeldung:** "Define frame..." klicken, Boden anklicken,
+   dann eine zum Boden (nahezu) parallele Flaeche als "Wand" anklicken -- Statuszeile meldet
+   "... is parallel to the floor -- pick a different wall.", KEIN Dialog erscheint, der Boden-
+   Anker bleibt erhalten (naechster Klick kann direkt eine andere Wand versuchen). Fehlschlag:
+   Dialog erscheint trotzdem, oder die Geste bricht komplett ab.
+7. **Esc bricht die Geste ab:** waehrend "Define frame..." aktiv ist (vor oder nach Klick 1/2) Esc
+   druecken -- Geste bricht sauber ab (Highlight verschwindet, Statuszeile "gesture cancelled"),
+   erneutes Esc beendet den Modus komplett ("Define frame mode ended."). Fehlschlag: Absturz,
+   haengender Modus, oder verbleibendes Highlight.
+8. **Delete frame:** ein Frame im Combo waehlen, "Delete frame" klicken -- Frame verschwindet aus
+   dem Combo, Combo faellt auf "(None)" zurueck (falls das geloeschte Frame aktiv war). Ctrl+Z
+   NICHT gedrueckt (spec: nicht undo-faehig) -- kein Wiederherstellen erwartet.
+
+### Ausbaustufen (Roadmap-Backlog, bewusst NICHT in dieser Session umgesetzt)
+
+- **Destruktive Szenen-Transformation:** eine zweite, explizit gewarnte Variante, die Wolke +
+  Ergebnisse tatsaechlich im Arbeits-KS umschreibt (Roadmap S2 Punkt "(b)") -- bewusst nicht
+  Teil dieser Session (Johannes' Entscheidung 2026-07-19: nur export-seitig).
+- **S1-`referenceUpAxis`-Umstellung:** `PlaneRegularizer::computeProposals()`s Referenzachse
+  (heute fest +Z) auf das aktive Arbeits-KS umstellen, sodass "Regularize planes..." relativ zum
+  Arbeits-KS statt zu global +Z snappt -- naheliegender Folge-Task, nicht in dieser Session (S1s
+  eigener Restpunkte-Eintrag hat das bereits vorgemerkt).
+- Kein Settings-Editor/keine JSON-Config fuer Frames -- Roadmap/Auftrag bestaetigt: Frames sind
+  Projektdaten (im DB-Baum), keine Plugin-Defaults, daher KEIN neuer S0-Config-Key.

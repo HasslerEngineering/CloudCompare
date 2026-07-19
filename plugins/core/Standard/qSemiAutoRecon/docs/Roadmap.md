@@ -156,6 +156,17 @@ diesen Parameter aus, kein weiterer Umbau hier erwartet.
 **Abgrenzung:** S2 ist das *allgemeine* Werkzeug (upstream-fähig). Die *feste*
 SolidWorks-Konvention (×1000, Y-hoch) ist X1 und bleibt im Fork-Plugin.
 
+**Update (2026-07-19, S2 umgesetzt):** Umgesetzt als eigenständige, export-agnostische Komponente
+`WorkingFrame` (CC-/Qt-frei, `TrimRelations/include+src/`) + "Define frame..."-Geste (Reiter 2,
+Boden-/Wand-Facet-Klick, optionaler dritter Klick für einen eigenen Ursprung) + neue Gruppe
+"Working frame" (Combo + Define/Delete) + Persistenz als projektweiter Singleton-Root im DB-Baum
+(namensbasiertes aktives Frame, übersteht den .bin-Roundtrip trotz UID-Neuvergabe). Wirkung wie
+entschieden **nur auf Exporte** (DXF + beide CSV-Companions), nicht destruktiv. Details, Mathe/
+Vorzeichenkonventionen, Metadaten-Key-Tabelle, Global-Shift-Zusammenspiel und Prüfliste:
+`docs/session-handoff.md` "S2 umgesetzt". Offen/Folge-Tasks (bewusst nicht in dieser Session):
+destruktive Szenen-Transformations-Variante (Punkt "(b)" oben) und Umstellung von S1s
+`PlaneRegularizer::computeProposals()`-Referenzachse (heute fest +Z) auf das aktive Arbeits-KS.
+
 ### T28 — Seed-Verwaltung: Liste, Gruppierung, Farben (mittlere Dringlichkeit)
 
 Gehört fachlich zur T-Serie (Reiter 1), ist von S1/S2 unabhängig und kann jede Lücke

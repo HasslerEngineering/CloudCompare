@@ -2832,7 +2832,6 @@ void qPlaneRelations::onExportDxfRequested()
 			facetSurfaces.push_back(std::move(surface));
 		}
 	}
-	const std::vector<PlanarSurface> dxfFacets = m_dialog->includeFacetOutlines() ? facetSurfaces : std::vector<PlanarSurface>();
 
 	// --- holes (R16/Bohrungsmarker): GESTURE results, read from the DB (R18 convention: gesture
 	// entities are DB-backed, only Auto content is live-computed) -- scanned under the same
@@ -2892,6 +2891,55 @@ void qPlaneRelations::onExportDxfRequested()
 			}
 		}
 	}
+
+	// --- S2 (Arbeitskoordinatensystem): apply the active working frame, EXPORT-ONLY -----------
+	// Documented three-step export pipeline (docs/session-handoff.md "S2 umgesetzt"):
+	//   1. Global Shift resolution -- ALREADY done above (every toGlobal3d()/CollectedEntity
+	//      surface used so far is already true global/world METERS, see R13/V50c).
+	//   2. THIS working-frame transform (p' = R^T * (p - origin)) -- world meters -> frame-local
+	//      meters, applied to every coordinate this export gathers (edges, corners, facet
+	//      boundaries + their normals, holes' centers + normals). Normals rotate only
+	//      (WorkingFrame::transformVector(), no origin subtraction).
+	//   3. Meter->millimeter conversion -- UNTOUCHED, still isolated to DxfExporter::WriteDxf()'s
+	//      own DxfUnits::toMillimeters() calls; the CSV companions stay in meters exactly as
+	//      before (R19/B33 convention), just in the (possibly) working-frame-local meters now.
+	// "(None -- project coordinates)" (today's default) resolves to false below and this whole
+	// block is skipped -- byte-identical to pre-S2 export output (Roadmap S2 regression
+	// requirement).
+	WorkingFrameBasis activeFrameBasis;
+	QString activeFrameName;
+	const bool haveActiveFrame = resolveActiveWorkingFrame(activeFrameBasis, activeFrameName);
+	if (haveActiveFrame)
+	{
+		for (DxfCsvBuilder::ExportEdge& e : edges)
+		{
+			e.start = WorkingFrame::transformPoint(activeFrameBasis, e.start);
+			e.end = WorkingFrame::transformPoint(activeFrameBasis, e.end);
+		}
+		for (DxfCsvBuilder::ExportCorner& c : corners)
+		{
+			c.position = WorkingFrame::transformPoint(activeFrameBasis, c.position);
+		}
+		for (PlanarSurface& f : facetSurfaces)
+		{
+			for (CCVector3d& p : f.boundary)
+			{
+				p = WorkingFrame::transformPoint(activeFrameBasis, p);
+			}
+			f.normal = WorkingFrame::transformVector(activeFrameBasis, f.normal);
+		}
+		for (DxfCsvBuilder::ExportHole& h : holes)
+		{
+			h.center = WorkingFrame::transformPoint(activeFrameBasis, h.center);
+			h.normal = WorkingFrame::transformVector(activeFrameBasis, h.normal);
+		}
+		logToConsole(tr("Export DXF: using working frame '%1'.").arg(activeFrameName));
+	}
+
+	// dxfFacets is a COPY of (by now possibly frame-transformed) facetSurfaces -- built here,
+	// AFTER the transform above, so both the DXF OUTLINES layer and the CSV companion
+	// (buildFacetCsv(facetSurfaces) below) see identical, already-transformed coordinates.
+	const std::vector<PlanarSurface> dxfFacets = m_dialog->includeFacetOutlines() ? facetSurfaces : std::vector<PlanarSurface>();
 
 	if (edges.empty() && corners.empty() && dxfFacets.empty() && holes.empty())
 	{
@@ -2960,13 +3008,17 @@ void qPlaneRelations::onExportDxfRequested()
 		}
 	}
 
-	const QString msg = tr("Export DXF: %1 edge(s), %2 corner(s), %3 outline(s), %4 hole(s) -> '%5'%6%7")
+	// S2: names the working frame used, if any (Roadmap S2 spec: "Statuszeile/Konsole nennt das
+	// verwendete Frame") -- empty string (no visible change) when "(None)" was selected.
+	const QString frameNote = haveActiveFrame ? tr(", frame '%1'").arg(activeFrameName) : QString();
+
+	const QString msg = tr("Export DXF: %1 edge(s), %2 corner(s), %3 outline(s), %4 hole(s) -> '%5'%6%7%8")
 	                        .arg(edges.size())
 	                        .arg(corners.size())
 	                        .arg(dxfFacets.size())
 	                        .arg(holes.size())
 	                        .arg(QFileInfo(filename).fileName())
-	                        .arg(csvNote, holeCsvNote);
+	                        .arg(csvNote, holeCsvNote, frameNote);
 	m_dialog->setStatusMessage(msg);
 	logToConsole(msg);
 }
