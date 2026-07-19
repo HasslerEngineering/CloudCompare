@@ -137,6 +137,21 @@ double EvaluationDialog::warnRmsThreshold() const
 	return m_warnRmsSpin->value();
 }
 
+void EvaluationDialog::applyConfigDefaults(const QVariantMap& values)
+{
+	if (values.contains(QStringLiteral("maxDistance")))
+	{
+		m_maxDistanceSpin->setValue(values.value(QStringLiteral("maxDistance")).toDouble());
+	}
+	if (values.contains(QStringLiteral("warnRmsThreshold")))
+	{
+		// Setting this re-triggers refreshWarnHighlighting() via the existing valueChanged
+		// connection (harmless/desired here -- it just re-applies highlighting to whatever rows are
+		// currently in the table, which is empty on a fresh dialog open anyway).
+		m_warnRmsSpin->setValue(values.value(QStringLiteral("warnRmsThreshold")).toDouble());
+	}
+}
+
 void EvaluationDialog::setTableRows(const std::vector<EvaluationTableRow>& rows)
 {
 	m_rows = rows;

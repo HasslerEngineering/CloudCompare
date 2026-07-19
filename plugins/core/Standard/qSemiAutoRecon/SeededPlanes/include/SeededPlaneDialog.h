@@ -2,7 +2,14 @@
 
 #include "SeedVisualizationManager.h"
 
+// S0: only needed for the SeededPlanesPresetEntry POD type (setConfigOptions()'s parameter) --
+// PluginConfig itself is never instantiated/used here, qSemiAutoReconPlugin owns that (S0 design
+// decision: "der Config-Loader kennt nur Key/Wert-Paare je Reiter", this dialog knows its own
+// controls).
+#include "../../include/PluginConfig.h"
+
 #include <QDialog>
+#include <QVariantMap>
 
 #include <vector>
 
@@ -80,6 +87,17 @@ public:
 	void setShowMarkers(bool visible);
 	bool showMarkers() const;
 
+	//! S0: called once per qSemiAutoReconPlugin::doAction() activation (i.e. every time the
+	//! plugin dialog is opened, see PluginConfig's doc comment for the "no qCC restart needed"
+	//! reload semantics). 'configFilePath' is only used for the preset dropdown's tooltip;
+	//! 'jsonDefaults' is PluginConfig::seededPlanesDefaults() (a possibly-partial map -- missing
+	//! keys keep this dialog's own code default, untouched); 'presets' is
+	//! PluginConfig::seededPlanesPresets(). Populates the preset dropdown ("(Defaults)" + one
+	//! entry per preset, in file order) and applies the resolved defaults (code defaults overlaid
+	//! by 'jsonDefaults') to every control, exactly like selecting "(Defaults)" would -- see
+	//! applyResolvedPreset().
+	void setConfigOptions(const QString& configFilePath, const QVariantMap& jsonDefaults, const std::vector<SeededPlanesPresetEntry>& presets);
+
 	//! Displays the dwell-timer neighborhood analysis (point count, RMS, eigenvalue ratio).
 	void showDwellAnalysis(int pointCount, float rmsError, float eigenValueRatio, bool warning);
 	//! Resets the dwell analysis display to its neutral placeholder (called on movement/end).
@@ -155,6 +173,23 @@ private:
 	//! T28: translates a row color-combo-box selection into groupColorPaletteIndexChanged() or
 	//! (for "Custom...") opens QColorDialog and emits groupCustomColorChosen() on acceptance.
 	void onGroupColorComboBoxChanged(int groupId, QComboBox* comboBox, int index);
+	//! S0: this dialog's own code defaults (the same literals set in the constructor), as a
+	//! key/value map keyed exactly like PluginConfig's defaults/preset maps -- the base layer that
+	//! m_jsonDefaults and then a preset's own values get overlaid onto (see applyResolvedPreset()),
+	//! so switching presets always fully resolves every control instead of leaving a previous
+	//! preset's value behind for a key the new preset/defaults section doesn't mention.
+	static QVariantMap codeDefaultsMap();
+	//! S0: applies 'values' to every control it has a recognized key for (unrecognized/absent keys
+	//! are simply left untouched -- PluginConfig has already warned about/dropped unrecognized
+	//! keys before this is ever called). Values blocked from re-emitting their own change signals
+	//! while applying (same QSignalBlocker convention as setShowMarkers()).
+	void applyConfigValues(const QVariantMap& values);
+	//! S0: resolves index 0 ("(Defaults)") to codeDefaultsMap() overlaid by m_jsonDefaults, or
+	//! index > 0 to that PLUS the (index-1)th preset's own values overlaid on top -- then applies
+	//! the fully resolved map via applyConfigValues(). Called on dropdown selection changes and
+	//! once from setConfigOptions() itself (index 0).
+	void applyResolvedPreset(int presetComboBoxIndex);
+	void onPresetComboBoxIndexChanged(int index);
 
 private:
 	QLabel* m_activeCloudLabel;
@@ -193,6 +228,15 @@ private:
 	QDoubleSpinBox* m_rmsColorGreenThresholdSpinBoxMm;
 	QDoubleSpinBox* m_rmsColorRedThresholdSpinBoxMm;
 	QComboBox* m_sphereColorModeComboBox;
+	//! S0: "(Defaults)" + one entry per JSON preset (setConfigOptions()), Reiter-1-only per the
+	//! task spec (point 2: no dropdown on the other two tabs).
+	QComboBox* m_presetComboBox;
+	//! S0: PluginConfig::seededPlanesDefaults() as last handed to setConfigOptions() -- the middle
+	//! layer of applyResolvedPreset()'s three-way overlay (code defaults -> this -> preset).
+	QVariantMap m_jsonDefaults;
+	//! S0: PluginConfig::seededPlanesPresets() as last handed to setConfigOptions(), in the same
+	//! order as the dropdown's entries after "(Defaults)".
+	std::vector<SeededPlanesPresetEntry> m_presets;
 	QTableWidget* m_seedTable;
 	//! T28: opens the "Assign group" prompt for the table's current (possibly multi-row)
 	//! selection. Lives next to m_removeSeedButton in the seed table demand window.

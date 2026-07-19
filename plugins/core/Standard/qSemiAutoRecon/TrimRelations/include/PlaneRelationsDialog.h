@@ -4,6 +4,7 @@
 
 #include <QDialog>
 #include <QString>
+#include <QVariantMap>
 
 #include <vector>
 
@@ -98,6 +99,13 @@ public:
 	bool includeFacetOutlines() const;
 	//! R13: state of the "Export CSV companion" checkbox (default checked).
 	bool exportCsvCompanion() const;
+
+	//! S0: applies PluginConfig::trimRelationsDefaults() to every control it has a recognized key
+	//! for (unrecognized/absent keys left untouched -- PluginConfig has already warned about/
+	//! dropped unrecognized keys before this is ever called). Called once per
+	//! qSemiAutoReconPlugin::doAction() activation (every plugin open), no preset dropdown on this
+	//! tab (task spec point 2: presets are Reiter-1-only).
+	void applyConfigDefaults(const QVariantMap& values);
 
 signals:
 	void computeRequested();

@@ -316,6 +316,67 @@ bool PlaneRelationsDialog::exportCsvCompanion() const
 	return m_exportCsvCompanionCheck->isChecked();
 }
 
+void PlaneRelationsDialog::applyConfigDefaults(const QVariantMap& values)
+{
+	if (values.contains(QStringLiteral("proximityGate")))
+	{
+		m_proximityGateSpin->setValue(values.value(QStringLiteral("proximityGate")).toDouble());
+	}
+	if (values.contains(QStringLiteral("parallelAngleToleranceDeg")))
+	{
+		m_parallelAngleSpin->setValue(values.value(QStringLiteral("parallelAngleToleranceDeg")).toDouble());
+	}
+	if (values.contains(QStringLiteral("coplanarDistanceTolerance")))
+	{
+		m_coplanarDistanceSpin->setValue(values.value(QStringLiteral("coplanarDistanceTolerance")).toDouble());
+	}
+	if (values.contains(QStringLiteral("minEdgeLength")))
+	{
+		m_minEdgeLengthSpin->setValue(values.value(QStringLiteral("minEdgeLength")).toDouble());
+	}
+	if (values.contains(QStringLiteral("maxCornerDistance")))
+	{
+		m_maxCornerDistanceSpin->setValue(values.value(QStringLiteral("maxCornerDistance")).toDouble());
+	}
+	if (values.contains(QStringLiteral("extendEdges")))
+	{
+		m_extendEdgesCheck->setChecked(values.value(QStringLiteral("extendEdges")).toBool());
+	}
+	if (values.contains(QStringLiteral("hidePointClouds")))
+	{
+		// hidePointCloudsToggled() drives actual DB visibility in qPlaneRelations -- blocked here
+		// the same way setHidePointCloudsChecked() already does, since applying a config default is
+		// not a user-initiated toggle action.
+		const QSignalBlocker blocker(m_hidePointCloudsCheck);
+		m_hidePointCloudsCheck->setChecked(values.value(QStringLiteral("hidePointClouds")).toBool());
+	}
+	if (values.contains(QStringLiteral("hidePlanes")))
+	{
+		const QSignalBlocker blocker(m_hidePlanesCheck);
+		m_hidePlanesCheck->setChecked(values.value(QStringLiteral("hidePlanes")).toBool());
+	}
+	if (values.contains(QStringLiteral("trimBothSides")))
+	{
+		m_trimBothCheck->setChecked(values.value(QStringLiteral("trimBothSides")).toBool());
+	}
+	if (values.contains(QStringLiteral("trimAllSurfaces")))
+	{
+		m_trimAllCheck->setChecked(values.value(QStringLiteral("trimAllSurfaces")).toBool());
+	}
+	if (values.contains(QStringLiteral("includeFacetOutlines")))
+	{
+		m_includeFacetOutlinesCheck->setChecked(values.value(QStringLiteral("includeFacetOutlines")).toBool());
+	}
+	if (values.contains(QStringLiteral("exportCsvCompanion")))
+	{
+		m_exportCsvCompanionCheck->setChecked(values.value(QStringLiteral("exportCsvCompanion")).toBool());
+	}
+	if (values.contains(QStringLiteral("holeDiameterMm")))
+	{
+		m_holeDiameterSpin->setValue(values.value(QStringLiteral("holeDiameterMm")).toDouble());
+	}
+}
+
 void PlaneRelationsDialog::setHidePointCloudsChecked(bool checked)
 {
 	const QSignalBlocker blocker(m_hidePointCloudsCheck);

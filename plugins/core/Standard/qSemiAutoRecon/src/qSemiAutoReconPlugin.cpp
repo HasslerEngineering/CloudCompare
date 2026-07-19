@@ -1,5 +1,6 @@
 #include "../include/qSemiAutoReconPlugin.h"
 #include "../include/SemiAutoReconDialog.h"
+#include "../include/PluginConfig.h"
 #include "../SeededPlanes/include/SeededPlanePlugin.h"
 #include "../SeededPlanes/include/SeededPlaneDialog.h"
 #include "../TrimRelations/include/qPlaneRelations.h"
@@ -133,6 +134,26 @@ void qSemiAutoReconPlugin::doAction()
 		// No tab's guard was satisfied -- nothing usable to show; the two guarded controllers
 		// already logged their own error.
 		return;
+	}
+
+	// S0: reloaded from disk and re-applied on EVERY doAction() activation (S0 "Lade-Zeitpunkt: bei
+	// jedem Oeffnen des Plugin-Dialogs") -- this is the "opening" event for all three tab dialogs,
+	// whether they were just created above or already existed (kept-alive singletons, see each
+	// controller's activateForEmbedding()). A short-lived, stack-local PluginConfig is
+	// intentional: nothing in this plugin needs the parsed config to outlive this one call.
+	PluginConfig config;
+	config.load();
+	if (seededPlanesWidget)
+	{
+		seededPlanesWidget->setConfigOptions(config.filePath(), config.seededPlanesDefaults(), config.seededPlanesPresets());
+	}
+	if (trimRelationsWidget)
+	{
+		trimRelationsWidget->applyConfigDefaults(config.trimRelationsDefaults());
+	}
+	if (evaluationWidget)
+	{
+		evaluationWidget->applyConfigDefaults(config.evaluationDefaults());
 	}
 
 	// M1 default (unchanged): Seeded Planes wins if both tabs are usable this click. No

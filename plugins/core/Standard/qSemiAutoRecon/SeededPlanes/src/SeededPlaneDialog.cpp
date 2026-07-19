@@ -99,6 +99,7 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 	, m_rmsColorGreenThresholdSpinBoxMm(new QDoubleSpinBox(this))
 	, m_rmsColorRedThresholdSpinBoxMm(new QDoubleSpinBox(this))
 	, m_sphereColorModeComboBox(new QComboBox(this))
+	, m_presetComboBox(new QComboBox(this))
 	, m_seedTable(new QTableWidget(this))
 	, m_assignGroupButton(new QPushButton(tr("Assign group..."), this))
 	, m_captureToggleShortcut(new QShortcut(QKeySequence(Qt::Key_Space), this))
@@ -235,6 +236,13 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 	m_sphereColorModeComboBox->setToolTip(tr("How seed color marker spheres are colored: by fit quality (RMS, green/yellow/red), "
 		"a single uniform neutral color, or each seed's assigned group colour."));
 
+	// S0: only a placeholder "(Defaults)" entry until setConfigOptions() is called (every
+	// qSemiAutoReconPlugin::doAction() activation, before the dialog is shown/raised) -- populated
+	// for real there. Task spec point 2: this dropdown is Reiter-1-ONLY, the other two tabs get no
+	// preset UI at all.
+	m_presetComboBox->addItem(tr("(Defaults)"));
+	m_presetComboBox->setToolTip(tr("No config file loaded yet."));
+
 	m_dwellAnalysisLabel->setWordWrap(true);
 	m_lastUsedNormalDistanceLabel->setWordWrap(true);
 	m_lastUsedNormalDistanceLabel->setText(tr("Last used normal distance: -"));
@@ -244,6 +252,8 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 	m_undoButton->setEnabled(false);
 
 	auto* controlsLayout = new QFormLayout();
+	// S0: above the existing controls (task spec: "oberhalb der bestehenden Controls").
+	controlsLayout->addRow(tr("Preset"), m_presetComboBox);
 	controlsLayout->addRow(tr("Seed Radius"), m_seedRadiusSpinBox);
 	controlsLayout->addRow(tr("Pick Tolerance (px)"), m_pickToleranceSpinBox);
 	controlsLayout->addRow(QString(), m_showMarkersCheckBox);
@@ -299,6 +309,7 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 	connect(m_undoButton, &QPushButton::clicked, this, &SeededPlaneDialog::undoRequested);
 	connect(m_showMarkersCheckBox, &QCheckBox::toggled, this, &SeededPlaneDialog::showMarkersToggled);
 	connect(m_sphereColorModeComboBox, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &SeededPlaneDialog::onSphereColorModeIndexChanged);
+	connect(m_presetComboBox, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &SeededPlaneDialog::onPresetComboBoxIndexChanged);
 	connect(m_seedRadiusSpinBox, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, &SeededPlaneDialog::seedRadiusChanged);
 	connect(m_seedTable, &QTableWidget::itemSelectionChanged, this, &SeededPlaneDialog::onSeedTableSelectionChanged);
 	connect(m_showSeedTableButton, &QPushButton::clicked, this, &SeededPlaneDialog::onShowSeedTableClicked);
@@ -727,6 +738,150 @@ void SeededPlaneDialog::onSphereColorModeIndexChanged(int index)
 		emit sphereColorModeChanged(SeedSphereColorMode::RmsQuality);
 		break;
 	}
+}
+
+QVariantMap SeededPlaneDialog::codeDefaultsMap()
+{
+	// S0: mirrors the literal defaults set in this file's constructor -- see that block's comments
+	// for the rationale behind each individual value. Kept in sync manually (small, deliberately
+	// scoped task, no single source of truth mechanism introduced -- see docs/config.md).
+	QVariantMap defaults;
+	defaults[QStringLiteral("seedRadius")] = 0.1;
+	defaults[QStringLiteral("pickTolerancePx")] = 10;
+	defaults[QStringLiteral("showMarkers")] = true;
+	defaults[QStringLiteral("regionGrowingEnabled")] = true;
+	defaults[QStringLiteral("growthRadius")] = 0.0;
+	defaults[QStringLiteral("maxNormalDistance")] = 0.0;
+	defaults[QStringLiteral("maxNormalAngleDeg")] = 20.0;
+	defaults[QStringLiteral("maxArea")] = 0.0;
+	defaults[QStringLiteral("adaptiveRefit")] = false;
+	defaults[QStringLiteral("maxSeedOffset")] = 0.0;
+	defaults[QStringLiteral("rmsColorGreenThresholdMm")] = DxfUnits::kMetersToMillimeters * SeedColorMapping::kDefaultGreenThresholdMeters;
+	defaults[QStringLiteral("rmsColorRedThresholdMm")] = DxfUnits::kMetersToMillimeters * SeedColorMapping::kDefaultRedThresholdMeters;
+	defaults[QStringLiteral("sphereColorMode")] = QStringLiteral("RmsQuality");
+	return defaults;
+}
+
+void SeededPlaneDialog::applyConfigValues(const QVariantMap& values)
+{
+	if (values.contains(QStringLiteral("seedRadius")))
+	{
+		const QSignalBlocker blocker(m_seedRadiusSpinBox);
+		m_seedRadiusSpinBox->setValue(values.value(QStringLiteral("seedRadius")).toDouble());
+	}
+	if (values.contains(QStringLiteral("pickTolerancePx")))
+	{
+		m_pickToleranceSpinBox->setValue(values.value(QStringLiteral("pickTolerancePx")).toInt());
+	}
+	if (values.contains(QStringLiteral("showMarkers")))
+	{
+		const QSignalBlocker blocker(m_showMarkersCheckBox);
+		m_showMarkersCheckBox->setChecked(values.value(QStringLiteral("showMarkers")).toBool());
+	}
+	if (values.contains(QStringLiteral("regionGrowingEnabled")))
+	{
+		m_regionGrowingCheckBox->setChecked(values.value(QStringLiteral("regionGrowingEnabled")).toBool());
+	}
+	if (values.contains(QStringLiteral("growthRadius")))
+	{
+		m_growthRadiusSpinBox->setValue(values.value(QStringLiteral("growthRadius")).toDouble());
+	}
+	if (values.contains(QStringLiteral("maxNormalDistance")))
+	{
+		m_maxNormalDistanceSpinBox->setValue(values.value(QStringLiteral("maxNormalDistance")).toDouble());
+	}
+	if (values.contains(QStringLiteral("maxNormalAngleDeg")))
+	{
+		m_maxNormalAngleSpinBox->setValue(values.value(QStringLiteral("maxNormalAngleDeg")).toDouble());
+	}
+	if (values.contains(QStringLiteral("maxArea")))
+	{
+		m_maxAreaSpinBox->setValue(values.value(QStringLiteral("maxArea")).toDouble());
+	}
+	if (values.contains(QStringLiteral("adaptiveRefit")))
+	{
+		m_adaptiveRefitCheckBox->setChecked(values.value(QStringLiteral("adaptiveRefit")).toBool());
+	}
+	if (values.contains(QStringLiteral("maxSeedOffset")))
+	{
+		m_maxSeedOffsetSpinBox->setValue(values.value(QStringLiteral("maxSeedOffset")).toDouble());
+	}
+	if (values.contains(QStringLiteral("rmsColorGreenThresholdMm")))
+	{
+		m_rmsColorGreenThresholdSpinBoxMm->setValue(values.value(QStringLiteral("rmsColorGreenThresholdMm")).toDouble());
+	}
+	if (values.contains(QStringLiteral("rmsColorRedThresholdMm")))
+	{
+		m_rmsColorRedThresholdSpinBoxMm->setValue(values.value(QStringLiteral("rmsColorRedThresholdMm")).toDouble());
+	}
+	if (values.contains(QStringLiteral("sphereColorMode")))
+	{
+		const QSignalBlocker blocker(m_sphereColorModeComboBox);
+		const QString mode = values.value(QStringLiteral("sphereColorMode")).toString();
+		if (mode == QStringLiteral("Uniform"))
+		{
+			m_sphereColorModeComboBox->setCurrentIndex(1);
+		}
+		else if (mode == QStringLiteral("Group"))
+		{
+			m_sphereColorModeComboBox->setCurrentIndex(2);
+		}
+		else
+		{
+			// "RmsQuality" and anything unrecognized both fall back to the default row -- a typo'd
+			// enum string in a hand-edited JSON file should degrade gracefully, not silently pick
+			// an arbitrary other mode.
+			m_sphereColorModeComboBox->setCurrentIndex(0);
+		}
+	}
+}
+
+void SeededPlaneDialog::applyResolvedPreset(int presetComboBoxIndex)
+{
+	QVariantMap resolved = codeDefaultsMap();
+	for (auto it = m_jsonDefaults.constBegin(); it != m_jsonDefaults.constEnd(); ++it)
+	{
+		resolved.insert(it.key(), it.value());
+	}
+
+	if (presetComboBoxIndex > 0 && presetComboBoxIndex <= static_cast<int>(m_presets.size()))
+	{
+		const QVariantMap& presetValues = m_presets[static_cast<size_t>(presetComboBoxIndex - 1)].values;
+		for (auto it = presetValues.constBegin(); it != presetValues.constEnd(); ++it)
+		{
+			resolved.insert(it.key(), it.value());
+		}
+	}
+
+	applyConfigValues(resolved);
+}
+
+void SeededPlaneDialog::onPresetComboBoxIndexChanged(int index)
+{
+	applyResolvedPreset(index);
+}
+
+void SeededPlaneDialog::setConfigOptions(const QString& configFilePath, const QVariantMap& jsonDefaults, const std::vector<SeededPlanesPresetEntry>& presets)
+{
+	m_jsonDefaults = jsonDefaults;
+	m_presets = presets;
+
+	{
+		const QSignalBlocker blocker(m_presetComboBox);
+		m_presetComboBox->clear();
+		m_presetComboBox->addItem(tr("(Defaults)"));
+		for (const SeededPlanesPresetEntry& preset : m_presets)
+		{
+			m_presetComboBox->addItem(preset.name);
+		}
+		// S0: "Beim Dialog-Oeffnen ist '(Defaults)' aktiv" -- every setConfigOptions() call (i.e.
+		// every plugin open) resets the selection back to index 0, regardless of what was selected
+		// the last time this same kept-alive dialog instance was open.
+		m_presetComboBox->setCurrentIndex(0);
+	}
+	m_presetComboBox->setToolTip(tr("Config file: %1").arg(configFilePath));
+
+	applyResolvedPreset(0);
 }
 
 void SeededPlaneDialog::onSpaceShortcutActivated()

@@ -10,6 +10,7 @@
 
 #include <QDialog>
 #include <QString>
+#include <QVariantMap>
 
 #include <cstddef>
 #include <vector>
@@ -57,6 +58,12 @@ public:
 
 	//! Current table contents, for CSV export (P09: same columns as the table plus facet UID).
 	const std::vector<EvaluationTableRow>& tableRows() const { return m_rows; }
+
+	//! S0: applies PluginConfig::evaluationDefaults() to every control it has a recognized key
+	//! for (unrecognized/absent keys left untouched). Called once per
+	//! qSemiAutoReconPlugin::doAction() activation (every plugin open), no preset dropdown on this
+	//! tab (task spec point 2: presets are Reiter-1-only).
+	void applyConfigDefaults(const QVariantMap& values);
 
 signals:
 	//! "Compute distances" button clicked.
