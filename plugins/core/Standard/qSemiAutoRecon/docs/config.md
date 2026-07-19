@@ -122,6 +122,7 @@ Projekteinheit) — Prinzip der geringsten Überraschung beim Editieren.
 | `includeFacetOutlines` | bool | `true` | "Include facet outlines"-Checkbox (DXF-Export). |
 | `exportCsvCompanion` | bool | `true` | "Export CSV companion"-Checkbox. |
 | `holeDiameterMm` | mm | `100.0` | "Hole diameter"-Spinbox (Mark Hole). |
+| `snapToleranceDeg` | Grad | `1.0` | "Snap tolerance [deg]"-Spinbox (S1, "Regularize planes..."). Einziger +/--Toleranzwert für waagrecht/lotrecht/Azimut-Familien, siehe `docs/session-handoff.md` "S1 umgesetzt". |
 
 ### Reiter 3 — Evaluation (`defaults.evaluation`)
 
@@ -168,7 +169,8 @@ Das automatisch erzeugte Template enthält bereits genau dieses Beispiel (siehe
       "trimAllSurfaces": true,
       "includeFacetOutlines": true,
       "exportCsvCompanion": true,
-      "holeDiameterMm": 100.0
+      "holeDiameterMm": 100.0,
+      "snapToleranceDeg": 1.0
     },
     "evaluation": {
       "maxDistance": 0.05,

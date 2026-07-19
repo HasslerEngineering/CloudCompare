@@ -129,6 +129,14 @@ Geometrie.
 - Wechselwirkung mit bestehenden Trim-Constraints prüfen (Ketten bleiben gültig? Nach-Trim
   nach Snap analog R11j-Konvergenz).
 
+**Update (2026-07-19, S1 umgesetzt):** D5 entschieden (größte Fläche führt, s. Entscheidungs-
+register). Umgesetzt als `PlaneRegularizer` (CC-/Qt-frei, `TrimRelations/include+src/`) +
+Report-Dialog (`RegularizeReportDialog`) + Button "Regularize planes..." in Reiter 2 (Automatic-
+Gruppe) + neuer S0-Key `snapToleranceDeg`. Details/Testliste/manuelle Prüfliste:
+`docs/session-handoff.md` "S1 umgesetzt". Referenzachse (Z) an einer Stelle isoliert
+(`PlaneRegularizer::computeProposals()`s `referenceUpAxis`-Parameter) — S2 tauscht später nur
+diesen Parameter aus, kein weiterer Umbau hier erwartet.
+
 ### S2 — Arbeitskoordinatensystem aus Facets
 
 **Nutzen:** Scans liegen in Sensor-/Landeskoordinaten; Konstruktion erwartet
@@ -402,7 +410,7 @@ bewusst voraus.
 | D2 | Export-Funktionen: 4. Reiter vs. eigenes Plugin | **Entschieden: eigenes Fork-Plugin qCadExport** (Johannes' Instinkt, bestätigt). |
 | D3 | X2-Zielformat(e) Punktwolken-Export | Offen. Default-Empfehlung XYZ + Subsampling; nach Praxistest mit ScanTo3D entscheiden. |
 | D4 | IFC-Export | **Zurückgestellt.** Trigger: erster BIM-pflichtiger Auftrag. |
-| D5 | S1: Führungsregel in Snap-Gruppen | Offen. Default: größte Fläche führt. Bei S1-Spec als nummerierte Optionen vorlegen. |
+| D5 | S1: Führungsregel in Snap-Gruppen | **Entschieden (2026-07-19, Johannes):** größte Fläche (bzw. meiste Punkte, falls Fläche nicht verfügbar) führt jede Snap-Gruppe. Umgesetzt in `PlaneRegularizer::computeProposals()`. |
 | D6 | qFloorPlan upstream-fähig entwickeln? | Offen. Default: fork-only starten, englische Strings von Anfang an (billige Option offenhalten). |
 | D7 | G1: Bezugsseite/Dickenrichtung | Offen. Default: führende Fläche = Bezugsseite, Dicke einseitig. |
 | D8 | Volumen/STEP-Ausgabe: Plugin vs. externes Tool | Offen. Default: externes Konverter-Tool, keine OCC-Abhängigkeit im Plugin. |

@@ -3819,3 +3819,187 @@ Stale-DLL-Check, neu starten.
 9. **U1-Rahmenbedingung (Fenstergroesse):** Reiter 1 waechst durch das neue Dropdown um maximal
    eine Zeile, bleibt aber weiterhin nicht durch den Nutzer groessenveraenderbar (kein Rahmen zum
    Ziehen).
+
+## S1 umgesetzt (2026-07-19): Constraint-Snapping / Ebenen-Regularisierung (Reiter 2)
+
+**Auftrag:** Roadmap S1 -- gefittete Ebenen realer Bauwerke auf exakt waagrecht/lotrecht/
+parallel/orthogonal snappen, expliziter Schritt in Reiter 2, mit Pflicht-Report vor jeder
+Aenderung.
+
+### Entscheidungen (Johannes, 2026-07-19 -- nicht neu aufgemacht, hier nur referenziert)
+
+- **D5 Fuehrungsregel:** groesste Flaeche (bzw. meiste Punkte, falls Flaeche nicht verfuegbar)
+  fuehrt jede Snap-Gruppe. In der Praxis liefert JEDE Reiter-2-Entity (`ccPlane`/`ccFacet`) immer
+  eine Randkontur, aus der die echte Polygonflaeche berechenbar ist (anders als bei Reiter-1-
+  Seeds) -- der Punktzahl-Fallback aus der Roadmap-Formulierung wird daher von diesem Task nicht
+  gebraucht, bleibt aber als Eingabeparameter (`RegularizerPlaneInfo::area`, vom Aufrufer befuellt)
+  offen fuer einen kuenftigen Aufrufer ohne Randkontur.
+- **Button-Ort:** Reiter 2, "Automatic"-Gruppe, neben "Compute Relations"/"Update Corners" (Label
+  "Regularize planes..."), plus "Snap tolerance [deg]"-Spinbox (Default 1.0) bei den uebrigen
+  Automatic-Parametern. Expliziter Schritt, kein impliziter Trigger beim Fit/Compute.
+- **Zweistufiger Ablauf:** Klick -> Analyse (`PlaneRegularizer::computeProposals()`) -> Pflicht-
+  Report-Dialog (Tabelle Ebene/Snap-Ziel/Winkelabweichung/Anwenden-Checkbox, Default an) ->
+  "Apply" wendet nur die angehakten Zeilen an, "Cancel"/Schliessen aendert nichts.
+- **Toleranz:** ein +/--Wert in Grad, Laufzeit-Spinbox UND `snapToleranceDeg`-Key im bestehenden
+  S0-JSON-Mechanismus (kein neuer Konfig-Mechanismus noetig, S0 deckt das schon ab).
+
+### Engine-Design (CC-/Qt-frei, testbar, Muster RelationEngine)
+
+`TrimRelations/include/PlaneRegularizer.h` + `src/PlaneRegularizer.cpp` (neu):
+
+- `RegularizerPlaneInfo{ id, normal, centroid, area }` -- Eingabe je Ebene, `id` ist fuer die
+  Engine ein opakes, vom Aufrufer vergebenes Handle (qPlaneRelations nutzt den Index in seinem
+  eigenen `PlanarEntityAdapter::collect()`-Ergebnis).
+- `computeProposals(planes, toleranceDeg, referenceUpAxis = +Z)` (`PlaneRegularizer.cpp:104-238`):
+  klassifiziert je Ebene 1) waagrecht (`angleToUp <= tol`, Normale exakt auf +/-Z, Vorzeichen der
+  Original-Normalen bewahrt), sonst 2) lotrecht (`90-angleToUp <= tol`, Normale in die
+  Horizontalebene gekippt) -- ausserhalb beider Toleranzen: kein Vorschlag (Ebene erscheint gar
+  nicht). Lotrechte Ebenen werden per Azimut (mod 90 Grad, zirkulaerer Abstand) zu Familien
+  gruppiert: greedy, groesste Flaeche zuerst (D5) -- der jeweils groesste noch unzugeordnete
+  Kandidat wird neuer Fuehrer (sein gekippter Azimut = Familien-Raster, selbst NIE azimut-
+  gedreht), alle uebrigen im Toleranzband snappen ihren VOLLEN (nicht mod-90) Azimut auf das
+  naechste Vielfache von 90 Grad relativs zum Fuehrer (bewahrt die urspruengliche Himmelsrichtung,
+  kein Wand-Flip um 180 Grad). `deviationDeg` ist immer der EINE kombinierte 3D-Winkel zwischen
+  Original- und finaler Normale (kein separates Aufaddieren von Kipp-/Dreh-Anteilen -- robust
+  gegen Rundungsdrift zwischen den beiden Teilschritten).
+- `rotateBoundaryToNormal(boundary, centroid, oldNormal, newNormal)` (`PlaneRegularizer.cpp:
+  253-278`): Rodrigues-Rotation um die durch `centroid` verlaufende Achse `cross(oldNormal,
+  newNormal)` -- Schwerpunkt dadurch KONSTRUKTIV invariant (er ist der Drehpunkt selbst). Kein
+  Vorschlag, wenn Alt-/Neu-Normale bereits (quasi-)parallel sind (Boundary unveraendert
+  zurueckgegeben).
+- `computePolygonAreaAndCentroid(boundary, outArea, outCentroid)` (`PlaneRegularizer.cpp:
+  280-304`): Vertex-Mittel-Schwerpunkt (dieselbe Konvention wie `RelationEngine.cpp`s eigenes
+  `centroidOf()` -- bewusst keine flaechengewichtete Variante, konsistent zum Rest der Codebasis)
+  + echte 3D-Polygonflaeche (Kreuzprodukt-Summe um den Schwerpunkt, Newell-Stil).
+- Referenzachse (+Z) ist EIN Parameter (`referenceUpAxis`, Default) -- S2 tauscht spaeter nur
+  diesen aus, kein weiterer Umbau in dieser Datei erwartet (Roadmap-Vorgabe).
+
+### UI/Wiring (Datei:Zeile)
+
+- `PlaneRelationsDialog.h/.cpp`: `m_snapToleranceSpin` (Default 1.0, Range 0-45 Grad -- ueber 45
+  Grad koennte eine Ebene beide Gates gleichzeitig treffen, s. Engine-Doc-Kommentar) +
+  `m_regularizeButton` (`PlaneRelationsDialog.cpp:110`, Layout `:189`), Signal
+  `regularizePlanesRequested()` (`PlaneRelationsDialog.h:125`), Getter `snapToleranceDeg()`
+  (`PlaneRelationsDialog.cpp:331`), `applyConfigDefaults()`-Zweig fuer `snapToleranceDeg`
+  (`PlaneRelationsDialog.cpp:395-398`).
+- `RegularizeReportDialog.h/.cpp` (neu): kleiner `QDialog`, Tabelle Plane/Snap target/Angle
+  deviation before snap [deg]/Apply-Checkbox (Default an), Buttons Apply/Cancel via
+  `QDialogButtonBox`. B38-Lektion beachtet: jedes Widget sofort im Konstruktor ins Layout
+  gehaengt (diese Klasse wird ohnehin nie reparentiert -- kein Bedarfsfenster-Lazy-Pfad).
+- `qPlaneRelations::onRegularizePlanesRequested()` (`qPlaneRelations.cpp:1032-1210`, Signal-
+  Verbindung `:915`): sammelt `PlanarEntityAdapter::collect(m_app->getSelectedEntities())`, baut
+  je Eintrag ein `RegularizerPlaneInfo` (Flaeche/Schwerpunkt via
+  `PlaneRegularizer::computePolygonAreaAndCentroid()`), ruft `computeProposals()`, zeigt bei
+  nicht-leerem Ergebnis `RegularizeReportDialog` modal. Bei "Apply": je angehakter Zeile rotiertes
+  Boundary via `rotateBoundaryToNormal()`, neues Facet via `createRegularizedFacetEntity()`
+  (`qPlaneRelations.cpp:1445ff`, Deklaration `qPlaneRelations.h:257`), `supersedeSource()` auf das
+  Original, EIN gemeinsamer `UndoEntry` fuer den ganzen Lauf (mehrere `createdEntityUids`/
+  `supersededSourceUids`/`deletedSourceSnapshots` -- `UndoEntry` unterstuetzt das nativ, exakt das
+  Muster von `performCloseCorner()`, s. u. "Undo-Atomaritaet"). Danach: `findExistingResultsRoot()`
+  + (falls vorhanden) `maintainAffectedEdges(root, commonParent, {}, params, undoEntry)` +
+  `rebuildCornersFromExistingEdges()` -- dieselben Aufrufe, die `performTrim()`/
+  `performCloseCorner()` schon nutzen, keine neue Relations-/Corner-Logik. `pushUndoEntry()` +
+  `refreshResultsView()` am Ende, Status-/Konsolenzeile je angewendeter Ebene (Winkelaenderung).
+- `createRegularizedFacetEntity()` (`qPlaneRelations.cpp:1445-1519`): baut das Facet wie
+  `createTrimmedFacetEntity()` (gleiche `ccFacet::Create()`+`ensureFacetPolygonMesh()`+
+  Sibling-Attach-Kette), setzt aber KEINEN Cutter -- wiederverwendet die IDENTISCHEN Provenance-
+  Metadaten-Keys (`PlaneRelations.TrimSourceUniqueID`/`TrimSourceChain`/`TrimConstraints`), damit
+  `supersedeSource()`s Delete-vs-Hide-Entscheidung, die Lineage-/Supersession-Redirects und die
+  Edge-/Corner-Maintenance eine regularisierte Flaeche wie ein normales Trim-Ergebnis behandeln
+  (grep-verifiziert: `PlaneRelations.TrimCutterUniqueID` wird sonst nirgends gelesen, daher
+  gefahrlos weggelassen). Zusaetzlich rein informative Metadaten (`PlaneRelations.
+  RegularizeSnapKind`/`RegularizeDeviationDeg`/`RegularizeFamilyLeaderUniqueID`), von keiner
+  bestehenden Maschinerie gelesen.
+
+### Undo-Atomaritaet (verifiziert, kein STOPP noetig)
+
+`UndoEntry` (`qPlaneRelations.h`) traegt bereits `std::vector<unsigned> createdEntityUids` /
+`supersededSourceUids` / `std::vector<DeletedSourceSnapshot> deletedSourceSnapshots` -- also
+Listen, keine Einzelwerte. `performCloseCorner()` fuellt genau diese Listen mit bis zu drei
+Facetten in EINEM `UndoEntry` und pusht ihn EINMAL (`pushUndoEntry()` am Ende der Funktion,
+`qPlaneRelations.cpp` -- s. Kommentarblock "R11c/B18: one combined undo entry for the whole
+Close Corner"). Der Regularize-Lauf folgt exakt demselben Muster: ein `UndoEntry` fuer alle
+angewendeten Ebenen dieses EINEN Klicks auf "Apply", ein `pushUndoEntry()`-Aufruf danach. Ctrl+Z
+macht damit den gesamten Lauf in einem Schritt rueckgaengig (jede superseded Quelle wird wieder
+sichtbar/entfernt aus dem "Superseded"-Zustand, jedes neu erzeugte regularisierte Facet wird
+entfernt, ueber `onUndoRequested()`s bestehende, unveraenderte Logik).
+
+### RMS-Spalte bewusst nicht umgesetzt (Begruendung statt STOPP, wie im Auftrag erlaubt)
+
+Reiter-2-Entities (`ccPlane`/`ccFacet`) tragen KEINE persistente Punkt-Index-Liste zurueck zur
+Quellwolke -- nur eine Randkontur (`PlanarSurface::boundary`) und, falls die Entity urspruenglich
+aus Reiter 1 stammt, `SeededPlane.RmsError` als EINZELNEN, bereits-vor-dem-Snap gültigen Skalar
+(kein Punktindex-Array, s. `SeededPlanePlugin.cpp:1966-1997`s Metadaten-Liste). Ohne
+Punktzuordnung laesst sich keine ECHTE Nach-Snap-RMS berechnen (nur eine geometrische
+Winkelaenderung). Ausgabe daher: Winkelaenderung je angewendeter Ebene (Pflicht laut Spec,
+umgesetzt als Status-/Konsolenzeile), RMS-Spalte im Report-Dialog entfaellt komplett (keine leere
+Spalte -- die Tabelle hat gar keine RMS-Spalte, da vor dem Apply naturgemaess noch keine
+Aenderung stattgefunden hat, die eine Verschlechterung zeigen koennte; die Verschlechterungs-
+Info gehoert laut Spec ohnehin NACH dem Apply, s. u.).
+
+### Neue Unit-Tests (`test_plane_regularizer.cpp`, CC-/Qt-frei, `qPlaneRelationsTests`)
+
+`Horizontal_WithinTolerance_SnapsToExactZ`, `Horizontal_OutsideTolerance_NoProposal`,
+`Vertical_WithinTolerance_TipsIntoHorizontalPlane`,
+`AzimuthFamily_Modulo90Grouping_And_D5Leader` (Familienbildung + D5-Fuehrerwahl + Fuehrer bleibt
+unveraendert, in einem Test), `CombinedTiltAndAzimuth_SnapsOntoFamilyGridExactlyVertical`
+(kombinierter Fall), `ExactlyAtTolerance_Boundary_IsIncluded` (Grenzwert), 
+`OutsideEveryTolerance_ProducesNoProposal`, `RotateBoundaryToNormal_KeepsCentroidInvariant`,
+`RotateBoundaryToNormal_AlreadyAligned_IsNoOp`, `ComputePolygonAreaAndCentroid_UnitSquare`.
+
+### Build-/Test-/Install-Nachweis (2026-07-19)
+
+Build gruen (`PlaneRegularizer.h/.cpp`, `RegularizeReportDialog.h/.cpp` neu; `PlaneRelationsDialog.
+h/.cpp`, `qPlaneRelations.h/.cpp`, `PluginConfig.cpp` geaendert; keine neuen Compiler-Warnings).
+`qPlaneRelationsTests` **92/92** (82 bestehend + 10 neu). `SeededPlanePluginTests`/
+`EvaluationEngineTests` unveraendert (S1 beruehrt weder Reiter 1 noch Reiter 3). `cmake --install`
+durchgefuehrt (keine laufende qCC-Instanz, `tasklist`-Check sauber), Stale-DLL-Check sauber (nur
+`qSemiAutoRecon.dll` im Plugin-Verzeichnis).
+
+### Manuelle Pruefung (S1)
+
+1. **Etagen-Szenario:** Ein Boden (leicht gekippt, < 1 Grad von waagrecht), zwei nahezu-parallele
+   Waende (< 1 Grad Azimut-Differenz zueinander, eine davon deutlich groesser) und eine nahezu-
+   orthogonale dritte Wand (~89.5-90.5 Grad zur ersten Wandfamilie) in Reiter 2 auswaehlen,
+   "Regularize planes..." klicken. Report zeigt alle vier Zeilen mit plausiblen
+   Winkelabweichungen. "Apply" (alle angehakt) -> Boden exakt waagrecht (Normale exakt (0,0,±1)),
+   die kleinere der beiden fast-parallelen Waende exakt parallel zur groesseren, die dritte Wand
+   exakt 90 Grad zur Wandfamilie, die groesste Wand selbst UNVERAENDERT (sie war Fuehrer).
+   Fehlschlag: irgendeine Ebene bleibt schief, oder die groesste Wand wird selbst gedreht.
+2. **Abwahl im Report:** Regularize erneut anstossen, im Report eine Zeile abwaehlen (Haken raus),
+   Apply -- diese eine Ebene bleibt exakt unveraendert (keine neue Entity, kein Supersede),
+   alle anderen angehakten Zeilen werden wie erwartet angewendet. Fehlschlag: abgewaehlte Zeile
+   wird trotzdem geaendert, oder gar keine Zeile wird angewendet.
+3. **Echte Schiefe ausserhalb Toleranz:** eine Ebene mit z. B. 15 Grad Abweichung von jeder
+   Referenzrichtung auswaehlen (allein oder gemeinsam mit anderen) -- sie erscheint GAR NICHT im
+   Report (weder als Zeile noch abgewaehlt). Bei rein dieser einen Ebene: Statuszeile "no plane
+   within ... deg -- nothing to do", kein Dialog erscheint. Fehlschlag: Ebene erscheint im Report,
+   oder wird stillschweigend doch geaendert.
+4. **Corners/Trims nach Apply konsistent:** vor dem Regularize-Lauf "Compute Relations" ausfuehren
+   (Kanten/Ecken sichtbar), dann Regularize+Apply auf betroffene Ebenen -- die Ecken/Kanten des
+   Etagen-Szenarios werden automatisch neu berechnet (kein manuelles "Update Corners" noetig),
+   erscheinen an den (jetzt exakten) neuen Positionen. Fehlschlag: Ecken/Kanten fehlen, verweisen
+   auf alte (jetzt superseded) Ebenen, oder sind falsch positioniert.
+5. **Ctrl+Z stellt ALLES wieder her:** nach einem mehrere-Ebenen-Apply (Schritt 1) einmal Ctrl+Z
+   druecken -- ALLE regularisierten Facetten verschwinden, ALLE Original-Ebenen sind wieder
+   sichtbar/aktiv, in genau EINEM Undo-Schritt (nicht mehrfach Ctrl+Z noetig). Fehlschlag: nur
+   eine Ebene wird zurueckgesetzt, oder mehrere Ctrl+Z-Schritte sind noetig.
+6. **Toleranz per Spinbox UND JSON:** "Snap tolerance [deg]" im Dialog auf einen sehr kleinen Wert
+   (z. B. 0.05) stellen -- vorher gemeldete Kandidaten verschwinden aus einem neuen Regularize-
+   Lauf, falls ihre Abweichung darueber liegt. Dialog schliessen, in der JSON-Konfigdatei
+   `defaults.trimRelations.snapToleranceDeg` auf einen anderen Wert setzen, Plugin neu oeffnen --
+   die Spinbox zeigt den neuen JSON-Wert. Fehlschlag: Spinbox-Aenderung wirkt sich nicht auf die
+   Analyse aus, oder der JSON-Wert wird beim Neuoeffnen nicht uebernommen.
+7. **B38-Check:** Reiter 2 frisch oeffnen (ohne Regularize zu klicken) -- kein neues Geister-
+   Widget links oben durch die neuen Controls (Button/Spinbox haengen von Anfang an im
+   bestehenden `QFormLayout`/Button-Reihen-Layout). Regularize-Report-Dialog oeffnen/schliessen
+   mehrfach -- Tabelle/Buttons immer korrekt sichtbar, kein leeres Dialogfenster.
+
+### Restpunkte
+
+- **S2-Referenz-Austausch:** `PlaneRegularizer::computeProposals()`s `referenceUpAxis`-Parameter
+  ist der einzige Ort, den ein kuenftiges Arbeits-KS (S2) anfassen muesste -- kein weiterer Umbau
+  in dieser Session vorbereitet, da S2 noch nicht spezifiziert ist.
+- Kein Punktzahl-Fallback fuer D5 exercierbar (s. o. "Entscheidungen") -- `RegularizerPlaneInfo::
+  area` akzeptiert ihn syntaktisch, aber kein heutiger Aufrufer liefert je einen reinen
+  Punktzahl-Wert (Reiter-2-Entities haben immer eine Randkontur).

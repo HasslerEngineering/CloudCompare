@@ -58,7 +58,10 @@ namespace
 			QStringLiteral("trimAllSurfaces"),
 			QStringLiteral("includeFacetOutlines"),
 			QStringLiteral("exportCsvCompanion"),
-			QStringLiteral("holeDiameterMm")
+			QStringLiteral("holeDiameterMm"),
+			// S1: "Snap tolerance [deg]" (PlaneRelationsDialog::snapToleranceDeg(), Roadmap S1 --
+			// the JSON mechanism itself was already introduced by S0, this only adds one more key).
+			QStringLiteral("snapToleranceDeg")
 		};
 		return keys;
 	}
@@ -135,6 +138,7 @@ void PluginConfig::writeTemplateFile(const QString& path)
 	trimRelations[QStringLiteral("includeFacetOutlines")] = true;
 	trimRelations[QStringLiteral("exportCsvCompanion")] = true;
 	trimRelations[QStringLiteral("holeDiameterMm")] = 100.0;
+	trimRelations[QStringLiteral("snapToleranceDeg")] = 1.0;
 
 	QJsonObject evaluation;
 	evaluation[QStringLiteral("maxDistance")] = 0.05;
