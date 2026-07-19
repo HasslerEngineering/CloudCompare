@@ -5,6 +5,7 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QCloseEvent>
+#include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QFontMetrics>
 #include <QFormLayout>
@@ -82,6 +83,14 @@ namespace
 		spin->setMaximumWidth(90);
 		return spin;
 	}
+
+	//! S2: the "Active frame:" combo's sentinel first entry -- "no working frame selected, export
+	//! in raw project coordinates" (today's unchanged default behaviour, see Roadmap S2 spec).
+	//! Isolated here (one place) since it is compared against/returned in several methods below.
+	QString noneFrameLabel()
+	{
+		return QObject::tr("(None -- project coordinates)");
+	}
 }
 
 PlaneRelationsDialog::PlaneRelationsDialog(QWidget* parent)
@@ -116,6 +125,9 @@ PlaneRelationsDialog::PlaneRelationsDialog(QWidget* parent)
 	, m_redoButton(new QPushButton(tr("Redo (Ctrl+Y)"), this))
 	, m_exportDxfButton(new QPushButton(tr("Export DXF..."), this))
 	, m_showRelationsButton(new QPushButton(tr("Show relations..."), this))
+	, m_workingFrameCombo(new QComboBox(this))
+	, m_defineFrameButton(new QPushButton(tr("Define frame... (Esc)"), this))
+	, m_deleteFrameButton(new QPushButton(tr("Delete frame"), this))
 	, m_relationsTableWindow(nullptr)
 	, m_table(new QTableWidget(this))
 	, m_statusLabel(new QLabel(this))
@@ -196,6 +208,20 @@ PlaneRelationsDialog::PlaneRelationsDialog(QWidget* parent)
 	exportLayout->addWidget(m_exportCsvCompanionCheck);
 	exportLayout->addWidget(m_exportDxfButton);
 
+	// S2: sixth group, below Export (Roadmap S2 UI spec) -- the active working frame affects
+	// every export path (DXF + both CSV companions), never the scene itself (export-only,
+	// non-destructive). B38 lesson: every widget goes straight into a layout right here.
+	m_workingFrameCombo->addItem(noneFrameLabel());
+	QGroupBox* workingFrameGroup = new QGroupBox(tr("Working frame"), this);
+	QVBoxLayout* workingFrameLayout = new QVBoxLayout(workingFrameGroup);
+	QFormLayout* workingFrameFormLayout = new QFormLayout();
+	workingFrameFormLayout->addRow(tr("Active frame:"), m_workingFrameCombo);
+	workingFrameLayout->addLayout(workingFrameFormLayout);
+	QHBoxLayout* workingFrameButtonLayout = new QHBoxLayout();
+	workingFrameButtonLayout->addWidget(m_defineFrameButton);
+	workingFrameButtonLayout->addWidget(m_deleteFrameButton);
+	workingFrameLayout->addLayout(workingFrameButtonLayout);
+
 	m_table->setColumnCount(ColumnCount);
 	m_table->setHorizontalHeaderLabels({ tr("A"), tr("B"), tr("Type"), tr("Angle [deg]"),
 	                                    tr("Distance"), tr("Edge Length"), tr("Orthogonal") });
@@ -224,6 +250,7 @@ PlaneRelationsDialog::PlaneRelationsDialog(QWidget* parent)
 	mainLayout->addWidget(historyGroup);
 	mainLayout->addWidget(automationGroup);
 	mainLayout->addWidget(exportGroup);
+	mainLayout->addWidget(workingFrameGroup);
 	mainLayout->addWidget(m_showRelationsButton);
 	mainLayout->addWidget(m_statusLabel);
 	// U1: this dialog's own size no longer follows the (now-removed) relations table -- fixes
@@ -243,6 +270,9 @@ PlaneRelationsDialog::PlaneRelationsDialog(QWidget* parent)
 	connect(m_redoButton, &QPushButton::clicked, this, &PlaneRelationsDialog::redoRequested);
 	connect(m_exportDxfButton, &QPushButton::clicked, this, &PlaneRelationsDialog::exportDxfRequested);
 	connect(m_showRelationsButton, &QPushButton::clicked, this, &PlaneRelationsDialog::onShowRelationsClicked);
+	connect(m_defineFrameButton, &QPushButton::clicked, this, &PlaneRelationsDialog::defineFrameButtonClicked);
+	connect(m_deleteFrameButton, &QPushButton::clicked, this, &PlaneRelationsDialog::deleteFrameRequested);
+	connect(m_workingFrameCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &PlaneRelationsDialog::onWorkingFrameComboChanged);
 
 	// R12a: Space (formerly toggling the now-removed Pick Pair mode, R9i/B8) is gone ersatzlos
 	// -- no rebind. With Pick & Trim and Close Corner as two equally-weighted modes, a single
@@ -331,6 +361,36 @@ bool PlaneRelationsDialog::exportCsvCompanion() const
 double PlaneRelationsDialog::snapToleranceDeg() const
 {
 	return m_snapToleranceSpin->value();
+}
+
+void PlaneRelationsDialog::setDefineFrameActive(bool active)
+{
+	m_defineFrameButton->setText(active ? tr("Cancel define frame (Esc)") : tr("Define frame... (Esc)"));
+	m_defineFrameButton->setStyleSheet(active ? QStringLiteral("background-color: #d9b3ff;") : QString());
+}
+
+void PlaneRelationsDialog::setWorkingFrameNames(const QStringList& names, const QString& activeName)
+{
+	const QSignalBlocker blocker(m_workingFrameCombo);
+	m_workingFrameCombo->clear();
+	m_workingFrameCombo->addItem(noneFrameLabel());
+	for (const QString& name : names)
+	{
+		m_workingFrameCombo->addItem(name);
+	}
+	const int activeIndex = activeName.isEmpty() ? 0 : m_workingFrameCombo->findText(activeName);
+	m_workingFrameCombo->setCurrentIndex(activeIndex >= 0 ? activeIndex : 0);
+}
+
+QString PlaneRelationsDialog::selectedWorkingFrameName() const
+{
+	const QString current = m_workingFrameCombo->currentText();
+	return current == noneFrameLabel() ? QString() : current;
+}
+
+void PlaneRelationsDialog::onWorkingFrameComboChanged()
+{
+	emit activeWorkingFrameChanged(selectedWorkingFrameName());
 }
 
 void PlaneRelationsDialog::applyConfigDefaults(const QVariantMap& values)

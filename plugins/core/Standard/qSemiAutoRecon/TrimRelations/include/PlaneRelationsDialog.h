@@ -4,12 +4,14 @@
 
 #include <QDialog>
 #include <QString>
+#include <QStringList>
 #include <QVariantMap>
 
 #include <vector>
 
 class QCheckBox;
 class QCloseEvent;
+class QComboBox;
 class QDoubleSpinBox;
 class QLabel;
 class QPushButton;
@@ -113,6 +115,21 @@ public:
 	//! decision on. Read on demand, like relationParams() -- never cached.
 	double snapToleranceDeg() const;
 
+	//! S2: same two-stage active/inactive text toggle as setPickTrimActive() et al., for the
+	//! "Define frame..." button.
+	void setDefineFrameActive(bool active);
+	//! S2: repopulates the "Active frame:" combo from scratch -- `names` is every working frame
+	//! currently found in the project (qPlaneRelations::refreshWorkingFrameCombo()), in DB-tree
+	//! child order; `activeName` (empty == none) is selected if present, else "(None -- project
+	//! coordinates)" is selected and qPlaneRelations is told so via the RETURN value (the caller
+	//! reads selectedWorkingFrameName() right back if it needs to know the effective selection).
+	//! Blocked via QSignalBlocker (same convention as setHidePointCloudsChecked() et al.) -- this
+	//! is qPlaneRelations pushing state, never a user action, so activeWorkingFrameChanged() must
+	//! not fire.
+	void setWorkingFrameNames(const QStringList& names, const QString& activeName);
+	//! S2: the combo's current selection, or an empty string for "(None -- project coordinates)".
+	QString selectedWorkingFrameName() const;
+
 signals:
 	void computeRequested();
 	//! R9h: "Update Corners" button clicked.
@@ -155,6 +172,17 @@ signals:
 	//! button-click-is-just-a-trigger convention as computeRequested() etc. -- the dialog owns
 	//! widget state, the plugin owns file I/O and DB-tree gathering).
 	void exportDxfRequested();
+	//! S2: "Define frame..." button clicked, regardless of current state -- qPlaneRelations
+	//! decides whether this starts the gesture, cancels the current pick, or exits the mode
+	//! (same two-stage-toggle convention as pickTrimButtonClicked() et al.).
+	void defineFrameButtonClicked();
+	//! S2: "Delete frame" button clicked -- deletes whichever frame is currently selected in the
+	//! combo (a no-op if "(None)" is selected, see qPlaneRelations::onDeleteFrameRequested()).
+	void deleteFrameRequested();
+	//! S2: the "Active frame:" combo's selection was changed BY THE USER (not by
+	//! setWorkingFrameNames(), which is blocked -- see that method's doc comment). Carries the
+	//! new selection's name (empty == "(None)") so qPlaneRelations doesn't need a second query.
+	void activeWorkingFrameChanged(const QString& name);
 
 protected:
 	//! R9: the dialog may be closed while the interactive mode is active -- make sure the
@@ -186,6 +214,10 @@ private slots:
 	//! U1: opens (creating once, lazily) the on-demand "Show relations..." window that now
 	//! hosts m_table -- replaces the former in-place collapsible-results mechanism (R12b).
 	void onShowRelationsClicked();
+	//! S2: the combo's currentIndexChanged -- re-emits activeWorkingFrameChanged() with the
+	//! resolved name (empty for "(None)"). Not connected while setWorkingFrameNames() repopulates
+	//! the combo (QSignalBlocker there).
+	void onWorkingFrameComboChanged();
 
 private:
 	//! B26: elides `m_fullStatusMessage` to m_statusLabel's CURRENT width and applies it (text +
@@ -226,6 +258,15 @@ private:
 	QPushButton* m_redoButton;
 	QPushButton* m_exportDxfButton;
 	QPushButton* m_showRelationsButton;
+	//! S2 (Working frame group): "Active frame:" combo -- index 0 is always
+	//! "(None -- project coordinates)" (not user-deletable, see m_deleteFrameButton), every
+	//! further entry one working frame found in the project (see setWorkingFrameNames()).
+	QComboBox* m_workingFrameCombo;
+	//! S2: "Define frame... (Esc)" -- starts the floor/wall(/origin) pick gesture.
+	QPushButton* m_defineFrameButton;
+	//! S2: "Delete frame" -- removes the combo's current selection from the project (no-op on
+	//! "(None)").
+	QPushButton* m_deleteFrameButton;
 	//! U1: on-demand, non-modal window (QDialog(this, Qt::Tool), T18 pattern) that hosts m_table
 	//! once opened -- lazily created on first click of m_showRelationsButton (nullptr until
 	//! then), kept alive (hidden, not deleted) afterwards for the rest of the session so its

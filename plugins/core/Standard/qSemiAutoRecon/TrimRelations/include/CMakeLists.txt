@@ -4,6 +4,7 @@ target_sources( ${PROJECT_NAME}
 		${CMAKE_CURRENT_LIST_DIR}/PlaneRegularizer.h
 		${CMAKE_CURRENT_LIST_DIR}/PlaneRelationsDialog.h
 		${CMAKE_CURRENT_LIST_DIR}/RegularizeReportDialog.h
+		${CMAKE_CURRENT_LIST_DIR}/DefineWorkingFrameDialog.h
 		${CMAKE_CURRENT_LIST_DIR}/WorkingFrame.h
 		${CMAKE_CURRENT_LIST_DIR}/qPlaneRelations.h
 		${CMAKE_CURRENT_LIST_DIR}/RelationEngine.h

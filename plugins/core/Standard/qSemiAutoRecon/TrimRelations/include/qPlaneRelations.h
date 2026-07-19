@@ -2,6 +2,7 @@
 
 #include "PlanarEntityAdapter.h"
 #include "RelationEngine.h"
+#include "WorkingFrame.h"
 
 #include <ccGLWindowInterface.h>
 #include <ccPickingListener.h>
@@ -138,6 +139,17 @@ protected slots:
 	//! DXF via DxfExporter and, if requested, the CSV companion via DxfCsvBuilder.
 	void onExportDxfRequested();
 
+	//! S2: "Define frame..." button -- same two-stage semantics as onPickTrimButtonClicked()
+	//! (start / cancel-current-pick / exit), see that method's doc comment.
+	void onDefineFrameButtonClicked();
+	//! S2: "Delete frame" button -- removes the combo's current selection from the project.
+	void onDeleteFrameRequested();
+	//! S2: the dialog's "Active frame:" combo selection changed (user action) -- persists the new
+	//! active-frame choice onto the Working Frames root's metadata (see
+	//! findOrCreateWorkingFramesRoot()) so it is read back correctly at export time and survives a
+	//! later dialog re-open/.bin reload.
+	void onActiveWorkingFrameChanged(const QString& name);
+
 private:
 	//! R10b/R11b (R12a: down to two since Pick Pair's removal): which interactive gesture is
 	//! active while m_interactiveModeActive is true (V13: single shared mode/anchor/overlay
@@ -158,7 +170,13 @@ private:
 		//! m_hasAnchor/m_anchorEntity (Pick & Trim's single anchor) nor m_cornerAnchors (Close
 		//! Corner's list); its own hover-ring preview is a separate overlay (m_holeRingPreview
 		//! etc.), not the shared rubber-band/anchor-marker pair those two other gestures use.
-		MarkHole
+		MarkHole,
+		//! S2 (Arbeitskoordinatensystem): "Define frame" -- two clicks (floor, then wall facet),
+		//! plus an optional third (origin on the floor) depending on the user's choice in
+		//! DefineWorkingFrameDialog (shown right after click 2). Uses its own small anchor list
+		//! (m_frameAnchors), not m_cornerAnchors (a different struct: this gesture also needs the
+		//! resolved PlanarSurface, not just the click point, see handleDefineFramePick()).
+		DefineFrame
 	};
 
 	//! R12c: every handlungsrelevante status message (aborts, no-ops, skips, overridden trims,
@@ -352,6 +370,81 @@ private:
 	//! already just polylines, not NURBS).
 	static std::vector<CCVector3d> buildCirclePolygon(const CCVector3d& center, const CCVector3d& normal,
 	                                                  double diameterMeters, int segmentCount = 32);
+
+	// --- S2 (Arbeitskoordinatensystem): "Define frame" (two- or three-click gesture) -----
+
+	//! S2: one clicked-and-resolved surface of an in-progress Define Frame gesture -- unlike
+	//! CornerAnchor (Close Corner), this also carries the resolved PlanarSurface (normal/d/
+	//! boundary), not just the click point, since finalizeWorkingFrame() needs the floor's
+	//! centroid/normal and the wall's normal, not merely a 3D point.
+	struct FrameAnchor
+	{
+		unsigned entityUid = 0;
+		QString entityName;
+		PlanarSurface surface;
+		//! Vertex-average centroid of `surface.boundary` (PlaneRegularizer::
+		//! computePolygonAreaAndCentroid()), computed once at pick time -- only the FLOOR anchor's
+		//! centroid is actually used (WorkingFrame::build()'s default origin), but computed
+		//! uniformly for both anchors for simplicity.
+		CCVector3d centroid;
+	};
+	//! S2: dispatched from onItemPicked() when m_gesture == DefineFrame. Click 1 resolves the
+	//! floor facet; click 2 resolves the wall facet and (if non-degenerate) immediately opens
+	//! DefineWorkingFrameDialog (modal) -- "Use floor centroid as origin" finalizes right there,
+	//! "Pick origin point" instead arms m_frameAwaitingOrigin and waits for click 3 (any click,
+	//! projected via RelationEngine::intersectRayWithPlane() onto the FLOOR's plane, same
+	//! ray/plane pattern as handleMarkHolePick()'s fallback -- R16-Muster).
+	void handleDefineFramePick(const ccPickingListener::PickedItem& pickedItem);
+	//! S2: builds the WorkingFrameBasis (WorkingFrame::build(), degenerate case already excluded
+	//! by the caller), creates the DB-tree entity (createWorkingFrameEntity()), makes it the
+	//! active frame, refreshes the dialog's combo, and ends the gesture (stopInteractiveMode() --
+	//! Define Frame is a one-shot gesture, unlike Mark Hole's stay-active convention; see
+	//! docs/session-handoff.md "S2 umgesetzt" for the documented reasoning).
+	void finalizeWorkingFrame(const QString& name, const CCVector3d& floorNormal, const CCVector3d& floorCentroid,
+	                          const QString& floorName, const CCVector3d& wallNormal, const QString& wallName,
+	                          const CCVector3d* customOrigin);
+	//! S2: creates the "Frame NN" entity under findOrCreateWorkingFramesRoot(), with the basis
+	//! (origin/xAxis/yAxis/zAxis) plus informational source-facet names as metadata (see this
+	//! .cpp's own doc comment for the exact key list, mirrored into session-handoff.md for the
+	//! X0-Schnittstellen-Dokument). Returns nullptr on failure (no root available).
+	ccHObject* createWorkingFrameEntity(const QString& name, const WorkingFrameBasis& basis,
+	                                    const QString& floorName, const QString& wallName);
+	//! S2: the "Working Frames" root, found by metadata (kCollectionTypeWorkingFramesRoot) among
+	//! m_app->dbRootObject()'s DIRECT children -- a single, project-wide singleton (unlike the
+	//! per-selection-scoped "Plane Relations"/"Holes" roots: a working frame must remain usable
+	//! for exporting ANY selection in the project, not just the one it was defined against, see
+	//! Roadmap S2 "benanntes Objekt im Projekt"). Read-only counterpart to
+	//! findOrCreateWorkingFramesRoot() -- returns nullptr instead of creating it.
+	ccHObject* findWorkingFramesRoot() const;
+	//! S2: same as findWorkingFramesRoot(), but creates (and attaches at the DB-tree top level)
+	//! the root on first use.
+	ccHObject* findOrCreateWorkingFramesRoot();
+	//! S2: rescans findWorkingFramesRoot() (a no-op if it doesn't exist yet -- combo shows only
+	//! "(None)") and pushes the resulting name list + the root's stored active-frame name onto
+	//! m_dialog via PlaneRelationsDialog::setWorkingFrameNames(). Called after every frame
+	//! create/delete and once from activateForEmbedding()/onComputeRequested() (cheap safety net
+	//! for a project that was loaded while this tab was already open, see session-handoff.md "S2
+	//! umgesetzt" for the documented limitation).
+	void refreshWorkingFrameCombo();
+	//! S2: resolves the CURRENTLY SELECTED combo entry (m_dialog->selectedWorkingFrameName()) to
+	//! a live WorkingFrameBasis, read fresh from the matching frame entity's metadata under
+	//! findWorkingFramesRoot() -- never cached (same "read live state at resolve time" philosophy
+	//! as the rest of this class). Returns false (outBasis/outName untouched) if "(None)" is
+	//! selected, no dialog exists, no Working Frames root exists, or the selected name is no
+	//! longer found among its children (e.g. deleted by another means) -- ALL of these fall back
+	//! to today's unchanged, byte-identical export behaviour (Roadmap S2 regression requirement).
+	bool resolveActiveWorkingFrame(WorkingFrameBasis& outBasis, QString& outName) const;
+
+	//! S2: anchors collected so far in an in-progress Define Frame gesture (0-2 entries: floor,
+	//! then wall).
+	std::vector<FrameAnchor> m_frameAnchors;
+	//! S2: true once the user chose "Pick origin point" in DefineWorkingFrameDialog -- the NEXT
+	//! click (any click, not restricted to a particular entity) resolves the origin via
+	//! ray/plane intersection against m_frameAnchors[0]'s floor plane, then finalizes.
+	bool m_frameAwaitingOrigin = false;
+	//! S2: the name chosen in DefineWorkingFrameDialog, held between click 2 (dialog shown) and
+	//! click 3 (origin resolved) when m_frameAwaitingOrigin is true.
+	QString m_pendingFrameName;
 
 	// --- R11a (B15): undo for interactive actions -----------------------------------------
 

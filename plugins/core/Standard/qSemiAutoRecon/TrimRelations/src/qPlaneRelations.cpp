@@ -3,6 +3,8 @@
 #include "../include/PlaneRegularizer.h"
 #include "../include/PlaneRelationsDialog.h"
 #include "../include/RegularizeReportDialog.h"
+#include "../include/DefineWorkingFrameDialog.h"
+#include "../include/WorkingFrame.h"
 #include "../include/DxfCsvBuilder.h"
 #include "../include/DxfExporter.h"
 #include "../include/DxfUnits.h"
@@ -145,6 +147,39 @@ namespace
 	const char* kMetaHoleNormalX = "PlaneRelations.HoleNormalX";
 	const char* kMetaHoleNormalY = "PlaneRelations.HoleNormalY";
 	const char* kMetaHoleNormalZ = "PlaneRelations.HoleNormalZ";
+
+	// S2 (Arbeitskoordinatensystem): the "Working Frames" root -- a SINGLE, project-wide
+	// singleton found among m_app->dbRootObject()'s direct children (unlike the Holes root, this
+	// is deliberately NOT nested under a selection-scoped "Plane Relations" results root -- see
+	// findWorkingFramesRoot()'s doc comment). Active-frame selection is stored as metadata on the
+	// root itself (by NAME, not UID -- ccObject::fromFile() reassigns UIDs on every .bin load,
+	// see AGENTS.md/session-handoff.md B28/V82 finding, so a UID-based "active" pointer would not
+	// survive a reload; a name-based lookup degrades gracefully to "(None)" if the user manually
+	// renames a frame entity in the DB tree instead of crashing/misresolving).
+	const char* kCollectionTypeWorkingFramesRoot = "WorkingFramesRoot";
+	const char* kWorkingFramesRootName = "Working Frames";
+	const char* kMetaActiveWorkingFrameName = "PlaneRelations.ActiveWorkingFrameName";
+	// Per-frame metadata (X0-Schnittstellen-Dokument reads these keys, see
+	// createWorkingFrameEntity()'s own doc comment and session-handoff.md's S2 entry for the full
+	// list). kMetaType == "WorkingFrame" for a frame entity (reuses the existing kMetaType
+	// key/namespace, distinct value from "Hole"/"InteractiveEdge"/etc.).
+	const char* kMetaFrameOriginX = "PlaneRelations.FrameOriginX";
+	const char* kMetaFrameOriginY = "PlaneRelations.FrameOriginY";
+	const char* kMetaFrameOriginZ = "PlaneRelations.FrameOriginZ";
+	const char* kMetaFrameXAxisX = "PlaneRelations.FrameXAxisX";
+	const char* kMetaFrameXAxisY = "PlaneRelations.FrameXAxisY";
+	const char* kMetaFrameXAxisZ = "PlaneRelations.FrameXAxisZ";
+	const char* kMetaFrameYAxisX = "PlaneRelations.FrameYAxisX";
+	const char* kMetaFrameYAxisY = "PlaneRelations.FrameYAxisY";
+	const char* kMetaFrameYAxisZ = "PlaneRelations.FrameYAxisZ";
+	const char* kMetaFrameZAxisX = "PlaneRelations.FrameZAxisX";
+	const char* kMetaFrameZAxisY = "PlaneRelations.FrameZAxisY";
+	const char* kMetaFrameZAxisZ = "PlaneRelations.FrameZAxisZ";
+	// Purely informational provenance (nothing reads these back) -- which facets the frame was
+	// defined from, for later inspection (Properties panel "Meta data", see AGENTS.md T15 fact).
+	const char* kMetaFrameSourceFloorName = "PlaneRelations.FrameSourceFloorName";
+	const char* kMetaFrameSourceWallName = "PlaneRelations.FrameSourceWallName";
+
 	const char* kB27TraceMarkerName = "qPlaneRelations_trace.ON";
 	const char* kB27TraceLogName = "qPlaneRelations_trace.log";
 	constexpr size_t kB27LoopGuardFloor = 1000000;
@@ -916,7 +951,16 @@ PlaneRelationsDialog* qPlaneRelations::activateForEmbedding()
 		connect(m_dialog, &PlaneRelationsDialog::undoRequested, this, &qPlaneRelations::onUndoRequested);
 		connect(m_dialog, &PlaneRelationsDialog::redoRequested, this, &qPlaneRelations::onRedoRequested);
 		connect(m_dialog, &PlaneRelationsDialog::exportDxfRequested, this, &qPlaneRelations::onExportDxfRequested);
+		connect(m_dialog, &PlaneRelationsDialog::defineFrameButtonClicked, this, &qPlaneRelations::onDefineFrameButtonClicked);
+		connect(m_dialog, &PlaneRelationsDialog::deleteFrameRequested, this, &qPlaneRelations::onDeleteFrameRequested);
+		connect(m_dialog, &PlaneRelationsDialog::activeWorkingFrameChanged, this, &qPlaneRelations::onActiveWorkingFrameChanged);
 	}
+
+	// S2: (re-)populate the "Active frame:" combo on every activation -- cheap DB-tree scan
+	// (findWorkingFramesRoot() only looks at m_app->dbRootObject()'s direct children), catches a
+	// project that was loaded (or a frame deleted by other means) since the last time this tab
+	// was open.
+	refreshWorkingFrameCombo();
 
 	configureB27Trace();
 	if (m_b27TraceEnabled)
@@ -969,6 +1013,9 @@ void qPlaneRelations::onComputeRequested()
 	{
 		return;
 	}
+	// S2: cheap safety net -- catches a project loaded while this tab was already open (see
+	// activateForEmbedding()'s own refresh, which only runs when the tab is (re-)activated).
+	refreshWorkingFrameCombo();
 	computeAndBuildResults(m_dialog->relationParams());
 }
 
@@ -3552,6 +3599,9 @@ void qPlaneRelations::startInteractiveMode(InteractiveGesture gesture)
 	m_hasAnchor = false;
 	m_anchorEntity = nullptr;
 	m_cornerAnchors.clear();
+	m_frameAnchors.clear();
+	m_frameAwaitingOrigin = false;
+	m_pendingFrameName.clear();
 	m_gesture = gesture;
 	m_interactiveModeActive = true;
 	updateUndoButtonState();
@@ -3571,6 +3621,10 @@ void qPlaneRelations::startInteractiveMode(InteractiveGesture gesture)
 		case InteractiveGesture::MarkHole:
 			m_dialog->setMarkHoleActive(true);
 			m_dialog->setStatusMessage(tr("Mark Hole: hover a facet, then click to place."));
+			break;
+		case InteractiveGesture::DefineFrame:
+			m_dialog->setDefineFrameActive(true);
+			m_dialog->setStatusMessage(tr("Define frame: click the floor facet."));
 			break;
 		}
 	}
@@ -3626,13 +3680,14 @@ void qPlaneRelations::stopInteractiveMode()
 
 	if (m_dialog)
 	{
-		// All three reset unconditionally -- only one could have been active, and this also
+		// All four reset unconditionally -- only one could have been active, and this also
 		// covers the "switch mode" callers (onPickTrimButtonClicked()/onCloseCornerButtonClicked()/
-		// onMarkHoleButtonClicked()) that call stopInteractiveMode() on the OTHER mode before
-		// starting their own.
+		// onMarkHoleButtonClicked()/onDefineFrameButtonClicked()) that call stopInteractiveMode()
+		// on the OTHER mode before starting their own.
 		m_dialog->setPickTrimActive(false);
 		m_dialog->setCloseCornerActive(false);
 		m_dialog->setMarkHoleActive(false);
+		m_dialog->setDefineFrameActive(false);
 		QString endedMessage;
 		switch (endedGesture)
 		{
@@ -3641,6 +3696,9 @@ void qPlaneRelations::stopInteractiveMode()
 			break;
 		case InteractiveGesture::MarkHole:
 			endedMessage = tr("Mark Hole mode ended.");
+			break;
+		case InteractiveGesture::DefineFrame:
+			endedMessage = tr("Define frame mode ended.");
 			break;
 		case InteractiveGesture::PickTrim:
 		default:
@@ -3862,6 +3920,21 @@ void qPlaneRelations::cancelCurrentGesture()
 		}
 	}
 	m_cornerAnchors.clear();
+	// S2: clears every surface highlighted so far by an in-progress Define Frame gesture (Pick &
+	// Trim/Pick Pair/Close Corner never populate m_frameAnchors, so this is a no-op for them).
+	for (const FrameAnchor& anchor : m_frameAnchors)
+	{
+		if (m_app && anchor.entityUid != 0)
+		{
+			if (ccHObject* entity = m_app->dbRootObject() ? m_app->dbRootObject()->find(anchor.entityUid) : nullptr)
+			{
+				clearPlanarHighlight(entity);
+			}
+		}
+	}
+	m_frameAnchors.clear();
+	m_frameAwaitingOrigin = false;
+	m_pendingFrameName.clear();
 	updateUndoButtonState();
 	showOverlay(false);
 	if (m_interactiveWindow)
@@ -4091,6 +4164,121 @@ void qPlaneRelations::onMarkHoleButtonClicked()
 	}
 }
 
+void qPlaneRelations::onDefineFrameButtonClicked()
+{
+	// S2: another gesture is active instead -- switch modes (same convention as
+	// onPickTrimButtonClicked()/onCloseCornerButtonClicked()/onMarkHoleButtonClicked()).
+	if (m_interactiveModeActive && m_gesture != InteractiveGesture::DefineFrame)
+	{
+		stopInteractiveMode();
+		startInteractiveMode(InteractiveGesture::DefineFrame);
+		return;
+	}
+
+	if (!m_interactiveModeActive)
+	{
+		startInteractiveMode(InteractiveGesture::DefineFrame);
+	}
+	else if (!m_frameAnchors.empty() || m_frameAwaitingOrigin)
+	{
+		cancelCurrentGesture();
+		if (m_dialog)
+		{
+			m_dialog->setStatusMessage(tr("Define frame: gesture cancelled -- click the floor facet to start again."));
+		}
+	}
+	else
+	{
+		stopInteractiveMode();
+	}
+}
+
+void qPlaneRelations::onDeleteFrameRequested()
+{
+	if (!m_app || !m_dialog)
+	{
+		return;
+	}
+
+	const QString selected = m_dialog->selectedWorkingFrameName();
+	if (selected.isEmpty())
+	{
+		const QString msg = tr("Delete frame: nothing selected (\"None\" is not a frame).");
+		m_dialog->setStatusMessage(msg);
+		return;
+	}
+
+	ccHObject* root = findWorkingFramesRoot();
+	ccHObject* frameEntity = nullptr;
+	if (root)
+	{
+		for (unsigned i = 0; i < root->getChildrenNumber(); ++i)
+		{
+			ccHObject* child = root->getChild(i);
+			if (child && child->getMetaData(kMetaType).toString() == QStringLiteral("WorkingFrame") && child->getName() == selected)
+			{
+				frameEntity = child;
+				break;
+			}
+		}
+	}
+
+	if (!frameEntity)
+	{
+		const QString msg = tr("Delete frame: '%1' not found (already deleted?).").arg(selected);
+		m_dialog->setStatusMessage(msg);
+		logToConsole(msg);
+		refreshWorkingFrameCombo();
+		return;
+	}
+
+	// S2 spec (Johannes, 2026-07-19): frame creation is NOT undo-worthy -- Delete is sufficient,
+	// no UndoEntry/RedoEntry involved (unlike every other entity this class creates).
+	purgeEntityFromTrackedState(frameEntity->getUniqueID(), frameEntity);
+	if (root->getMetaData(kMetaActiveWorkingFrameName).toString() == selected)
+	{
+		root->removeMetaData(kMetaActiveWorkingFrameName);
+	}
+	if (m_app)
+	{
+		m_app->removeFromDB(frameEntity, true);
+		m_app->redrawAll(false);
+	}
+
+	const QString msg = tr("Delete frame: '%1' removed.").arg(selected);
+	m_dialog->setStatusMessage(msg);
+	logToConsole(msg);
+	refreshWorkingFrameCombo();
+}
+
+void qPlaneRelations::onActiveWorkingFrameChanged(const QString& name)
+{
+	if (!m_dialog)
+	{
+		return;
+	}
+
+	// "(None)" -- no root needs to exist for this; if one does, clear its stored selection so a
+	// later reload doesn't resurrect a stale active frame.
+	if (name.isEmpty())
+	{
+		if (ccHObject* root = findWorkingFramesRoot())
+		{
+			root->removeMetaData(kMetaActiveWorkingFrameName);
+		}
+		m_dialog->setStatusMessage(tr("Active frame: none (project coordinates)."));
+		return;
+	}
+
+	ccHObject* root = findOrCreateWorkingFramesRoot();
+	if (!root)
+	{
+		return;
+	}
+	root->setMetaData(kMetaActiveWorkingFrameName, name);
+	m_dialog->setStatusMessage(tr("Active frame: '%1'.").arg(name));
+}
+
 void qPlaneRelations::onDialogClosingWhileActive()
 {
 	if (m_interactiveModeActive)
@@ -4182,6 +4370,13 @@ void qPlaneRelations::onItemPicked(const ccPickingListener::PickedItem& pickedIt
 	if (m_gesture == InteractiveGesture::MarkHole)
 	{
 		handleMarkHolePick(pickedItem);
+		return;
+	}
+	// S2: Define Frame -- own handler (floor/wall anchor list with resolved PlanarSurface, plus
+	// an optional third origin-picking stage), same "different enough" reasoning as Close Corner.
+	if (m_gesture == InteractiveGesture::DefineFrame)
+	{
+		handleDefineFramePick(pickedItem);
 		return;
 	}
 
@@ -4924,6 +5119,395 @@ void qPlaneRelations::handleMarkHolePick(const ccPickingListener::PickedItem& pi
 	logToConsole(msg);
 	// R16 spec: one click places a hole, the mode stays active for the next one (no automatic
 	// exit) -- consistent with Pick & Trim/Close Corner, which also stay active after resolving.
+}
+
+// --- S2 (Arbeitskoordinatensystem): "Define frame" (two- or three-click gesture) ---------
+
+void qPlaneRelations::handleDefineFramePick(const ccPickingListener::PickedItem& pickedItem)
+{
+	ccHObject* entity = pickedItem.entity;
+
+	// --- Stage 3: awaiting the origin click (any click, projected onto the floor plane) -------
+	if (m_frameAwaitingOrigin)
+	{
+		if (m_frameAnchors.size() < 2)
+		{
+			// Defensive -- m_frameAwaitingOrigin is only ever set once both anchors exist.
+			cancelCurrentGesture();
+			return;
+		}
+
+		const PlanarSurface floorSurface = m_frameAnchors[0].surface; // copy -- cancelCurrentGesture() below clears m_frameAnchors
+		CCVector3d originPoint;
+		bool haveOrigin = false;
+		if (m_interactiveWindow)
+		{
+			ccGLCameraParameters camera;
+			m_interactiveWindow->getGLCameraParameters(camera);
+			const QPointF cornerPos = m_interactiveWindow->toCornerGLCoordinates(pickedItem.clickPoint.x(), pickedItem.clickPoint.y());
+			CCVector3d rayNear;
+			CCVector3d rayFar;
+			if (camera.unproject(CCVector3d(cornerPos.x(), cornerPos.y(), 0.0), rayNear)
+			    && camera.unproject(CCVector3d(cornerPos.x(), cornerPos.y(), 1.0), rayFar))
+			{
+				// R16-Muster: ray/plane intersection against the FLOOR's plane -- the origin click
+				// need not land on the floor facet's own picked triangle, just cross its plane.
+				haveOrigin = RelationEngine::intersectRayWithPlane(rayNear, rayFar - rayNear, floorSurface.normal, floorSurface.d, originPoint);
+			}
+		}
+
+		if (!haveOrigin)
+		{
+			if (m_dialog)
+			{
+				m_dialog->setStatusMessage(tr("Define frame: click did not cross the floor plane -- try again."));
+			}
+			return;
+		}
+
+		const FrameAnchor floorAnchor = m_frameAnchors[0];
+		const FrameAnchor wallAnchor = m_frameAnchors[1];
+		const QString name = m_pendingFrameName;
+		cancelCurrentGesture();
+		finalizeWorkingFrame(name, floorAnchor.surface.normal, floorAnchor.centroid, floorAnchor.entityName,
+		                     wallAnchor.surface.normal, wallAnchor.entityName, &originPoint);
+		return;
+	}
+
+	// Same facet-ancestor promotion as the other gestures (R10d/V19).
+	if (entity && !(entity->isKindOf(CC_TYPES::PLANE) || entity->isA(CC_TYPES::FACET)))
+	{
+		if (ccHObject* facetAncestor = resolveFacetAncestor(entity))
+		{
+			entity = facetAncestor;
+		}
+	}
+	const bool validPlanar = entity && (entity->isKindOf(CC_TYPES::PLANE) || entity->isA(CC_TYPES::FACET));
+	const bool hitPointCloud = entity && entity->isKindOf(CC_TYPES::POINT_CLOUD);
+	const QString stageLabel = m_frameAnchors.empty() ? tr("Define frame") : tr("Define frame (wall)");
+
+	if (!validPlanar)
+	{
+		if (m_dialog)
+		{
+			m_dialog->setStatusMessage(hitPointCloud
+			    ? tr("%1: hit a point cloud -- pick a planar surface, or hide point clouds.").arg(stageLabel)
+			    : tr("%1: click missed a plane -- try again.").arg(stageLabel));
+		}
+		return;
+	}
+
+	if (!m_frameAnchors.empty() && entity->getUniqueID() == m_frameAnchors[0].entityUid)
+	{
+		if (m_dialog)
+		{
+			m_dialog->setStatusMessage(tr("Define frame: '%1' already picked as the floor -- click a different (wall) surface.").arg(entity->getName()));
+		}
+		return;
+	}
+
+	PlanarSurface surface;
+	if (!PlanarEntityAdapter::fromEntity(entity, surface))
+	{
+		if (m_dialog)
+		{
+			m_dialog->setStatusMessage(tr("%1: could not read a plane from '%2' -- try a different surface.").arg(stageLabel, entity->getName()));
+		}
+		return;
+	}
+
+	double area = 0.0;
+	CCVector3d centroid;
+	PlaneRegularizer::computePolygonAreaAndCentroid(surface.boundary, area, centroid);
+
+	FrameAnchor anchor;
+	anchor.entityUid = entity->getUniqueID();
+	anchor.entityName = entity->getName();
+	anchor.surface = surface;
+	anchor.centroid = centroid;
+
+	if (m_frameAnchors.empty())
+	{
+		setPlanarHighlight(entity, ccColor::Rgb(255, 200, 0)); // Farbe A, same as Pick & Trim's anchor
+		m_frameAnchors.push_back(anchor);
+		if (m_dialog)
+		{
+			m_dialog->setStatusMessage(tr("Define frame: floor '%1' picked -- click the wall facet.").arg(entity->getName()));
+		}
+		return;
+	}
+
+	// Second click (wall): degeneracy-check first (ignoring origin) -- a parallel wall must not
+	// even open the naming dialog (Roadmap S2 spec: "Fehlermeldung in Statuszeile, KS wird nicht
+	// angelegt"). The floor anchor is kept -- only the wall pick itself is rejected, so the user
+	// can simply click a different wall without restarting the whole gesture.
+	const FrameAnchor& floorAnchor = m_frameAnchors[0];
+	const WorkingFrameBuildResult probe = WorkingFrame::build(floorAnchor.surface.normal, floorAnchor.centroid, surface.normal);
+	if (probe.status != WorkingFrameBuildStatus::Success)
+	{
+		const QString msg = tr("Define frame: '%1' is parallel to the floor -- pick a different wall.").arg(entity->getName());
+		if (m_dialog)
+		{
+			m_dialog->setStatusMessage(msg);
+		}
+		logToConsole(msg);
+		return;
+	}
+
+	setPlanarHighlight(entity, ccColor::Rgb(0, 200, 255)); // Farbe B, same as Pick & Trim's cutter
+	m_frameAnchors.push_back(anchor);
+
+	// Default name: "Frame N" -- N is however many WorkingFrame entities already exist (same
+	// running-counter convention as nextHoleNumber(), no re-numbering on delete).
+	int nextNumber = 1;
+	if (ccHObject* root = findWorkingFramesRoot())
+	{
+		nextNumber = static_cast<int>(root->getChildrenNumber()) + 1;
+	}
+	const QString defaultName = tr("Frame %1").arg(nextNumber);
+
+	DefineWorkingFrameDialog nameDialog(defaultName, m_dialog);
+	if (nameDialog.exec() != QDialog::Accepted)
+	{
+		cancelCurrentGesture();
+		if (m_dialog)
+		{
+			m_dialog->setStatusMessage(tr("Define frame: cancelled -- click the floor facet to start again."));
+		}
+		return;
+	}
+
+	const QString name = nameDialog.frameName();
+	if (nameDialog.useFloorCentroidOrigin())
+	{
+		const FrameAnchor floorAnchorCopy = m_frameAnchors[0];
+		const FrameAnchor wallAnchorCopy = m_frameAnchors[1];
+		cancelCurrentGesture();
+		finalizeWorkingFrame(name, floorAnchorCopy.surface.normal, floorAnchorCopy.centroid, floorAnchorCopy.entityName,
+		                     wallAnchorCopy.surface.normal, wallAnchorCopy.entityName, nullptr);
+		return;
+	}
+
+	// "Pick origin point" -- stay in the gesture, wait for the third click (Stage 3, above).
+	m_pendingFrameName = name;
+	m_frameAwaitingOrigin = true;
+	if (m_dialog)
+	{
+		m_dialog->setStatusMessage(tr("Define frame: click a point on the floor to set the origin."));
+	}
+}
+
+void qPlaneRelations::finalizeWorkingFrame(const QString& name, const CCVector3d& floorNormal, const CCVector3d& floorCentroid,
+                                           const QString& floorName, const CCVector3d& wallNormal, const QString& wallName,
+                                           const CCVector3d* customOrigin)
+{
+	const WorkingFrameBuildResult result = WorkingFrame::build(floorNormal, floorCentroid, wallNormal, customOrigin);
+	if (result.status != WorkingFrameBuildStatus::Success)
+	{
+		// Can only happen here if the origin click somehow raced a scene change between the
+		// Stage-2 probe and this call -- defensive, not expected in practice.
+		const QString msg = tr("Define frame: wall is parallel to the floor -- no frame created.");
+		if (m_dialog)
+		{
+			m_dialog->setStatusMessage(msg);
+		}
+		logToConsole(msg);
+		stopInteractiveMode();
+		return;
+	}
+
+	ccHObject* frameEntity = createWorkingFrameEntity(name, result.basis, floorName, wallName);
+	if (!frameEntity)
+	{
+		const QString msg = tr("Define frame: failed to create the frame entity.");
+		if (m_dialog)
+		{
+			m_dialog->setStatusMessage(msg);
+		}
+		logToConsole(msg);
+		stopInteractiveMode();
+		return;
+	}
+
+	// The just-defined frame becomes active immediately (least astonishment).
+	if (ccHObject* root = findWorkingFramesRoot())
+	{
+		root->setMetaData(kMetaActiveWorkingFrameName, name);
+	}
+	refreshWorkingFrameCombo();
+
+	const QString msg = tr("Define frame: '%1' created (floor '%2', wall '%3') and set active.").arg(name, floorName, wallName);
+	if (m_dialog)
+	{
+		m_dialog->setStatusMessage(msg);
+	}
+	logToConsole(msg);
+
+	if (m_app)
+	{
+		m_app->redrawAll(false);
+	}
+	// S2: Define Frame is a one-shot gesture -- unlike Mark Hole, it exits automatically once a
+	// frame has been created (see docs/session-handoff.md "S2 umgesetzt" for the documented
+	// reasoning: defining several frames back-to-back is not a common workflow, and auto-exit
+	// avoids "click 1 again" ambiguity right after a successful definition).
+	stopInteractiveMode();
+}
+
+ccHObject* qPlaneRelations::createWorkingFrameEntity(const QString& name, const WorkingFrameBasis& basis,
+                                                      const QString& floorName, const QString& wallName)
+{
+	ccHObject* root = findOrCreateWorkingFramesRoot();
+	if (!root)
+	{
+		return nullptr;
+	}
+
+	ccHObject* frameEntity = makeResultsGroup(name);
+	QVariantMap metadata;
+	metadata[kMetaSchemaVersion] = kPlaneRelationsMetadataSchemaVersion;
+	metadata[kMetaType] = QStringLiteral("WorkingFrame");
+	metadata[kMetaFrameOriginX] = basis.origin.x;
+	metadata[kMetaFrameOriginY] = basis.origin.y;
+	metadata[kMetaFrameOriginZ] = basis.origin.z;
+	metadata[kMetaFrameXAxisX] = basis.xAxis.x;
+	metadata[kMetaFrameXAxisY] = basis.xAxis.y;
+	metadata[kMetaFrameXAxisZ] = basis.xAxis.z;
+	metadata[kMetaFrameYAxisX] = basis.yAxis.x;
+	metadata[kMetaFrameYAxisY] = basis.yAxis.y;
+	metadata[kMetaFrameYAxisZ] = basis.yAxis.z;
+	metadata[kMetaFrameZAxisX] = basis.zAxis.x;
+	metadata[kMetaFrameZAxisY] = basis.zAxis.y;
+	metadata[kMetaFrameZAxisZ] = basis.zAxis.z;
+	metadata[kMetaFrameSourceFloorName] = floorName;
+	metadata[kMetaFrameSourceWallName] = wallName;
+	frameEntity->setMetaData(metadata, true);
+
+	// R17 convention: collapsed insertion (autoExpand=false) -- purely informational metadata
+	// carrier, nothing under it the user needs to see pre-expanded.
+	attachResultsRoot(frameEntity, root, false);
+	return frameEntity;
+}
+
+ccHObject* qPlaneRelations::findWorkingFramesRoot() const
+{
+	if (!m_app || !m_app->dbRootObject())
+	{
+		return nullptr;
+	}
+
+	ccHObject* dbRoot = m_app->dbRootObject();
+	for (unsigned i = 0; i < dbRoot->getChildrenNumber(); ++i)
+	{
+		ccHObject* child = dbRoot->getChild(i);
+		if (child && child->getMetaData(kMetaCollectionType).toString() == QString(kCollectionTypeWorkingFramesRoot))
+		{
+			return child;
+		}
+	}
+	return nullptr;
+}
+
+ccHObject* qPlaneRelations::findOrCreateWorkingFramesRoot()
+{
+	if (ccHObject* existing = findWorkingFramesRoot())
+	{
+		return existing;
+	}
+	if (!m_app || !m_app->dbRootObject())
+	{
+		return nullptr;
+	}
+
+	ccHObject* root = makeResultsGroup(kWorkingFramesRootName);
+	QVariantMap metadata;
+	metadata[kMetaSchemaVersion] = kPlaneRelationsMetadataSchemaVersion;
+	metadata[kMetaCollectionType] = QString(kCollectionTypeWorkingFramesRoot);
+	root->setMetaData(metadata, true);
+	// S2: a project-wide singleton -- attached directly at the DB-tree top level (parent ==
+	// m_app->dbRootObject(), see attachResultsRoot()'s own doc comment for why that's a plain
+	// top-level entity rather than a child of it), NOT nested under any selection-scoped results
+	// root.
+	attachResultsRoot(root, m_app->dbRootObject());
+	return root;
+}
+
+void qPlaneRelations::refreshWorkingFrameCombo()
+{
+	if (!m_dialog)
+	{
+		return;
+	}
+
+	QStringList names;
+	QString activeName;
+	if (ccHObject* root = findWorkingFramesRoot())
+	{
+		for (unsigned i = 0; i < root->getChildrenNumber(); ++i)
+		{
+			ccHObject* child = root->getChild(i);
+			if (child && child->getMetaData(kMetaType).toString() == QStringLiteral("WorkingFrame"))
+			{
+				names.push_back(child->getName());
+			}
+		}
+		activeName = root->getMetaData(kMetaActiveWorkingFrameName).toString();
+		// Robust to the stored active name no longer matching any current child (deleted by other
+		// means, stale metadata, or a project loaded from an older schema) -- falls back to
+		// "(None)" rather than showing a selection that doesn't resolve to anything.
+		if (!activeName.isEmpty() && !names.contains(activeName))
+		{
+			activeName.clear();
+		}
+	}
+	m_dialog->setWorkingFrameNames(names, activeName);
+}
+
+bool qPlaneRelations::resolveActiveWorkingFrame(WorkingFrameBasis& outBasis, QString& outName) const
+{
+	if (!m_dialog)
+	{
+		return false;
+	}
+	const QString selected = m_dialog->selectedWorkingFrameName();
+	if (selected.isEmpty())
+	{
+		return false; // "(None)" -- today's unchanged, byte-identical export behaviour.
+	}
+
+	ccHObject* root = findWorkingFramesRoot();
+	if (!root)
+	{
+		return false;
+	}
+
+	for (unsigned i = 0; i < root->getChildrenNumber(); ++i)
+	{
+		ccHObject* child = root->getChild(i);
+		if (!child || child->getMetaData(kMetaType).toString() != QStringLiteral("WorkingFrame") || child->getName() != selected)
+		{
+			continue;
+		}
+
+		WorkingFrameBasis basis;
+		basis.origin = CCVector3d(child->getMetaData(kMetaFrameOriginX).toDouble(),
+		                          child->getMetaData(kMetaFrameOriginY).toDouble(),
+		                          child->getMetaData(kMetaFrameOriginZ).toDouble());
+		basis.xAxis = CCVector3d(child->getMetaData(kMetaFrameXAxisX).toDouble(),
+		                        child->getMetaData(kMetaFrameXAxisY).toDouble(),
+		                        child->getMetaData(kMetaFrameXAxisZ).toDouble());
+		basis.yAxis = CCVector3d(child->getMetaData(kMetaFrameYAxisX).toDouble(),
+		                        child->getMetaData(kMetaFrameYAxisY).toDouble(),
+		                        child->getMetaData(kMetaFrameYAxisZ).toDouble());
+		basis.zAxis = CCVector3d(child->getMetaData(kMetaFrameZAxisX).toDouble(),
+		                        child->getMetaData(kMetaFrameZAxisY).toDouble(),
+		                        child->getMetaData(kMetaFrameZAxisZ).toDouble());
+		outBasis = basis;
+		outName = selected;
+		return true;
+	}
+
+	return false; // selected name no longer found among the root's children -- fall back to "(None)".
 }
 
 void qPlaneRelations::performCloseCorner(unsigned firstUid, const CCVector3& firstPoint3D,
