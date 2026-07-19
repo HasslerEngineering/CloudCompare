@@ -191,6 +191,10 @@ PlaneRelationsDialog::PlaneRelationsDialog(QWidget* parent)
 	m_table->horizontalHeader()->setStretchLastSection(true);
 	m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
 	m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
+	// B38 (U1-Nachbefund): child of `this` without a layout slot until ensureRelationsTableWindow()
+	// reparents it -- Qt paints unmanaged children at (0,0) ("ghost" widget in the tab's top-left
+	// corner). Explicitly hidden here; shown again right after the reparenting.
+	m_table->hide();
 
 	// B26: the status label must NEVER drive the dialog's width -- standard Qt pattern for a
 	// label that should shrink with its layout instead of demanding room for its longest-ever
@@ -343,6 +347,9 @@ void PlaneRelationsDialog::ensureRelationsTableWindow()
 	// and its content-setting API (setRelationRows()) are completely unaffected.
 	auto* windowLayout = new QVBoxLayout(m_relationsTableWindow);
 	windowLayout->addWidget(m_table);
+	// B38: undo the constructor's anti-ghost hide() -- an explicitly hidden widget stays hidden
+	// across reparenting even once its new parent window shows.
+	m_table->show();
 
 	// Resizable and remembers its size for the session (P14 point 1) -- same "kept alive for
 	// the instance's lifetime" reasoning as SeededPlaneDialog's demand window.

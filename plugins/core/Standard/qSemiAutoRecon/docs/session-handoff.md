@@ -3658,3 +3658,47 @@ neu starten (s. `BUILD-MERKBLATT.md` im Repo-Root).
    Capture auf oder bleibt nach Capture-Ende stehen.
 6. **Regressionsschutz:** Marker-Endfaerbung nach Fit (B34b, inkl. Schwellen-Spinboxen), Uniform-/
    Group-Modus (T27/T28) und Dwell-Text im Dialog unveraendert.
+
+## B38 umgesetzt (2026-07-19): "Geister"-Widgets links oben in allen drei Reitern -- U1-Nachbefund
+
+**Befund (Johannes, 2026-07-19):** Undefinierte "Geister"-UI-Komponenten links oben in den ersten
+zwei Reitern, ggf. auch im dritten.
+
+**Ursache (in allen drei Reiter-Dialogen dasselbe U1-Muster):** Die in die Bedarfsfenster
+ausgelagerten Widgets werden im Konstruktor mit dem Reiter-Dialog als Parent erzeugt
+(Member-Initializer-Liste), aber bewusst NICHT ins Reiter-Layout eingehaengt -- erst der erste Klick
+auf "Show ... table..." reparentet sie via `ensure...Window()` ins Bedarfsfenster. Bis dahin sind sie
+layoutlose, sichtbare Kinder des Reiter-Dialogs, und Qt malt layoutlose Kinder an Position (0,0):
+exakt die "Geister" links oben. Nach dem ersten Oeffnen des jeweiligen Bedarfsfensters verschwinden
+sie (reparentet) -- darum wirkten sie fluechtig/undefiniert. Betroffen:
+
+- Reiter 1 (`SeededPlaneDialog`): `m_seedTable` (7 Spalten, minHeight 180 -- der auffaelligste
+  Geist), `m_removeSeedButton`, `m_assignGroupButton`.
+- Reiter 2 (`PlaneRelationsDialog`): `m_table` (Relations-Tabelle).
+- Reiter 3 (`EvaluationDialog`): `m_table` (Metrics-Tabelle) -- der "ggf. auch im dritten
+  Reiter"-Verdacht trifft zu.
+
+**Fix (symmetrisch in allen drei Dialogen):** `hide()` direkt nach der Konstruktion/Konfiguration im
+Ctor (`SeededPlaneDialog.cpp`, `PlaneRelationsDialog.cpp`, `EvaluationDialog.cpp`) + `show()` direkt
+nach dem `addWidget()` ins Bedarfsfenster-Layout in `ensureSeedTableWindow()` /
+`ensureRelationsTableWindow()` / `ensureMetricsTableWindow()`. Das explizite `show()` ist noetig,
+weil ein explizit verstecktes Widget (WA_WState_ExplicitShowHide) auch nach dem Reparenting
+versteckt BLIEBE, wenn sein neues Eltern-Fenster angezeigt wird -- `show()` auf dem noch
+unsichtbaren Bedarfsfenster-Kind re-armiert nur das "sichtbar mit Parent"-Verhalten.
+
+**Build/Test/Install (2026-07-19):** Build gruen. `SeededPlanePluginTests` 26/26,
+`qPlaneRelationsTests` 82/82, `EvaluationEngineTests` 15/15 (unveraendert, reines UI-Verhalten).
+`cmake --install` durchgefuehrt (keine laufende qCC-Instanz), Stale-DLL-Check sauber (nur
+`qSemiAutoRecon.dll`) -- **deckt auch den zuvor ausstehenden B34d-Install mit ab.**
+
+### Manuelle Pruefung (B38)
+
+1. **Kein Geist mehr beim ersten Oeffnen:** Plugin frisch oeffnen, alle drei Reiter durchklicken,
+   OHNE eines der Tabellen-Bedarfsfenster zu oeffnen -- links oben ist in keinem Reiter mehr ein
+   fremdes Tabellen-/Button-Fragment sichtbar. Fehlschlag: irgendein Widget-Fragment links oben.
+2. **Bedarfsfenster funktionieren weiterhin:** in jedem Reiter "Show seed table..." / "Show
+   relations table..." / "Show metrics..." klicken -- das jeweilige Fenster oeffnet MIT sichtbarer
+   Tabelle (Reiter 1 zusaetzlich mit "Remove Seed"/"Assign group..."-Buttons). Fehlschlag: leeres
+   Bedarfsfenster (das waere ein fehlendes Re-Show nach dem Reparenting).
+3. **Zyklus:** Bedarfsfenster schliessen, erneut oeffnen, Reiter wechseln -- Inhalt bleibt sichtbar,
+   kein neuer Geist im Reiter.

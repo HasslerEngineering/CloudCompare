@@ -129,6 +129,14 @@ SeededPlaneDialog::SeededPlaneDialog(QWidget* parent)
 	m_assignGroupButton->setToolTip(tr("Assign the selected seed(s) to an existing or new group. "
 		"Triggers a refit of the affected plane(s)."));
 
+	// B38 (U1-Nachbefund): until ensureSeedTableWindow() reparents them into the on-demand
+	// window, these three widgets are children of THIS dialog without any layout slot -- Qt
+	// paints unmanaged children at (0,0), which showed up as "ghost" widgets in the tab's
+	// top-left corner. Explicitly hidden here; shown again right after the reparenting.
+	m_seedTable->hide();
+	m_removeSeedButton->hide();
+	m_assignGroupButton->hide();
+
 	m_seedRadiusSpinBox->setDecimals(4);
 	m_seedRadiusSpinBox->setRange(0.0001, 1.0e9);
 	m_seedRadiusSpinBox->setValue(0.1);
@@ -782,6 +790,12 @@ void SeededPlaneDialog::ensureSeedTableWindow()
 	buttonLayout->addWidget(m_assignGroupButton);
 	buttonLayout->addStretch(1);
 	windowLayout->addLayout(buttonLayout);
+
+	// B38: undo the constructor's anti-ghost hide() -- an explicitly hidden widget stays hidden
+	// across reparenting even once its new parent window shows, so re-arm show-with-parent here.
+	m_seedTable->show();
+	m_removeSeedButton->show();
+	m_assignGroupButton->show();
 
 	// Resizable and remembers its size for the session (P14 point 1): no fixed-size constraint
 	// here, and since m_seedTableWindow is created once and kept alive (hidden, not deleted)

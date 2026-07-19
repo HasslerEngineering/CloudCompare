@@ -90,6 +90,10 @@ EvaluationDialog::EvaluationDialog(QWidget* parent)
 	m_table->horizontalHeader()->setStretchLastSection(true);
 	m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
 	m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
+	// B38 (U1-Nachbefund): child of `this` without a layout slot until ensureMetricsTableWindow()
+	// reparents it -- Qt paints unmanaged children at (0,0) ("ghost" widget in the tab's top-left
+	// corner). Explicitly hidden here; shown again right after the reparenting.
+	m_table->hide();
 
 	// Same "never let the status label drive the dialog's width" convention as
 	// PlaneRelationsDialog (B26).
@@ -228,6 +232,9 @@ void EvaluationDialog::ensureMetricsTableWindow()
 	// (setTableRows()/refreshWarnHighlighting()) is completely unaffected.
 	auto* windowLayout = new QVBoxLayout(m_metricsTableWindow);
 	windowLayout->addWidget(m_table);
+	// B38: undo the constructor's anti-ghost hide() -- an explicitly hidden widget stays hidden
+	// across reparenting even once its new parent window shows.
+	m_table->show();
 
 	// Resizable and remembers its size for the session (P14 point 1) -- same "kept alive for
 	// the instance's lifetime" reasoning as the other two tabs' demand windows.
