@@ -61,6 +61,14 @@ ausstehend (Pruefliste dort).
   widerlegt (Kandidatenmenge war bereits live, Sichtbarkeit war bereits korrekt gesetzt).
   Fix: Ray-Ebenen-Schnitt-Fallback (dasselbe Muster wie die Ring-Vorschau) im Klick-Pfad
   + unterscheidbare Statuszeilen-Meldungen + traceB27-Diagnose. -> Prompt P16.
+- **B34c (behoben, s. Abschnitt "B34c umgesetzt" weiter unten, 2026-07-19):** Anforderungs-
+  Missverstaendnis in B34/B34a/B34b aufgedeckt -- alle drei faerbten die MARKER-Kugel nach dem
+  Fit statt der VORSCHAU-Kugel am Mauszeiger vor dem Platzieren. Teil 1: Dwell-Pfad faerbt jetzt
+  `m_seedRadiusPreview` live nach lokalem RMS (gleiche B34b-Schwellen), Reset auf Neutral-Gelb bei
+  Bewegung/Timer-Stopp/ungueltiger Analyse/Preview-Hide. Teil 2: B34/B34a-Live-Refit-Faerbung
+  (`RegionGrower::RefitObserver`, `flushRefitRepaint()`) vollstaendig zurueckgebaut -- kein
+  `processEvents()` mehr in `SeededPlanePlugin`, entschaerft B37-Hypothese H-A (P19). B37 selbst
+  bleibt offen (H-B/H-C ungeprueft).
 - **S1-Anforderung (Nutzerentscheidung 2026-07-13, in Roadmap S1 eingetragen):**
   Snap-Winkeltoleranz als EIN +/--Toleranzwert (z. B. +/-1 Grad), Ober-/Untergrenzen
   daraus berechnet; aenderbar zur Laufzeit UND ueber eine JSON-Datei "wie andere
@@ -3447,3 +3455,135 @@ unten. Alle drei bestehenden Suiten bleiben unveraendert gruen (s. Nachweis).
    first"), kein Absturz, keine unerwartete Neufaerbung irgendeiner Wolke. Fehlschlag: Fehler oder
    unerwartetes Verhalten bei leerer Selektion (reine Regressionspruefung, P09-Verhalten
    unveraendert).
+
+## B34c umgesetzt (2026-07-19): RMS-Farbfeedback an der VORSCHAU-Kugel statt der Marker-Kugel + Rueckbau Live-Refit-Faerbung
+
+### Anforderungs-Missverstaendnis (Wurzelursache aller drei Vorlaeufer B34/B34a/B34b)
+
+Johannes wollte von Anfang an: die Vorschau-Kugel am Mauszeiger (vor dem Platzieren eines Seeds,
+`m_seedRadiusPreview`) soll sich waehrend des Hover-Dwells nach dem lokalen RMS faerben, damit der
+RMS-Wert beim Platzieren direkt am Cursor ablesbar ist, ohne den Dialogtext zu pruefen. Alle drei
+Vorlaeufer-Tasks (B34, B34a, B34b) haben stattdessen ausschliesslich die MARKER-Kugel ("Seed RMS
+Color", entsteht erst NACH dem Fit an der Ankerposition) gefaerbt bzw. deren Faerbe-Timing/-Basis
+korrigiert -- an der eigentlichen Anforderung vorbei. Nach dem Platzieren eines Seeds ist die
+Live-Faerbung WAEHREND des Fits dem Nutzer egal; die einmalige Endfaerbung nach dem Fit reicht dafuer
+vollstaendig (B34/B34a/B34b bleiben als Doku unveraendert -- ihr technischer Inhalt, insbesondere die
+absolute-RMS-Mapping-Basis aus B34b, wird von B34c weiterverwendet, nur der Live-Zwischenfaerbe-
+Mechanismus selbst wird in Teil 2 zurueckgebaut).
+
+### Teil 1: Feature -- Farbe an der Vorschau-Kugel im Dwell-Pfad (Commit `7239682b`)
+
+`performDwellAnalysis()` (`SeededPlanes/src/SeededPlanePlugin.cpp`) faerbt bei jedem gueltigen
+Dwell-Fit jetzt zusaetzlich `m_seedRadiusPreview` mit `rmsFeedbackColor(plane.rmsError,
+m_dialog->rmsColorGreenThresholdMeters(), m_dialog->rmsColorRedThresholdMeters())` (dieselbe
+B34b-Mapping-Basis/-Schwellen wie die Marker-Endfaerbung) und stoesst per
+`m_captureWindow->redraw(true, false)` denselben only2D-Redraw an, den der bestehende
+Vorschau-Pfad (`updateSeedPreview()`) bereits fuer Positions-/Sichtbarkeitsaenderungen verwendet --
+dieser only2D-Redraw reicht aus, weil `addToOwnDB()`-Entities laut AGENTS.md (Hover-Vorschau-Fakten)
+unabhaengig vom 3D-Layer-Cache jeden Frame gezeichnet werden; kein Ausweichen auf `redraw(false, ...)`
+noetig.
+
+Neuer Helfer `SeededPlanePlugin::resetSeedPreviewColor()` (Header-Deklaration
+`SeededPlanes/include/SeededPlanePlugin.h:94-99`, Implementierung `SeededPlanePlugin.cpp`) setzt die
+Kugel auf Neutral-Gelb zurueck (`ccColor::yellow`, wie `ensureSeedPreview()`s urspruengliche
+Konstruktionsfarbe) und redrawt sofort mit, Guard gegen `m_seedRadiusPreview == nullptr`. Aufgerufen
+in: `restartDwellTimer()` (Bewegung invalidiert die letzte Dwell-Analyse), `stopDwellTimer()`
+(Capture-Ende/Dwell-Abbruch), beiden `clearDwellAnalysis()`-Faellen in `performDwellAnalysis()`
+(zu wenig Punkte / ungueltiger Fit) und in `hideSeedPreview()` (ersetzt dort den vorherigen
+direkten `redraw(true, false)`-Aufruf 1:1, deckt jetzt zusaetzlich die Farbe mit ab).
+
+Ergebnis: waehrend Mausbewegung ist die Vorschau-Kugel neutral gelb; sobald der Cursor kurz ruht
+(Dwell-Timer, `kDwellTimerIntervalMs` unveraendert 200 ms), springt die Farbe auf Gruen/Gelb/Rot
+gemaess derselben absoluten mm-Schwellen wie die Endfaerbung nach dem Fit.
+
+### Teil 2: Rueckbau Live-Refit-Faerbung (Commit `5edd1699`)
+
+Der Nutzer braucht keine Farbaenderung WAEHREND des synchronen `grow()`-Laufs (B34/B34a) -- die
+Endfaerbung nach dem Fit reicht, und Teil 1 deckt den eigentlichen Wunsch (Farbe VOR dem Platzieren)
+bereits vollstaendig ab. Entfernt:
+
+- `RegionGrower::RefitObserver` (Typedef `std::function<void(const FittedPlane&)>`) und den
+  `onRefit`-Parameter von `grow()` (`RegionGrower.h`), inkl. aller Aufrufstellen in
+  `RegionGrower.cpp` (Punkt-Kadenz, T25-Ring-Kadenz inkl. Rollback-Fall) -- `RegionGrower` bleibt
+  CC-/Qt-frei, `#include <functional>` in `RegionGrower.h` entfernt (nicht mehr gebraucht).
+- Beide `recolorMembers`-Closures in `SeededPlanePlugin.cpp` (`fitSeedUnit()`,
+  `restoreVisualsFromSeedState()`); die beiden `m_regionGrower.grow(...)`-Aufrufe verlieren ihr
+  letztes Argument. Die POST-`grow()`-Endfaerbungs-Bloecke (`rmsFeedbackColor()` +
+  `setSeedColorMarker()` je Gruppenmitglied, inkl. der mm-Diagnose-Logzeilen) bleiben in BEIDEN
+  Funktionen unveraendert erhalten -- das ist jetzt der einzige Marker-Faerbepfad.
+- `SeededPlanePlugin::flushRefitRepaint()` komplett (Header-Deklaration + Doc-Kommentar,
+  Implementierung in `SeededPlanePlugin.cpp`) sowie die Member `m_refitRepaintThrottle` und
+  `m_inRefitRepaint` (Header-Deklarationen + Ctor-Init + zugehoerige Doc-Kommentare). **Nach diesem
+  Rueckbau existiert kein `processEvents()`-Aufruf mehr irgendwo in `SeededPlanePlugin`**
+  (grep-verifiziert, s. u.).
+- Zwei Observer-Tests in `SeededPlanes/tests/test_region_grower.cpp` entfernt
+  (`RegionGrower_RefitObserver_FiresOnPointCountCadence`,
+  `RegionGrower_RefitObserver_FiresOnAdaptiveRefitRingCadenceIncludingRollback`). Alle uebrigen
+  `grow()`-Aufrufe in Tests und im Plugin-Code nutzten bereits nur die ersten vier Parameter
+  (Default `{}` fuer `seedAnchorPoints` bzw. gar keinen fuenften Parameter) und blieben
+  quellkompatibel -- keine weiteren Anpassungen an Testaufrufen noetig.
+- Stellenweise veraltete B34/B34a-Kommentare korrigiert, die durch den Rueckbau falsch geworden
+  waeren (z. B. ein Diagnose-Logzeilen-Kommentar, der noch "the RefitObserver above" erwaehnte).
+
+**B37-Bezug:** P19s Hypothese H-A (`docs/prompts/P19-b37-absturz-dialog-schliessen.md`) vermutete den
+Absturz beim Dialog-Schliessen in genau diesem `processEvents()`-Aufruf innerhalb von
+`flushRefitRepaint()`, ausgeloest durch `finalizeAndClose()`s Refit ergebnisloser Seeds waehrend des
+Teardowns. Mit dem vollstaendigen Wegfall von `processEvents()` in `SeededPlanePlugin` ist diese
+konkrete Ursache strukturell nicht mehr moeglich -- **H-A ist durch diesen Rueckbau entschaerft**.
+**B37 selbst bleibt aber offen**: H-B (Close-Ketten-Reihenfolge/Bedarfsfenster) und H-C
+(B31-Purge waehrend Close) wurden in dieser Session NICHT geprueft, und der eigentliche B37-Crash
+wurde nicht reproduziert/verifiziert behoben -- eine eigene B37-Session (P19-Auftrag) bleibt noetig,
+falls der Absturz nach diesem Rueckbau weiterhin auftritt.
+
+### Grep-Nachweis (Rueckbau vollstaendig)
+
+```
+grep -rn "RefitObserver|recolorMembers|flushRefitRepaint|m_refitRepaintThrottle|m_inRefitRepaint" \
+  plugins/core/Standard/qSemiAutoRecon --include=*.cpp --include=*.h
+```
+
+Einziger verbleibender Treffer: ein erklaerender Kommentar in `SeededPlanePlugin.cpp` ("B34c: no
+live-refit recoloring callback anymore (removed B34/B34a's RefitObserver ...)"), der die Entfernung
+selbst beschreibt -- keine toten Referenzen auf entfernten Code. `grep -rn "processEvents"` liefert
+in `SeededPlanes/` keinen Treffer mehr.
+
+### Build/Test/Install (2026-07-19)
+
+- `cmake --build C:\AI\CloudCompare\CloudCompare-build --config Release --parallel`: nach BEIDEN
+  Teilen gruen, keine Fehler/Warnings (ein Zwischenfehler durch einen eigenen Copy/Paste-Fehler beim
+  Entfernen der `flushRefitRepaint()`-Deklaration -- dabei versehentlich auch die
+  `ensureCloudOctree()`-Deklaration mitgeloescht -- wurde sofort bemerkt und korrigiert, bevor
+  committet wurde).
+- `SeededPlanePluginTests.exe`: Teil 1: **28/28** (unveraendert). Teil 2: **26/26** (28 minus die 2
+  entfernten RefitObserver-Tests, wie erwartet).
+- `qPlaneRelationsTests.exe`: **82/82** (beide Teile, unveraendert).
+- `EvaluationEngineTests.exe`: **15/15** (beide Teile, unveraendert).
+- **Install: nach BEIDEN Teilen durchgefuehrt** (`tasklist` zeigte keine laufende `CloudCompare.exe`,
+  Install also nicht uebersprungen). Stale-DLL-Check nach jedem Install: ausschliesslich
+  `qSemiAutoRecon.dll` in `CloudCompare-install/CloudCompare/plugins/`, kein Alt-Plugin.
+
+### Manuelle Pruefung (B34c)
+
+1. **Vorschau-Kugel faerbt sich bei ruhigem Cursor:** Capture-Modus starten, Cursor ueber eine
+   glatte/ebene Flaechenregion bewegen und kurz ruhen lassen (Dwell, ca. 200 ms) -- die
+   VORSCHAU-Kugel am Mauszeiger (nicht irgendeine bereits platzierte Marker-Kugel) wird GRUEN, der
+   bestehende Dwell-Analyse-Text im Dialog zeigt einen dazu passenden (niedrigen) RMS-Wert.
+   Fehlschlag: Kugel bleibt gelb oder faerbt sich gar nicht.
+2. **Kante/raue Stelle faerbt gelb/rot:** Cursor ueber eine Kante, Kruemmung oder verrauschte Stelle
+   bewegen und ruhen lassen -- Vorschau-Kugel wird GELB oder ROT je nach RMS, passend zu den
+   B34b-mm-Schwellen (Default 5 mm / 20 mm) und zum Dwell-Text.
+3. **Bewegung setzt sofort zurueck:** Cursor weiterbewegen, waehrend die Kugel noch eingefaerbt ist
+   -- die Kugel wird SOFORT wieder neutral-gelb, keine "klebende" alte Farbe von der vorherigen
+   Ruheposition. Fehlschlag: Farbe bleibt haengen, bis die naechste Dwell-Analyse abschliesst.
+4. **Schwellen-Spinboxen wirken auf die naechste Dwell-Faerbung:** "Green if RMS <="/"Red if RMS >="
+   im Dialog aendern, danach erneut an einer Stelle ruhen lassen -- die neue Faerbung nutzt die
+   frisch eingestellten Schwellen (kein Cache/alter Wert).
+5. **Regressionsschutz -- Marker-Endfaerbung unveraendert:** einen Seed platzieren und fitten (mit
+   und ohne Region Growing) -- die MARKER-Kugel (nach dem Fit, an der Ankerposition) bekommt wie
+   bisher (B34b-Verhalten) ihre Endfarbe gemaess absolutem RMS; Uniform-/Group-Farbmodus (T27/T28)
+   unveraendert bedienbar; keine sichtbare Zwischenfaerbung mehr WAEHREND eines laufenden Fits/Region
+   Growings (das ist erwartetes Verhalten nach dem Rueckbau, kein Fehlschlag).
+6. **B37-Hinweis:** Dialog nach mehreren Fits (insbesondere ergebnislosen Seeds) mehrfach
+   oeffnen/schliessen -- falls weiterhin ein Absturz auftritt, ist das ein eigener Befund fuer eine
+   B37-Session (P19-Auftrag, H-B/H-C weiterhin ungeprueft); kein B34c-Fehlschlag per se, da B34c nur
+   H-A entschaerft, nicht die vollstaendige B37-Ursache behebt.
