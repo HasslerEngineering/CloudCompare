@@ -25,6 +25,7 @@ class ccPlane;
 class ccPointCloud;
 class ccSphere;
 class SeededPlaneDialog;
+class QLabel;
 class QWidget;
 
 //! M1: no longer independently plugin-registered (Q_INTERFACES/Q_PLUGIN_METADATA removed) --
@@ -91,12 +92,10 @@ private:
 	void updateSeedPreviewRadius(double radius);
 	void ensureSeedPreview();
 	void hideSeedPreview();
-	//! B34c: resets the hover-preview sphere to neutral yellow (and repaints) whenever the dwell
-	//! RMS-color feedback becomes stale -- movement invalidating the last dwell analysis, the
-	//! dwell timer stopping, an in-progress dwell analysis turning out too-few-points/invalid, or
-	//! the preview hiding outright. No-op if m_seedRadiusPreview is null (not yet created / no
-	//! active capture).
-	void resetSeedPreviewColor();
+	//! B34d: hides the cursor-side RMS readout whenever its value becomes stale -- movement
+	//! invalidating the last dwell analysis, the dwell timer stopping, or an in-progress dwell
+	//! analysis turning out too-few-points/invalid. No-op if the label was never shown.
+	void hideDwellRmsLabel();
 	void restartDwellTimer(const CCVector3& hoverPoint);
 	void stopDwellTimer();
 	void performDwellAnalysis();
@@ -206,6 +205,11 @@ private:
 	ccSphere* m_seedRadiusPreview;
 	QElapsedTimer m_seedPreviewThrottle;
 	QTimer* m_dwellTimer;
+	//! B34d: frameless tool-tip-style widget showing the dwell RMS (in mm) right next to the
+	//! cursor while the preview sphere itself stays uniformly yellow (color feedback on the sphere
+	//! was hard to read against colored clouds). Top-level widget (no parent), created lazily on
+	//! the first successful dwell analysis, deleted in the destructor.
+	QLabel* m_dwellRmsLabel;
 	QPointer<QWidget> m_escapeFilterWidget;
 	CCVector3 m_lastHoverPoint;
 	QPoint m_pendingClickPosition;

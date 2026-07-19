@@ -3587,3 +3587,74 @@ in `SeededPlanes/` keinen Treffer mehr.
    oeffnen/schliessen -- falls weiterhin ein Absturz auftritt, ist das ein eigener Befund fuer eine
    B37-Session (P19-Auftrag, H-B/H-C weiterhin ungeprueft); kein B34c-Fehlschlag per se, da B34c nur
    H-A entschaerft, nicht die vollstaendige B37-Ursache behebt.
+
+## B34d umgesetzt (2026-07-19): RMS-Wert (mm) als Cursor-Label statt Kugelfaerbung -- Nachbefund zu B34c
+
+**Befund (Johannes, 2026-07-19, nach B34c-Test):** (a) "Das Kugelumfaerben klappt nur, solange ich
+nichts an den Grenzwerten veraendere." (b) "Die Farbaenderung ist gegen eine farbige Punktewolke gar
+nicht so gut sichtbar wie erwartet." Wunsch: RMS-Wert (in mm) direkt neben der Maus anzeigen, die
+Vorschau-Kugel einfach einfarbig lassen.
+
+**Zu (a), Einordnung statt Fix:** Die Schwellen-Spinboxen haben KEINE Signal-Verbindungen
+(`SeededPlaneDialog.cpp`, grep-verifiziert: kein `valueChanged`-connect an
+`m_rmsColorGreen/RedThresholdSpinBoxMm`) -- eine Aenderung kann den Dwell-Pfad also nicht direkt
+abschalten; `performDwellAnalysis()` las die Getter bei jedem Dwell live. Verdaechtigster Kandidat
+war der `redraw(true, false)`-only2D-Aufruf nach dem Umfaerben (falls die AGENTS.md-Annahme
+"own-DB-Entities werden jeden Frame gezeichnet" fuer reine Farbaenderungen ohne Positionswechsel
+nicht traegt, wird eine neue Farbe erst beim naechsten anderweitig ausgeloesten Voll-Repaint
+sichtbar -- was wie ein Zusammenhang mit der letzten Bedienaktion AUSSEHEN kann). Nicht weiter
+festgenagelt, weil die Kugelfaerbung mit diesem Task ersatzlos entfaellt (moot); die Marker-
+Endfaerbung nach dem Fit (B34b-Pfad) nutzt dieselben Schwellen weiter und war vom Befund nicht
+betroffen.
+
+**Zu (b), Fix/Feature (dieser Task):** Sichtbarkeit einer Kugel-FARBE haengt immer vom
+Wolken-Hintergrund ab; ein Text-Label mit eigenem Hintergrund nicht. Umsetzung:
+
+- `performDwellAnalysis()` (`SeededPlanes/src/SeededPlanePlugin.cpp`) zeigt bei jedem gueltigen
+  Dwell-Fit ein Tooltip-artiges Top-Level-Label `m_dwellRmsLabel` (`QLabel`,
+  `Qt::ToolTip | Qt::FramelessWindowHint`, lazy erzeugt, `delete` im Dtor) direkt neben dem Cursor:
+  Text `RMS %1 mm` (2 Nachkommastellen, `DxfUnits::kMetersToMillimeters * plane.rmsError`),
+  Position `QCursor::pos() + QPoint(18, 18)` (unter-rechts vom Hotspot, verdeckt den Ankerpunkt
+  nicht). Styling: dunkler halbtransparenter Hintergrund, weisser Fettdruck 12pt -- lesbar
+  unabhaengig von der Wolkenfarbe. `WA_TransparentForMouseEvents` (Klick zum Platzieren geht
+  durchs Label hindurch) + `WA_ShowWithoutActivating` (kein Fokusklau vom GL-Fenster). KEIN
+  GL-Redraw noetig -- das Label ist ein reines Qt-Widget, damit ist auch die (a)-Fehlerklasse
+  strukturell weg. Bewusst OHNE Farbcodierung nach Schwellen (Nutzer wollte den Wert, nicht das
+  Band; die Schwellen bleiben reine Marker-Endfaerbungs-Parameter).
+- Kugelfaerbung im Dwell-Pfad zurueckgebaut: `resetSeedPreviewColor()` komplett entfernt (Header +
+  Impl.), ersetzt durch `hideDwellRmsLabel()` an denselben Stale-Stellen (`restartDwellTimer()`,
+  `stopDwellTimer()`, beide `clearDwellAnalysis()`-Faelle); `hideSeedPreview()` hat seinen
+  urspruenglichen direkten `redraw(true, false)`-Aufruf zurueck. Die Vorschau-Kugel traegt damit
+  wieder konstant ihr Konstruktions-Gelb aus `ensureSeedPreview()` -- einfarbig, wie gewuenscht.
+- `SeededPlanePlugin.h`: Forward-Decl `class QLabel`, Member `QLabel* m_dwellRmsLabel` (+ Ctor-Init,
+  Dtor-Delete), Deklaration `hideDwellRmsLabel()`. Neue Includes in der .cpp: `<QCursor>`,
+  `<QLabel>`.
+
+**Build/Test/Install (2026-07-19):** Build gruen (nur die vorbestehende, harmlose
+AutoMoc-Q_INTERFACES-Warnung). `SeededPlanePluginTests` 26/26, `qPlaneRelationsTests` 82/82,
+`EvaluationEngineTests` 15/15 (alle unveraendert -- kein Testcode betroffen, reines UI-Verhalten).
+**Install AUSSTEHEND:** `tasklist` zeigte eine laufende `CloudCompare.exe` (PID 7404) -- Install
+gemaess Arbeitsregel uebersprungen. Vor dem Test: qCC schliessen,
+`cmake --install C:\AI\CloudCompare\CloudCompare-build --config Release`, Stale-DLL-Check,
+neu starten (s. `BUILD-MERKBLATT.md` im Repo-Root).
+
+### Manuelle Pruefung (B34d)
+
+0. **Zuerst installieren** (s. o., Install war wegen laufender qCC-Instanz ausstehend).
+1. **Label erscheint bei ruhigem Cursor:** Capture-Modus starten, Cursor ueber der Wolke kurz ruhen
+   lassen (ca. 200 ms) -- neben dem Mauszeiger (unter-rechts) erscheint ein dunkles Label
+   `RMS X.XX mm`; der Wert passt zum Dwell-Text im Dialog. Die Vorschau-Kugel bleibt dabei GELB.
+   Fehlschlag: kein Label, oder Kugel faerbt sich weiterhin um.
+2. **Bewegung blendet aus:** Cursor weiterbewegen -- das Label verschwindet sofort und erscheint
+   erst nach der naechsten Ruhepause (mit neuem Wert an der neuen Position). Fehlschlag: Label
+   "klebt" an alter Position oder zeigt einen veralteten Wert neben dem bewegten Cursor.
+3. **Klick durchs Label:** an einer Stelle ruhen lassen, bis das Label steht, dann OHNE weitere
+   Bewegung klicken -- der Seed wird normal an der Cursor-Position platziert (Label faengt den
+   Klick nicht ab). Fehlschlag: Klick wirkungslos oder Seed an falscher Stelle.
+4. **Lesbarkeit gegen farbige Wolke:** ueber einer RGB-/SF-gefaerbten Wolke pruefen, dass der Wert
+   aus dem Augenwinkel ablesbar ist (das war der eigentliche (b)-Befund gegen die Kugelfarbe).
+5. **Kein Label ausserhalb des Capture-Modus / bei Drag:** Kamera-Drag und Capture-Ende blenden das
+   Label aus; ausserhalb des Capture-Modus erscheint es nie. Fehlschlag: Label taucht ohne aktiven
+   Capture auf oder bleibt nach Capture-Ende stehen.
+6. **Regressionsschutz:** Marker-Endfaerbung nach Fit (B34b, inkl. Schwellen-Spinboxen), Uniform-/
+   Group-Modus (T27/T28) und Dwell-Text im Dialog unveraendert.
