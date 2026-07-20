@@ -26,8 +26,13 @@ Kern-Deliverable im Bestandsaufmaß.
   S2-Boden (Z=0 des aktiven Frames); Export läuft im Arbeits-KS.
 - **X3 DXF-Durchreiche** (qCadExport) laut Roadmap-Reihenfolge vor G2 — der
   Grundriss-Export nutzt die R13/X3-Schicht. G1 kann davor beginnen.
-- Corner-/Topologie-Maschinerie aus qSemiAutoRecon (T-Stöße, L-Ecken) liefert die
-  Verschneidungs-Topologie für G2 — Zugriff über exportierte Daten/Metadaten, nicht per Link.
+- **HARTE VORAUSSETZUNG (Review-Befund 2026-07-20): R20 — Topologie-Persistenz.** Die
+  Corner-/Kanten-Topologie aus qSemiAutoRecon (T-Stöße, L-Ecken, Kante↔Facet-Paare) muss
+  .bin-fest als Metadaten-Konvention vorliegen, BEVOR G1/G2 startet — heute existiert sie
+  nur zur Laufzeit, und UIDs überleben den Reload nicht (V82). Spezifiziert als
+  `qSemiAutoRecon/docs/prompts/P22-r20-topologie-persistenz.md`; die Key-Referenz entsteht
+  in `qSemiAutoRecon/docs/metadataKeys.md`. G-Sessions lesen die Topologie ausschließlich
+  über diese Keys, nicht per Link.
 
 ## 3. Task-Backlog
 

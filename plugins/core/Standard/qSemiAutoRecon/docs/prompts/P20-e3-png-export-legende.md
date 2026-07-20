@@ -24,12 +24,18 @@ CAE-Software kennt".
    der CC-API hochauflösend rendern — API VERIFIZIEREN, nicht raten (Kandidaten:
    `ccGLWindowInterface::renderToFile()` / `renderToImage()` mit Zoom-Faktor; Präzedenzfälle
    in qCC/plugins suchen). Der Render enthält die Szene WIE ANGEZEIGT (inkl. SF-Färbung).
-3. **Legende zeichnen:** Farbbalken aus der AKTUELL angezeigten Skala des SASR_Deviation-SF
-   ableiten (ccScalarField: displayRange/saturation, symmetrische Skala aus E1
-   `setSymmetricalScale(true)`, aktive ColorScale — API am Code verifizieren). Tick-Werte
-   in mm (DxfUnits-Faktor, Projekteinheit Meter). Die Tick-/Wertberechnung als kleine
-   CC-/Qt-freie Funktion schneiden (testbar in EvaluationEngineTests), das QPainter-Zeichnen
-   selbst ist UI und bleibt untestbar (begründen wie üblich).
+3. **Legende zeichnen — KORREKTHEITS-PFLICHT (Review-Befund 2026-07-20):** Der Farbbalken
+   darf die Rampe NICHT nachbauen (kein eigener Verlauf, keine hartkodierten Farben) —
+   er MUSS durch SAMPLING derselben `ccColorScale`-Instanz entstehen, mit der die Wolke
+   tatsächlich gerendert wird (Kandidat `ccColorScale::getColorByRelativePos()`, API
+   verifizieren), inklusive der AKTUELLEN Anzeige-Parameter des SFs (displayRange/
+   saturation, symmetrische Skala aus E1 `setSymmetricalScale(true)`). Begründung: Eine
+   selbst nachgebildete Legende kann von der echten Färbung abweichen — ein PNG mit
+   falscher Skala in einem Kundenreport ist der schlimmste Fehlertyp (unsichtbar für den
+   Ersteller, folgenreich beim Leser). Tick-Werte in mm (DxfUnits-Faktor, Projekteinheit
+   Meter). Die Tick-/Wertberechnung als kleine CC-/Qt-freie Funktion schneiden (testbar in
+   EvaluationEngineTests), das QPainter-Zeichnen selbst ist UI und bleibt untestbar
+   (begründen wie üblich).
 4. **Dateidialog** (PNG, Default-Name mit Datum), Erfolg/Fehler in Statuszeile + `ccLog`.
 5. Kein Scope-Creep: keine Batch-Exports, keine Report-Vorlagen — Ideen ins Handoff.
 
@@ -46,7 +52,13 @@ Bereich, unsymmetrischer Bereich, Extremwerte (sehr klein/groß), mm-Formatierun
 2. Image scale 1x vs 4x: 4x-Bild ist entsprechend größer/schärfer, Legende skaliert mit.
 3. Vor dem ersten Compute ist der Button deaktiviert.
 4. Skala im Bild stimmt mit den Werten der Kennzahlen-Tabelle überein (Max-Wert plausibel).
-5. B38-Check: kein Geister-Widget in Reiter 3.
+5. **Farb-Identitäts-Check (Pflicht):** einen Punkt mit bekanntem SF-Wert in der Szene
+   suchen (z. B. Max-Abweichung) — seine Farbe im Bild muss der Balkenfarbe an der
+   entsprechenden Tick-Position entsprechen (Pipetten-Vergleich im Bildbetrachter reicht).
+   FEHLSCHLAG: sichtbare Abweichung zwischen Wolkenfarbe und Legendenfarbe bei gleichem Wert.
+6. Farbrampe in CC umschalten (andere ColorScale wählen) + erneut exportieren: Legende folgt
+   der neuen Rampe automatisch (Beleg fürs Sampling statt Nachbau).
+7. B38-Check: kein Geister-Widget in Reiter 3.
 
 ## Abschluss
 

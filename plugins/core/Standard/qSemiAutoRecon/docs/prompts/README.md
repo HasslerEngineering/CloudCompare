@@ -56,6 +56,7 @@ Abnahme vom 2026-07-12 (Befunde B30/B31/B32, R17) und `docs/Roadmap.md`.
 | P19 | `P19-b37-absturz-dialog-schliessen.md` | B37: Absturz beim Dialog-Schliessen (Teardown-Pfad) | B34a/U1/E1c/B31 | Bugfix, KRITISCH |
 | P20 | `P20-e3-png-export-legende.md` | E3: PNG-Export Viewport + CAE-Farblegende (Reiter 3) | E1/E2 (erledigt) | Feature, klein-mittel |
 | P21 | `P21-e4-lot-abweichung.md` | E4: Lot-Abweichungs-SF + Ideal-Facetten (Reiter 3) | E1/E2 (erledigt); P20-Synergie beachten | Feature, mittel |
+| P22 | `P22-r20-topologie-persistenz.md` | R20: Kanten-/Ecken-Topologie .bin-fest + metadataKeys.md | -- (Voraussetzung fuer G-Serie/X0) | Infrastruktur, mittel |
 
 Empfohlene Ausfuehrung: P01 -> P02 -> P03 -> P04 -> P05 -> P06 -> P07 -> P08 -> P09,
 strikt sequentiell im selben Working Tree (Build muss nach jedem Prompt gruen sein).
