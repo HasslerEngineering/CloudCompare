@@ -5,8 +5,12 @@ Stand: R20 (`docs/prompts/P22-r20-topologie-persistenz.md`), 2026-07-20.
 Diese Datei ist die EINE Tabelle aller `ccObject`-Metadaten-Keys (`setMetaData()`/`getMetaData()`,
 `QVariantMap`, sichtbar im qCC Properties-Panel unter "Meta data", AGENTS.md T15-Fakt), die von
 `qSemiAutoRecon` geschrieben werden -- bestehende (Reiter 1 "Seeded Planes", Reiter 2 "Trim &
-Relations") und die neuen R20-Keys. Sie ist der Vorgriff auf das X0-Schnittstellendokument;
-`session-handoff.md` und `qFloorPlan/docs/projectPlan.md` verweisen hierher.
+Relations") und die neuen R20-Keys. Sie IST das Schnittstellen-Dokument für alle Konsumenten
+(Satelliten-Plugins wie qFloorPlan/qTargetMarker, externe Konverter) — das früher geplante
+eigene "X0-Schnittstellendokument" ist entfallen, seit die X-Serie in qSemiAutoRecon
+integriert wurde (2026-07-20, s. `docs/xSeriesPlan.md`). Jede spätere Metadaten-Änderung im
+Plugin wird gegen diese Datei geprüft; `session-handoff.md` und
+`qFloorPlan/docs/projectPlan.md` verweisen hierher.
 
 **Nicht enthalten:** Scalar-Field-Namen (z. B. `SASR_Deviation`, Evaluation-Reiter) -- das sind
 Punktwolken-Skalarfelder, keine Objekt-Metadaten im Sinne dieser Tabelle. Rein UI-interne Zustände

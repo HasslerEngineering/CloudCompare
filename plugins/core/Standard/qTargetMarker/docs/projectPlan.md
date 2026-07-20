@@ -57,7 +57,8 @@ Header/Lizenz, eigenes 64x64-Icon (Muster: qSemiAutoRecon-Icon-Einbindung), info
   solange dem Algorithmus-Mittelpunkt nicht blind vertraut wird.
 - **D11 OFFEN:** Stanzregion Markerkreis vs. erkanntes Schachbrettquadrat.
   Default-Empfehlung: Markerkreis (funktioniert auch bei schwacher Erkennung).
-- Optionale Durchreiche an qCadExport (X1-Transformation) — NUR im Fork wirksam; die
+- Optionale Nutzung der X1-SolidWorks-Transformation (seit 2026-07-20 in qSemiAutoRecon
+  integriert, s. `qSemiAutoRecon/docs/xSeriesPlan.md`) — NUR im Fork wirksam; die
   Upstream-Fassung bleibt ohne diese Kopplung voll funktionsfähig (kein Link, nur
   DB-Tree-Konventionen).
 

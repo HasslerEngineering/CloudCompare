@@ -13,8 +13,9 @@ Kern-Deliverable im Bestandsaufmaß.
 - Eigenes Plugin, **fork-only bis auf Weiteres** (D6 offen: Upstream-Option offenhalten →
   englische UI-Strings von Anfang an, keine Fork-Abhängigkeiten einbauen).
 - Kopplung an qSemiAutoRecon NUR über DB-Tree/Metadaten (Leitplanke 0.2) — Grundlage ist
-  `qCadExport/docs/interface.md` (entsteht mit X0; falls qFloorPlan früher startet, das
-  Schnittstellen-Dokument stattdessen hier anlegen und X0 übernimmt es).
+  das Schnittstellen-Dokument `qSemiAutoRecon/docs/metadataKeys.md` (existiert seit R20,
+  2026-07-20; X0 ist entfallen — die X-Serie wurde in qSemiAutoRecon integriert, s.
+  `qSemiAutoRecon/docs/xSeriesPlan.md`).
 - Leitplanke 0.4: keine Mutation von Nutzdaten; Elemente sind NEUE Entities.
 
 ## 2. Voraussetzungen
@@ -24,8 +25,11 @@ Kern-Deliverable im Bestandsaufmaß.
   umgesetzt ("Regularize planes...", Reiter 2).
 - **S2 Arbeits-KS** (umgesetzt 2026-07-20): Grundriss-Schnitthöhe bezieht sich auf den
   S2-Boden (Z=0 des aktiven Frames); Export läuft im Arbeits-KS.
-- **X3 DXF-Durchreiche** (qCadExport) laut Roadmap-Reihenfolge vor G2 — der
-  Grundriss-Export nutzt die R13/X3-Schicht. G1 kann davor beginnen.
+- **Export-Zugang (vormals "X3", entfallen 2026-07-20):** Der Grundriss-Export nutzt die
+  qSemiAutoRecon-Export-Schicht (R13/R19 + WorkingFrame). Da qFloorPlan ein Satellit OHNE
+  Plugin-Link bleibt, ist die ZUGANGSFORM vor G2 zu entscheiden (nummerierte Optionen an
+  Johannes): gemeinsame fork-interne Static-Library vs. Datenstrom-Übergabe — s.
+  `qSemiAutoRecon/docs/xSeriesPlan.md` Abschnitt 4. G1 ist davon unabhängig.
 - **HARTE VORAUSSETZUNG (Review-Befund 2026-07-20): R20 — Topologie-Persistenz.** ~~Die
   Corner-/Kanten-Topologie aus qSemiAutoRecon (T-Stöße, L-Ecken, Kante↔Facet-Paare) muss
   .bin-fest als Metadaten-Konvention vorliegen, BEVOR G1/G2 startet — heute existiert sie
@@ -72,8 +76,8 @@ Ein "Element" = führende Fläche + Dicke + Dickenrichtung. Drei Dicken-Modi:
 - Geschnitten wird das ELEMENTMODELL, nicht die Wolke — ideale Linienzüge, kein Rauschen.
 - Öffnungen aus R16 (Bohrungen, `_holes.csv`/HOLES-Layer-Konvention) erscheinen als
   Unterbrechung/Symbol (zweite Ausbaustufe, nicht G2-Kern).
-- Export: DXF-Polylinien auf Layern je Elementtyp über die R13/X3-Schicht; CSV-Companion
-  (Element, Dicke, Länge, Snap-Restabweichung).
+- Export: DXF-Polylinien auf Layern je Elementtyp über die qSemiAutoRecon-Export-Schicht
+  (Zugangsform s. Abschnitt 2); CSV-Companion (Element, Dicke, Länge, Snap-Restabweichung).
 
 ### G3 — Volumen-Ausgabe (AUSBAUSTUFE, offen)
 
@@ -97,5 +101,5 @@ Ein "Element" = führende Fläche + Dicke + Dickenrichtung. Drei Dicken-Modi:
 
 ## 5. Reihenfolge / Abhängigkeiten
 
-G1 (nach D7-Entscheidung) → G2 (braucht X3) → G3 (nach D8-Trigger). Laut
-Roadmap-Gesamtreihenfolge nach X1-X3.
+G1 (nach D7-Entscheidung) → G2 (braucht Export-Zugangsform, s. Abschnitt 2) → G3 (nach
+D8-Trigger). Laut Roadmap-Gesamtreihenfolge nach X1 (X2/X3 entfallen).

@@ -21,7 +21,8 @@ harte Anforderungen und die offenen Design-Entscheidungen (D-Nummern, Abschnitt 
 2. **Kopplung über den DB-Tree, nicht über Code:** Satelliten-Plugins konsumieren
    `ccFacet`-Entities, UIDs und Metadaten-Konventionen aus qSemiAutoRecon — keine
    Link-Abhängigkeit zwischen Plugins. Voraussetzung: die Metadaten-/UID-Konventionen
-   werden als kleines Schnittstellen-Dokument fixiert (Teil von X1, Abschnitt 5).
+   werden als kleines Schnittstellen-Dokument fixiert (ERLEDIGT: `docs/metadataKeys.md`,
+   R20 2026-07-20).
 3. **Bewährte Konventionen gelten überall:** Verifikations-zuerst-Specs, atomare Commits,
    Doku als Source of Truth, explizite Entscheidungen statt Schweigen, Würfel-Rezept als
    Regressionstest in jeder Prüfliste, die Trim-/Corner-Pfade berührt.
@@ -37,7 +38,7 @@ harte Anforderungen und die offenen Design-Entscheidungen (D-Nummern, Abschnitt 
 |---|---|---|
 | T / R / M / E | Bestand (SeededPlane / TrimRelations / Merge / Evaluation) | qSemiAutoRecon |
 | **S** | Snapping/Regularisierung + Koordinatensystem | qSemiAutoRecon |
-| **X** | Export-Funktionen | **qCadExport** (Arbeitstitel, fork-only) |
+| **X** | Export-Funktionen | qSemiAutoRecon (seit 2026-07-20 integriert, D2 revidiert — vormals Satellit "qCadExport") |
 | **G** | Grundriss/Wanddicken | **qFloorPlan** (Arbeitstitel, fork-only bis auf Weiteres) |
 | **Z** | Zylinder-Fitting | qSemiAutoRecon (Langfrist) |
 | **K** | Kontrast-Targets (Schachbrett) | **qTargetMarker** (Arbeitstitel, eigener Upstream-PR) |
@@ -154,7 +155,8 @@ diesen Parameter aus, kein weiterer Umbau hier erwartet.
 - Zusammenspiel mit Global Shift dokumentieren (dieselbe Baustelle wie R13-P2).
 
 **Abgrenzung:** S2 ist das *allgemeine* Werkzeug (upstream-fähig). Die *feste*
-SolidWorks-Konvention (×1000, Y-hoch) ist X1 und bleibt im Fork-Plugin.
+SolidWorks-Konvention (×1000, Y-hoch) ist X1 (seit 2026-07-20 ebenfalls in qSemiAutoRecon
+integriert, s. `docs/xSeriesPlan.md` — beim PR-Zuschnitt wegzulassen/vereinzelbar).
 
 **Update (2026-07-19, S2 umgesetzt):** Umgesetzt als eigenständige, export-agnostische Komponente
 `WorkingFrame` (CC-/Qt-frei, `TrimRelations/include+src/`) + "Define frame..."-Geste (Reiter 2,
@@ -227,68 +229,18 @@ Punkte im Wand-Scope erhalten das SF `SASR_PlumbDeviation` = signierter Abstand 
 Ideal-Ebene, symmetrische Farbskala mit neutraler Mitte — Kipprichtung und -maß direkt
 ablesbar. Aggregation bei Überlapp per Min-|d| (E2-Regel).
 
-## 5. Phase 3 — X-Serie: qCadExport (fork-only Plugin)
+## 5. Phase 3 — X-Serie: SolidWorks-Export (IN qSemiAutoRecon integriert)
 
-> Projektplan angelegt (2026-07-20): `plugins/core/Standard/qCadExport/docs/projectPlan.md`
-> — Arbeitsgrundlage für Umsetzungs-Sessions, dort auch der aktuelle Stand.
-
-**Entscheidung D2 (Empfehlung angenommen):** Export-Sonderfunktionen kommen NICHT als
-vierter Reiter in qSemiAutoRecon, sondern als eigenständiges Plugin im Fork. Begründung:
-(a) upstream bleibt sauber — ein SolidWorks-spezifischer Reiter wäre ein PR-Malus und
-erzeugte dauerhaften Merge-Aufwand zwischen Fork und PR-Branch; (b) das Plugin ist auch
-ohne qSemiAutoRecon nutzbar (Wolken-Export braucht keine Facets); (c) Johannes' eigene
-Einschätzung ("Mehrwert für die Allgemeinheit unsicher") trifft zu.
-
-### X0 — Scaffold + Schnittstellen-Dokument
-
-- Plugin-Gerüst nach qSemiAutoRecon-Muster (ein Q_PLUGIN_METADATA, eigenes Repo-
-  Unterverzeichnis unter `plugins/core/Standard/` im Fork, eigener Doku-Satz light:
-  projectPlan + AGENTS-Abschnitt).
-- **Schnittstellen-Dokument:** Welche Metadaten-Keys, UID-Konventionen, Ordnernamen
-  ("Holes", Results-Roots) und Einheiten-Annahmen (Projekteinheit Meter — die isolierte
-  R16-Konstante!) qCadExport aus qSemiAutoRecon-Ergebnissen liest. Jede spätere Änderung
-  in qSemiAutoRecon prüft gegen dieses Dokument (Eintrag in AGENTS.md).
-- Abhängigkeit von V82: UID-basiertes Konsumieren setzt geklärte Persistenz voraus.
-
-### X1 — SolidWorks-Vorbereitung (Auto-Funktion)
-
-**Nutzen:** Ersetzt Johannes' manuellen Ablauf: Skalierung ×1000 (m→mm) +
-Orientierungsmatrix (Z-hoch → Y-hoch) vor dem SolidWorks-Import.
-
-**Kernmerkmale:**
-- Ein Klick "Prepare for SolidWorks": ausgewählte Entities (Wolken, Facets, Polylinien)
-  werden **als Kopie** transformiert oder direkt in den Export gestreamt — Original
-  bleibt unangetastet (Leitplanke 0.4).
-- Transformationsmatrix als benanntes, editierbares Preset (Default: scale 1000,
-  Achstausch Z→Y); weitere Presets möglich (andere Ziel-CAD).
-- Verkettung mit S2: aktives Arbeits-KS wird VOR der SolidWorks-Matrix angewendet
-  (Reihenfolge dokumentieren und im Dialog anzeigen).
-- **Präzisions-Anforderung:** CC hält Koordinaten als float + Global Shift. ×1000 auf
-  große TLS-Landeskoordinaten ohne Shift-Behandlung zerstört die mm-Genauigkeit.
-  V-Schritt vor Implementierung: Verhalten von Global Shift bei Skalierung klären;
-  Abnahme mit echten TLS-Koordinaten (analog R13-P2).
-
-### X2 — Punktwolken-Export
-
-**Kernmerkmale:**
-- Export der (per X1 transformierten) Wolke in ein SolidWorks-taugliches Format.
-- **D3 offen: Zielformat(e).** Kandidaten: XYZ/ASCII (ScanTo3D-sicher, groß), PLY, E57.
-  Default-Empfehlung: XYZ + optionales Subsampling (Zielpunktzahl-Parameter), da
-  ScanTo3D bei Vollauflösungs-TLS ohnehin kapituliert. Entscheidung nach Praxistest.
-- Subsampling nutzt CC-native Mechanismen (kein Neubau).
-
-### X3 — DXF-Durchreiche
-
-- Aufruf der R13-Export-Schicht (deshalb dort UI-agnostisch schneiden, s. Phase 1) mit
-  vorgeschalteter X1-Transformation — ein Ausgabepfad für "DXF in mm, Y-hoch, im
-  Arbeits-KS". Kein eigener DXF-Writer.
-
-### X4 — IFC-Export (zurückgestellt)
-
-- **D4: Verschoben bis Trigger.** IFC braucht eine schwere Abhängigkeit (IfcOpenShell
-  o.ä.) und der Kundennutzen ist bei SolidWorks-Ziel gering. Trigger für Reaktivierung:
-  erster zahlender GU-/Planungsbüro-Auftrag mit BIM-Anforderung. Bis dahin nur
-  Platzhalter im Plugin-Backlog, keine Architekturvorleistung.
+> **Umgezogen (2026-07-20, Nutzerentscheidung Johannes): D2 revidiert.** Die X-Serie ist
+> KEIN Satellitenplugin mehr, sondern wird in qSemiAutoRecon integriert (fork-first;
+> für einen späteren Upstream-PR wird nach Absprache weggelassen/vereinzelt). Der frühere
+> `qCadExport`-Plan ist gelöscht (Historie in git). Aktuelle Arbeitsgrundlage:
+> **`docs/xSeriesPlan.md`** — dort auch die Konsequenzen: X0 entfällt (Schnittstellen-
+> Dokument = `docs/metadataKeys.md`, R20), X3 entfällt (Export ist bereits im Plugin),
+> X2 eingedampft auf "X1 erzeugt transformierte Kopie, Speichern per CC-Bordmitteln"
+> (D3 aufgelöst). Verbleibender Kern-Task: **X1 SolidWorks-Vorbereitung** (Y-up-Export-
+> Option + "Prepare copy for SolidWorks" + Presets via S0-Config; Präzisions-V-Schritt
+> Global Shift bleibt Pflicht). X4/IFC unverändert zurückgestellt (D4).
 
 ---
 
@@ -302,7 +254,7 @@ Volumengeometrie. Kern-Deliverable im Bestandsaufmaß.
 
 **Einordnung:** Eigenes Plugin (fork-only bis auf Weiteres; Upstream-Option offen, D6).
 Setzt S1 voraus (Snapping ist hier Pflicht, nicht Option) und profitiert von S2
-(Grundriss im Arbeits-KS). Nach X1/X2 einplanen, weil der Export-Unterbau dann steht.
+(Grundriss im Arbeits-KS). Nach X1 einplanen (X2/X3 entfallen, s. `docs/xSeriesPlan.md`).
 
 ### G1 — Elementbildung: Fläche + Dicke
 
@@ -331,7 +283,8 @@ Setzt S1 voraus (Snapping ist hier Pflicht, nicht Option) und profitiert von S2
   Linienzüge, kein Punktrauschen.
 - Öffnungen aus R16 (Bohrungen) und ggf. künftige Rechtecköffnungen erscheinen im
   Grundriss als Unterbrechung/Symbol (zweite Ausbaustufe).
-- Export: DXF-Polylinien auf Layern je Elementtyp, über die R13/X3-Schicht;
+- Export: DXF-Polylinien auf Layern je Elementtyp, über die qSemiAutoRecon-Export-Schicht
+  (Zugangsform vor G2 klären, s. `docs/xSeriesPlan.md` Abschnitt 4);
   CSV-Companion (Element, Dicke, Länge, Snap-Restabweichung).
 
 ### G3 — Volumen-Ausgabe (Ausbaustufe, offen)
@@ -418,7 +371,7 @@ gegenseitige Kopplung (D10).
   bestehenden SolidWorks-Workflow (Mittelpunktbestimmung in der Skizze über die
   gestanzte Wolke), solange/wo dem Algorithmus-Mittelpunkt nicht blind vertraut wird.
 - Stanzregion: Markerkreis (Default) vs. erkanntes Schachbrettquadrat (D11).
-- Optionale Durchreiche an qCadExport (X1-Transformation) — Stanze kommt direkt
+- Optionale Nutzung der X1-Transformation (seit 2026-07-20 in qSemiAutoRecon) — Stanze kommt direkt
   SolidWorks-fertig (mm, Y-hoch) heraus. Nur im Fork wirksam; die Upstream-Fassung
   des Plugins bleibt ohne diese Kopplung voll funktionsfähig.
 
@@ -438,8 +391,8 @@ gegenseitige Kopplung (D10).
 | 3 | T26/T27, R16; RFC posten | qSemiAutoRecon | R13 (für R16) |
 | 4 | E1 Evaluation | qSemiAutoRecon | Phase 0.1 |
 | 5 | S1 Snapping, S2 Arbeits-KS; T28 Seed-Verwaltung (Lückenfüller ab Phase 0.1) | qSemiAutoRecon | R13-Empirie (S); komb. Abnahme (T28) |
-| 6 | X0–X3 qCadExport (SolidWorks-Prep, Wolken-Export, DXF-Durchreiche) | qCadExport | V82, R13, S2 |
-| 7 | G1–G2 qFloorPlan (Elemente, Grundriss) | qFloorPlan | S1, X3 |
+| 6 | X1 SolidWorks-Prep (integriert; X0/X2/X3 entfallen, s. xSeriesPlan.md) | qSemiAutoRecon | R13, S2 (erledigt) |
+| 7 | G1–G2 qFloorPlan (Elemente, Grundriss) | qFloorPlan | S1, R20 (erledigt); Export-Zugangsform vor G2 klären |
 | 8 | K1–K2 qTargetMarker + **eigener PR (Türöffner)** | qTargetMarker | unabhängig — füllt Lücken in 2–7; PR vor Zeile 9 |
 | 9 | PR-Formalien + M3 Teil 4 → Upstream-PR | qSemiAutoRecon | RFC-Feedback, V82, K-PR-Erfahrung |
 | 10 | Z1 Zylinder Stufe 1; G3/X4/K3 nach Trigger | div. | E1, RFC |
@@ -454,9 +407,9 @@ bewusst voraus.
 
 | D | Frage | Status / Default |
 |---|---|---|
-| D1 | DXF-Export-UI in Export-Reiter verschieben? | **Entschieden: Nein.** R13 wie spezifiziert im Trim-&-Relations-Reiter; Export-Schicht UI-agnostisch, X3 reicht sie später durch. |
-| D2 | Export-Funktionen: 4. Reiter vs. eigenes Plugin | **Entschieden: eigenes Fork-Plugin qCadExport** (Johannes' Instinkt, bestätigt). |
-| D3 | X2-Zielformat(e) Punktwolken-Export | Offen. Default-Empfehlung XYZ + Subsampling; nach Praxistest mit ScanTo3D entscheiden. |
+| D1 | DXF-Export-UI in Export-Reiter verschieben? | **Entschieden: Nein.** R13 wie spezifiziert im Trim-&-Relations-Reiter; Export-Schicht UI-agnostisch. (Hinweis 2026-07-20: X3 entfallen — der Export bleibt dauerhaft im Plugin, X1 dockt dort an.) |
+| D2 | Export-Funktionen: 4. Reiter vs. eigenes Plugin | **Revidiert (2026-07-20, Johannes):** Integration IN qSemiAutoRecon (fork-first, spätere Vereinzelung beim PR-Zuschnitt möglich). Ursprüngliche Entscheidung (Fork-Plugin qCadExport) aufgehoben. |
+| D3 | X2-Zielformat(e) Punktwolken-Export | **Aufgelöst (2026-07-20):** X2 eingedampft — X1 erzeugt die transformierte Kopie, gespeichert wird mit CC-nativen Exportern/Subsampling. Kein eigenes Format zu entscheiden. |
 | D4 | IFC-Export | **Zurückgestellt.** Trigger: erster BIM-pflichtiger Auftrag. |
 | D5 | S1: Führungsregel in Snap-Gruppen | **Entschieden (2026-07-19, Johannes):** größte Fläche (bzw. meiste Punkte, falls Fläche nicht verfügbar) führt jede Snap-Gruppe. Umgesetzt in `PlaneRegularizer::computeProposals()`. |
 | D6 | qFloorPlan upstream-fähig entwickeln? | Offen. Default: fork-only starten, englische Strings von Anfang an (billige Option offenhalten). |

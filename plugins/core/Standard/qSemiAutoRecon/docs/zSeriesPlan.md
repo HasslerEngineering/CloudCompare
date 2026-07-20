@@ -31,7 +31,8 @@ festlegen (beide gehören zur ersten Ausbaustufe, Z3 ausdrücklich später):
 - Seed-basiertes Zylinderwachstum auf Reiter 1 (Analogie zum Ebenen-Seed-Workflow:
   Capture-Geste, Dwell-Analyse, Radius-Vorschau — bestehende UX-Muster wiederverwenden).
 - Ausgabe: Achse + Radius + Länge je Zylinder (benannte Entity, Metadaten-Konvention im
-  Stil der `kMeta*`-Keys; ins X0-Schnittstellen-Dokument aufnehmen, sobald es existiert).
+  Stil der `kMeta*`-Keys; in `docs/metadataKeys.md` aufnehmen — das Schnittstellen-Dokument
+  existiert seit R20, X0 ist entfallen).
 - Export: DXF-Achslinien über die bestehende R13/R19-Export-Schicht (inkl. S2-Arbeits-KS,
   das die Export-Pipeline ohnehin durchläuft).
 
