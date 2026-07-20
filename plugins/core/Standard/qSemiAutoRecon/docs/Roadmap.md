@@ -208,6 +208,9 @@ englische Strings). Im RFC als geplantes Feature erwähnbar.
 
 ## 5. Phase 3 — X-Serie: qCadExport (fork-only Plugin)
 
+> Projektplan angelegt (2026-07-20): `plugins/core/Standard/qCadExport/docs/projectPlan.md`
+> — Arbeitsgrundlage für Umsetzungs-Sessions, dort auch der aktuelle Stand.
+
 **Entscheidung D2 (Empfehlung angenommen):** Export-Sonderfunktionen kommen NICHT als
 vierter Reiter in qSemiAutoRecon, sondern als eigenständiges Plugin im Fork. Begründung:
 (a) upstream bleibt sauber — ein SolidWorks-spezifischer Reiter wäre ein PR-Malus und
@@ -270,6 +273,8 @@ Orientierungsmatrix (Z-hoch → Y-hoch) vor dem SolidWorks-Import.
 
 ## 6. Phase 4 — G-Serie: qFloorPlan (Grundriss & Wanddicken)
 
+> Projektplan angelegt (2026-07-20): `plugins/core/Standard/qFloorPlan/docs/projectPlan.md`.
+
 **Nutzen:** Aus dem Facet-Modell entstehen Wände/Platten mit Dicke — der Schritt von
 "Flächen" zu "Bauteilen". Ausgabe als bemaßbarer 2D-Grundriss und perspektivisch als
 Volumengeometrie. Kern-Deliverable im Bestandsaufmaß.
@@ -318,6 +323,9 @@ Setzt S1 voraus (Snapping ist hier Pflicht, nicht Option) und profitiert von S2
 
 ## 7. Phase 5 — Z-Serie: Zylinder-Fitting (Langfrist, qSemiAutoRecon)
 
+> Projektplan angelegt (2026-07-20): `docs/zSeriesPlan.md` (bewusst IN qSemiAutoRecon —
+> die Z-Serie ist kein Satellitenplugin).
+
 **Nutzen:** Größter strategischer Hebel (Rohre, Geländer, Stützen), aber teuerste
 Architekturänderung — die gesamte Relations-Maschinerie ist ebenenzentriert.
 
@@ -337,6 +345,8 @@ erst bei konkretem Projektbedarf.
 ---
 
 ## 8. Phase 6 — K-Serie: qTargetMarker (eigenständiges Plugin, eigener Upstream-PR)
+
+> Projektplan angelegt (2026-07-20): `plugins/core/Standard/qTargetMarker/docs/projectPlan.md`.
 
 **Nutzen:** Subpixel-genaue Mittelpunkte von Schachbrett-Targets aus Intensitäts-/RGB-
 Kontrast — Passpunktlisten für Registrierung, Georeferenzierung und CAD-Referenzierung.
