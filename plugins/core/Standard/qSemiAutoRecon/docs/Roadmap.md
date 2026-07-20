@@ -237,10 +237,14 @@ ablesbar. Aggregation bei Überlapp per Min-|d| (E2-Regel).
 > `qCadExport`-Plan ist gelöscht (Historie in git). Aktuelle Arbeitsgrundlage:
 > **`docs/xSeriesPlan.md`** — dort auch die Konsequenzen: X0 entfällt (Schnittstellen-
 > Dokument = `docs/metadataKeys.md`, R20), X3 entfällt (Export ist bereits im Plugin),
-> X2 eingedampft auf "X1 erzeugt transformierte Kopie, Speichern per CC-Bordmitteln"
-> (D3 aufgelöst). Verbleibender Kern-Task: **X1 SolidWorks-Vorbereitung** (Y-up-Export-
+> X2-alt (Wolken-Export) eingedampft auf "X1 erzeugt transformierte Kopie, Speichern per
+> CC-Bordmitteln" (D3 aufgelöst). Kern-Tasks: **X1 SolidWorks-Vorbereitung** (Y-up-Export-
 > Option + "Prepare copy for SolidWorks" + Presets via S0-Config; Präzisions-V-Schritt
-> Global Shift bleibt Pflicht). X4/IFC unverändert zurückgestellt (D4).
+> Global Shift bleibt Pflicht) und **X2 neu (Entscheidung Johannes 2026-07-20):
+> Facet-Konturen-Export + SolidWorks-VBA-Makro** — Facets werden direkt als
+> Oberflächenkörper in SolidWorks erzeugt (Namen + Gruppenfarben), STEP nur noch
+> Ausbaustufe auf derselben Export-Datei (D8 angepasst). X4/IFC unverändert
+> zurückgestellt (D4).
 
 ---
 
@@ -391,7 +395,7 @@ gegenseitige Kopplung (D10).
 | 3 | T26/T27, R16; RFC posten | qSemiAutoRecon | R13 (für R16) |
 | 4 | E1 Evaluation | qSemiAutoRecon | Phase 0.1 |
 | 5 | S1 Snapping, S2 Arbeits-KS; T28 Seed-Verwaltung (Lückenfüller ab Phase 0.1) | qSemiAutoRecon | R13-Empirie (S); komb. Abnahme (T28) |
-| 6 | X1 SolidWorks-Prep (integriert; X0/X2/X3 entfallen, s. xSeriesPlan.md) | qSemiAutoRecon | R13, S2 (erledigt) |
+| 6 | X1 SolidWorks-Prep + X2 neu Konturen-Export/VBA-Makro (integriert; X0/X3 entfallen, s. xSeriesPlan.md) | qSemiAutoRecon | R13, S2 (erledigt) |
 | 7 | G1–G2 qFloorPlan (Elemente, Grundriss) | qFloorPlan | S1, R20 (erledigt); Export-Zugangsform vor G2 klären |
 | 8 | K1–K2 qTargetMarker + **eigener PR (Türöffner)** | qTargetMarker | unabhängig — füllt Lücken in 2–7; PR vor Zeile 9 |
 | 9 | PR-Formalien + M3 Teil 4 → Upstream-PR | qSemiAutoRecon | RFC-Feedback, V82, K-PR-Erfahrung |
@@ -414,7 +418,7 @@ bewusst voraus.
 | D5 | S1: Führungsregel in Snap-Gruppen | **Entschieden (2026-07-19, Johannes):** größte Fläche (bzw. meiste Punkte, falls Fläche nicht verfügbar) führt jede Snap-Gruppe. Umgesetzt in `PlaneRegularizer::computeProposals()`. |
 | D6 | qFloorPlan upstream-fähig entwickeln? | Offen. Default: fork-only starten, englische Strings von Anfang an (billige Option offenhalten). |
 | D7 | G1: Bezugsseite/Dickenrichtung | Offen. Default: führende Fläche = Bezugsseite, Dicke einseitig. |
-| D8 | Volumen/STEP-Ausgabe: Plugin vs. externes Tool | Offen. Default: externes Konverter-Tool, keine OCC-Abhängigkeit im Plugin. |
+| D8 | Volumen/STEP-Ausgabe: Plugin vs. externes Tool | **Angepasst (2026-07-20, Johannes):** Facet-FLÄCHEN gehen per X2 neu (Konturen-CSV + SolidWorks-VBA-Makro) direkt nach SolidWorks — ohne STEP. STEP bleibt optionale Ausbaustufe auf derselben CSV (extern, keine OCC-Abhängigkeit im Plugin — gilt weiterhin auch für G3-Volumen). |
 | D9 | K1: Linienkreuz achsparallel vs. entlang Schachbrettkanten | Offen. Default: entlang der erkannten Kanten (visuelle Verifikation der Erkennung). |
 | D10 | K-Serie: Code-Reuse PlaneFitter | **Entschieden: Kopie der Engine-Klasse**, keine Plugin-zu-Plugin-Abhängigkeit (PR-Unabhängigkeit). |
 | D11 | K2: Stanzregion Markerkreis vs. erkanntes Quadrat | Offen. Default: Markerkreis (funktioniert auch bei schwacher Erkennung). |

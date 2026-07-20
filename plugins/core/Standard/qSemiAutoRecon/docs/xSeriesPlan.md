@@ -6,7 +6,10 @@ fork-first-Strategie, für einen späteren Upstream-PR wird nach Absprache wegge
 vereinzelt, was zu viel ist). Der alte Satellitenplan ist mit diesem Commit gelöscht;
 Historie in git.
 
-Status: **nicht begonnen — ab sofort startbar** (alle Voraussetzungen erfüllt).
+Status: **nicht begonnen — ab sofort startbar** (alle Voraussetzungen erfüllt; Umsetzung
+auf Nutzerwunsch 2026-07-20 bewusst noch nicht gestartet). Empfohlene Reihenfolge: X1 und
+X2 in einer bzw. zwei direkt aufeinanderfolgenden Sessions (teilen sich die
+Transformationskette).
 
 ## 1. Was die Integration auflöst (Review-Befunde 2026-07-20)
 
@@ -16,10 +19,11 @@ Status: **nicht begonnen — ab sofort startbar** (alle Voraussetzungen erfüllt
 - **X3 (DXF-Durchreiche): ENTFÄLLT.** Der DXF/CSV-Export IST im Plugin (R13/R19, Reiter 2)
   und durchläuft bereits Global Shift → S2-WorkingFrame → mm. X1 ergänzt dort nur die
   SolidWorks-Orientierung. Kein Link-/Kopier-Problem mehr.
-- **X2 (Punktwolken-Export): EINGEDAMPFT** (ROI-Befund: CC exportiert Wolken nativ als
+- **X2 alt (Punktwolken-Export): EINGEDAMPFT** (ROI-Befund: CC exportiert Wolken nativ als
   ASCII/PLY/E57 inkl. Subsampling-Werkzeugen). Es bleibt nur: X1 erzeugt die transformierte
   KOPIE, gespeichert wird mit CC-Bordmitteln. **D3 damit aufgelöst** (kein eigenes
-  Zielformat zu entscheiden).
+  Zielformat zu entscheiden). Die Task-Nummer X2 ist NEU BELEGT (s. Abschnitt 3 —
+  Konturen-Export + SolidWorks-VBA-Makro, Entscheidung Johannes 2026-07-20).
 
 ## 2. X1 — SolidWorks-Vorbereitung (der verbleibende Kern-Task)
 
@@ -48,14 +52,33 @@ Status: **nicht begonnen — ab sofort startbar** (alle Voraussetzungen erfüllt
 5. **UI-Ort** (bei Spec festlegen, kleine Entscheidung): Export-Gruppe Reiter 2 erweitern
    vs. eigene "CAD Export"-Gruppe. Kein vierter Reiter nötig, solange es zwei Controls sind.
 
-## 3. X4 — IFC-Export (ZURÜCKGESTELLT, D4 unverändert)
+## 3. X2 (NEU) — Facet-Konturen-Export + SolidWorks-VBA-Makro (Entscheidung Johannes 2026-07-20)
+
+**Ziel:** Facets landen als echte OBERFLÄCHENKÖRPER direkt in SolidWorks — ohne STEP-Umweg,
+ohne Python-/OpenCASCADE-Abhängigkeit. Zwei Bausteine auf einer gemeinsamen Datenbasis:
+
+1. **Plugin-Seite — maschinenlesbarer Konturen-Export:** je Facette geordnete
+   Kontur-Eckpunkte + Bohrungs-Innenkonturen (R16) + Name/`SASR.EntityId`/Gruppe/
+   Gruppenfarbe. Durch die volle Transformationskette (Global Shift → Arbeits-KS →
+   Y-up), aber in **Projekteinheit METER** — die SolidWorks-API rechnet intern immer in
+   Metern, die Einheiten-Konvertierung gehört ins Makro, nicht in die Datei. Schema als
+   dokumentierte Tabelle (Stil `metadataKeys.md`).
+2. **Makro-Seite — VBA-Makro** (`tools/solidworks/` im Repo): liest die Datei
+   (Dateidialog), erzeugt je Facette Skizze + "Ebene Fläche" (Bohrungen als
+   Innenkonturen), benennt die Körper nach Facet-Namen und färbt sie nach den
+   Gruppenfarben. Testbarkeit: SolidWorks ist von den Agenten NICHT ausführbar — der
+   Test-Loop liegt bei Johannes (Prüfliste + Würfel-Rezept-Test-CSV sind
+   Pflicht-Deliverables der Umsetzungs-Session; 1-2 Iterationsrunden einplanen).
+
+**STEP als Ausbaustufe (D8 angepasst):** Ein externer Python/OCC-Konverter (CSV → STEP)
+bleibt als spätere Option auf DERSELBEN Export-Datei dokumentiert — kein eigener Task mehr,
+Trigger: Bedarf für ein anderes Ziel-CAD. Die Plugin-Seite ist bewusst konsumenten-neutral.
+
+## 4. X4 — IFC-Export (ZURÜCKGESTELLT, D4 unverändert)
 
 Trigger: erster BIM-pflichtiger Auftrag. Keine Architekturvorleistung.
 
-**STEP-Hinweis:** STEP bleibt ein EXTERNES Konverter-Tool (D8/G3: CSV/JSON → Python/OCC →
-STEP); es erhält bereits Frame-/X1-transformierte Daten und braucht keine eigene KS-Logik.
-
-## 4. Konsequenzen für andere Serien
+## 5. Konsequenzen für andere Serien
 
 - **G-Serie (qFloorPlan):** Referenz "X3-Schicht" ist obsolet — G2 exportiert über die
   qSemiAutoRecon-Export-Schicht; die NUTZUNGSFORM (gemeinsame Lib vs. Datenstrom, da
