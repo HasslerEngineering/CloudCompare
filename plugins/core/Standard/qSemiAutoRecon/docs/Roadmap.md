@@ -206,6 +206,27 @@ englische Strings). Im RFC als geplantes Feature erwähnbar.
 
 ---
 
+## 4b. E-Serie Ausbau — E3/E4 (Evaluation-Reiter, Nutzeranforderung 2026-07-20)
+
+Umsetzungsprompts liegen fertig vor: `docs/prompts/P20-e3-png-export-legende.md` und
+`docs/prompts/P21-e4-lot-abweichung.md`. Entscheidungen von Johannes (2026-07-20) sind dort
+verbindlich eingetragen.
+
+### E3 — PNG-Export des Viewports mit CAE-Farblegende
+
+Nach der Abstandsanalyse den aktuellen Viewport als PNG exportieren, mit selbst gerenderter
+CAE-Legende (Farbbalken der angezeigten SF-Rampe, SF-Name, mm-Ticks, Datum; Entscheidung:
+EIGENE Legende statt der eingebauten CC-Farbskala). Auflösungsfaktor 1x-4x.
+
+### E4 — Lot-Abweichungs-Analyse für schiefe Wände
+
+Je selektierter (nahezu) vertikaler Facette entsteht eine IDEAL LOTRECHTE Facette durch die
+gemeinsame Boden-Schnittlinie (Referenz: GLOBALES Z — Entscheidung gegen das S2-Frame,
+Frame-Variante nur Ausbaustufe; Ideal-Facetten bleiben als sichtbare Entities im DB-Tree).
+Punkte im Wand-Scope erhalten das SF `SASR_PlumbDeviation` = signierter Abstand zur
+Ideal-Ebene, symmetrische Farbskala mit neutraler Mitte — Kipprichtung und -maß direkt
+ablesbar. Aggregation bei Überlapp per Min-|d| (E2-Regel).
+
 ## 5. Phase 3 — X-Serie: qCadExport (fork-only Plugin)
 
 > Projektplan angelegt (2026-07-20): `plugins/core/Standard/qCadExport/docs/projectPlan.md`
@@ -325,6 +346,12 @@ Setzt S1 voraus (Snapping ist hier Pflicht, nicht Option) und profitiert von S2
 
 > Projektplan angelegt (2026-07-20): `docs/zSeriesPlan.md` (bewusst IN qSemiAutoRecon —
 > die Z-Serie ist kein Satellitenplugin).
+>
+> **Scope-Erweiterung (Nutzeranforderung 2026-07-20):** Die Z-Serie umfasst neben runden
+> Profilen auch RECHTECKPROFILE (z. B. Holzbalken im Dachstuhl, fitbar bei nur zwei
+> sichtbaren Seiten; Querschnitt automatisch aus sichtbarer Ausdehnung + optionale
+> Maßeingabe als Override) sowie — ausdrücklich SPÄTER — offene Stahlträgerprofile
+> (HEB/IPE/…). Details: `docs/zSeriesPlan.md` Abschnitt 3.
 
 **Nutzen:** Größter strategischer Hebel (Rohre, Geländer, Stützen), aber teuerste
 Architekturänderung — die gesamte Relations-Maschinerie ist ebenenzentriert.

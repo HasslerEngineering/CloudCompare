@@ -21,7 +21,12 @@ die gesamte Relations-/Trim-Maschinerie (Reiter 2) ist ebenenzentriert.
 3. Konkreter Projektbedarf (Rohre/Stützen in einem echten Auftrag) — die Roadmap koppelt
    die Spezifikation bewusst daran.
 
-## 3. Erste Ausbaustufe Z1 (bewusst klein — mehr ist NICHT festgelegt)
+## 3. Erste Ausbaustufen (Profil-Scope: Nutzeranforderung 2026-07-20)
+
+Die Z-Serie deckt DREI Profilklassen ab; Reihenfolge Z1a/Z1b bei der Spezifikation
+festlegen (beide gehören zur ersten Ausbaustufe, Z3 ausdrücklich später):
+
+### Z1a — Runde Profile (Zylinder)
 
 - Seed-basiertes Zylinderwachstum auf Reiter 1 (Analogie zum Ebenen-Seed-Workflow:
   Capture-Geste, Dwell-Analyse, Radius-Vorschau — bestehende UX-Muster wiederverwenden).
@@ -29,8 +34,27 @@ die gesamte Relations-/Trim-Maschinerie (Reiter 2) ist ebenenzentriert.
   Stil der `kMeta*`-Keys; ins X0-Schnittstellen-Dokument aufnehmen, sobald es existiert).
 - Export: DXF-Achslinien über die bestehende R13/R19-Export-Schicht (inkl. S2-Arbeits-KS,
   das die Export-Pipeline ohnehin durchläuft).
-- **KEINE Trim-/Relations-Integration in Stufe 1** — Zylinder bleiben eigenständige
-  Ergebnisse neben den Ebenen.
+
+### Z1b — Rechteckprofile (z. B. Holzbalken im Dachstuhl)
+
+- **Kernanforderung (Johannes, 2026-07-20):** Rechtecke müssen fitbar sein, wenn NUR ZWEI
+  Seiten sichtbar sind (typischer Dachstuhl-Blick auf einen Balken).
+- Ansatz: zwei benachbarte Ebenen fitten (Seed auf jeder sichtbaren Seite oder ein Seed
+  mit Zwei-Ebenen-Trennung), gemeinsame Kante = Schnittlinie = Balkenachse/-orientierung.
+- **Querschnittsmaße (Entscheidung Johannes, 2026-07-20): Auto + optionale Maßeingabe.**
+  Default: Querschnitt aus der sichtbaren Ausdehnung der zwei gefitteten Seiten abgeleitet;
+  optional bekannte Maße eingebbar (z. B. 12x16 cm), die das Auto-Maß überschreiben
+  (bei teilverdeckten Seiten ist das Auto-Maß systematisch zu klein — im UI kenntlich
+  machen, welches Maß gilt).
+- Ausgabe: Achse + Querschnitt (b x h) + Orientierung + Länge; Export analog Z1a.
+
+### Z3 — Offene Stahlträgerprofile (HEB/IPE/…, AUSDRÜCKLICH SPÄTER)
+
+- Nutzeranforderung 2026-07-20: gewünscht, aber nicht sofort — Profil-Matching gegen
+  Normprofil-Kataloge erst nach bewährter Z1a/Z1b-Mathematik, eigener Task.
+
+**Für alle Stufen: KEINE Trim-/Relations-Integration in der ersten Ausbaustufe** —
+Profil-Ergebnisse bleiben eigenständige Entities neben den Ebenen.
 
 ## 4. Architektur-Vorgaben (aus den bestehenden Konventionen)
 
