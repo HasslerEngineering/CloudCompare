@@ -6,6 +6,11 @@
 // B34b: reuses the single isolated meters<->millimeters conversion factor (R19/B33) for the
 // millimeter-formatted console diagnostic line below, same as SeededPlaneDialog.cpp.
 #include "../../TrimRelations/include/DxfUnits.h"
+// R20: shared SASR.EntityId key/name constants + the pure allocation rule -- see
+// EntityIdRegistry.h's doc comment for why qPlaneRelations and this class each keep their own
+// CC/Qt-bound find-or-create/allocate/ensure trio against the SAME constants, same precedent as
+// the DxfUnits.h include above.
+#include "../../TrimRelations/include/EntityIdRegistry.h"
 
 #include <ccColorTypes.h>
 #include <ccGenericGLDisplay.h>
@@ -1949,6 +1954,71 @@ ccHObject* SeededPlanePlugin::findExistingResultsRoot(ccPointCloud* cloud) const
 	return nullptr;
 }
 
+ccHObject* SeededPlanePlugin::findOrCreateEntityIdRegistryRoot() const
+{
+	if (!m_app || !m_app->dbRootObject())
+	{
+		return nullptr;
+	}
+
+	ccHObject* dbRoot = m_app->dbRootObject();
+	for (unsigned i = 0; i < dbRoot->getChildrenNumber(); ++i)
+	{
+		ccHObject* child = dbRoot->getChild(i);
+		if (child && child->getMetaData(EntityIdRegistry::kMetaCollectionType).toString()
+		                 == QString(EntityIdRegistry::kCollectionTypeValue))
+		{
+			return child;
+		}
+	}
+
+	// R20: same project-wide-singleton pattern qPlaneRelations::findOrCreateEntityIdRegistryRoot()
+	// uses -- a pure metadata anchor (no children ever). Whichever plugin half (this class or
+	// qPlaneRelations) creates it first is found by the other via the shared
+	// EntityIdRegistry.h constants.
+	ccHObject* root = new ccHObject(EntityIdRegistry::kRegistryRootName);
+	QVariantMap metadata;
+	metadata[EntityIdRegistry::kMetaCollectionType] = QString(EntityIdRegistry::kCollectionTypeValue);
+	metadata[EntityIdRegistry::kMetaNextEntityId] = 1;
+	root->setMetaData(metadata, true);
+	root->setEnabled(false); // internal bookkeeping, never meant to be seen/edited by the user
+	dbRoot->addChild(root);
+	m_app->addToDB(root, false, false, false, false);
+	return root;
+}
+
+int SeededPlanePlugin::allocateEntityId() const
+{
+	ccHObject* root = findOrCreateEntityIdRegistryRoot();
+	if (!root)
+	{
+		return 0; // no m_app/dbRoot -- should not happen in practice
+	}
+	const int currentNextFreeId = root->getMetaData(EntityIdRegistry::kMetaNextEntityId).toInt();
+	const EntityIdRegistry::AllocationResult result = EntityIdRegistry::allocate(currentNextFreeId);
+	root->setMetaData(EntityIdRegistry::kMetaNextEntityId, result.nextFreeId);
+	return result.assignedId;
+}
+
+int SeededPlanePlugin::ensureEntityId(ccHObject* entity) const
+{
+	if (!entity)
+	{
+		return 0;
+	}
+	if (entity->hasMetaData(EntityIdRegistry::kMetaEntityId))
+	{
+		const int existing = entity->getMetaData(EntityIdRegistry::kMetaEntityId).toInt();
+		if (existing > 0)
+		{
+			return existing;
+		}
+	}
+	const int freshId = allocateEntityId();
+	entity->setMetaData(EntityIdRegistry::kMetaEntityId, freshId);
+	return freshId;
+}
+
 void SeededPlanePlugin::applyPlaneMetadata(ccPlane* planeEntity, const SeedRegion& seed, const FittedPlane& plane) const
 {
 	if (!planeEntity)
@@ -1979,6 +2049,13 @@ void SeededPlanePlugin::applyPlaneMetadata(ccPlane* planeEntity, const SeedRegio
 	metadata.insert(kMetaMaxNormalAngleDeg, seed.fitParameters.maxNormalAngleDeg);
 	metadata.insert(kMetaAdaptiveRefit, seed.fitParameters.adaptiveRefit);
 	metadata.insert(kMetaMaxSeedOffset, seed.fitParameters.maxSeedOffset);
+	// R20 (docs/prompts/P22-r20-topologie-persistenz.md): stable, .bin-survivable facet identity
+	// -- always a FRESH id (never ensureEntityId()), since `planeEntity` here is always a
+	// brand-new ccPlane (createPlaneEntity(), called just before this by both call sites) --
+	// a refit replaces the whole entity rather than mutating one in place, see
+	// allocateEntityId()'s own doc comment (SeededPlanePlugin.h) for why that means "new entity,
+	// new id" is the correct (not merely simplest) choice here.
+	metadata.insert(EntityIdRegistry::kMetaEntityId, allocateEntityId());
 
 	// T28 (P12 point 5 / V-Schritt): group color is only meaningful for a grouped plane -- an
 	// ungrouped seed's plane simply has no kMetaGroupColor* keys at all (rather than writing a

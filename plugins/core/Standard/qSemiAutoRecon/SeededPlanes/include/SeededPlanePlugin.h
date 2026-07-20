@@ -177,6 +177,30 @@ private:
 	//! the multi-root edge case), or nullptr if none exists (caller falls back to creating a
 	//! new root, unchanged behavior).
 	ccHObject* findExistingResultsRoot(ccPointCloud* cloud) const;
+	//! R20 (docs/prompts/P22-r20-topologie-persistenz.md): finds (or lazily creates) the
+	//! project-wide "SASR Entity Registry" singleton root (EntityIdRegistry.h's
+	//! kRegistryRootName/kMetaCollectionType/kCollectionTypeValue) among
+	//! m_app->dbRootObject()'s DIRECT children -- shared verbatim (same constants) with
+	//! qPlaneRelations' own identically-named trio, so both plugin halves allocate
+	//! SASR.EntityId from the SAME counter (see qPlaneRelations.h's copy of this doc comment for
+	//! why this can't be a single shared implementation instead: SeededPlanes/TrimRelations are
+	//! separate classes, merged only at the plugin-DLL level, see AGENTS.md).
+	ccHObject* findOrCreateEntityIdRegistryRoot() const;
+	//! R20: allocates and returns a fresh, project-wide-unique SASR.EntityId (>= 1; 0 only on
+	//! failure, e.g. no m_app). Every ccPlane entity this plugin creates (initial fit or a
+	//! refit's replacement entity) gets a FRESH id, never a reused one -- a refit always builds a
+	//! brand-new ccPlane (createPlaneEntity()) rather than mutating the previous one in place, so
+	//! a fresh identity per created entity matches that existing "replace, don't mutate"
+	//! architecture (same philosophy as qPlaneRelations' trim facets, which likewise always get
+	//! a new SASR.EntityId + a SASR.SupersedesId back to whatever they replaced). Reiter 1 has no
+	//! equivalent "hide + tag Superseded" mechanism to hang a SupersedesId off of, so refit
+	//! lineage is NOT chained here -- documented gap, see docs/metadataKeys.md /
+	//! session-handoff.md's R20 entry.
+	int allocateEntityId() const;
+	//! R20: returns `entity`'s existing SASR.EntityId metadata if already present, otherwise
+	//! allocates a fresh one via allocateEntityId(), writes it, and returns it -- the backfill
+	//! path for a facet that predates R20 tagging.
+	int ensureEntityId(ccHObject* entity) const;
 
 private:
 	QAction* m_action;

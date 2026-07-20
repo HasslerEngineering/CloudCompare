@@ -9,6 +9,7 @@ add_executable( ${PROJECT_NAME}
 	${CMAKE_CURRENT_LIST_DIR}/../src/PlaneRegularizer.cpp
 	${CMAKE_CURRENT_LIST_DIR}/../src/DxfCsvBuilder.cpp
 	${CMAKE_CURRENT_LIST_DIR}/../src/WorkingFrame.cpp
+	${CMAKE_CURRENT_LIST_DIR}/../src/EntityIdRegistry.cpp
 	${CMAKE_CURRENT_LIST_DIR}/TestRunner.h
 	${CMAKE_CURRENT_LIST_DIR}/main.cpp
 	${CMAKE_CURRENT_LIST_DIR}/test_relation_engine.cpp
@@ -16,6 +17,7 @@ add_executable( ${PROJECT_NAME}
 	${CMAKE_CURRENT_LIST_DIR}/test_dxf_csv_builder.cpp
 	${CMAKE_CURRENT_LIST_DIR}/test_dxf_units.cpp
 	${CMAKE_CURRENT_LIST_DIR}/test_working_frame.cpp
+	${CMAKE_CURRENT_LIST_DIR}/test_entity_id_registry.cpp
 )
 
 target_link_libraries( ${PROJECT_NAME} PRIVATE CCCoreLib )

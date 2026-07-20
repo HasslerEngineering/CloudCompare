@@ -213,9 +213,14 @@ private:
 	//! computeAndBuildResults() (reads back the Interactive subfolder only, to build the
 	//! exclude-pairs set and feed the corner step -- see R9h) and, since R18,
 	//! onExportDxfRequested() (same resolution for the live-computed EDGES/CORNERS content).
+	//! R20: `stableIdFallbackCount` (optional, default nullptr) is incremented once per edge
+	//! resolved only via resolveEdgeRelation()'s SASR.EntityId fallback -- a diagnostic count for
+	//! computeAndBuildResults()'s/rebuildCornersFromExistingEdges()'s own trace output ("N
+	//! edge(s) recovered via the .bin-stable id after a reload"), not read by any other logic.
 	void collectResolvedEdgeRelations(ccHObject* group, const std::vector<PlanarEntityAdapter::CollectedEntity>& collected,
 	                                  const std::unordered_map<unsigned, unsigned>& supersessionRedirects,
-	                                  std::vector<PlaneRelation>& outRelations, QStringList* skippedEdgeNames) const;
+	                                  std::vector<PlaneRelation>& outRelations, QStringList* skippedEdgeNames,
+	                                  int* stableIdFallbackCount = nullptr) const;
 	//! R9h: reconstructs a corner-detection-ready PlaneRelation from an existing edge entity
 	//! (auto or interactive), resolving its two source planes by unique ID (not name -- see V7)
 	//! against `collected`, and reading edgeStart/edgeEnd directly off the polyline's own
@@ -225,10 +230,14 @@ private:
 	//! Trim has since superseded is redirected, iteratively/chained, to the current facet that
 	//! replaced it, bounded by kMaxSupersessionRedirectDepth to rule out any (in practice
 	//! impossible, since a facet's own UniqueID is assigned after -- and can't equal -- the
-	//! source it replaces) redirect cycle).
+	//! source it replaces) redirect cycle) AND unresolvable via the R20 SASR.EntityId fallback
+	//! (see the .cpp's resolveStableEntityId(), the ordinary path for an edge that survived a
+	//! .bin reload, V82). `usedStableIdFallback` (optional, default nullptr): set to true if
+	//! either side only resolved via that R20 fallback -- callers use this purely for a
+	//! diagnostic trace, not to change behaviour.
 	bool resolveEdgeRelation(ccPolyline* edge, const std::vector<PlanarEntityAdapter::CollectedEntity>& collected,
 	                         const std::unordered_map<unsigned, unsigned>& supersessionRedirects,
-	                         PlaneRelation& outRelation) const;
+	                         PlaneRelation& outRelation, bool* usedStableIdFallback = nullptr) const;
 	//! R9h: read-only counterpart to findOrCreateInteractiveGroup() -- returns nullptr instead
 	//! of creating the subfolder if it doesn't exist yet.
 	ccHObject* findInteractiveGroup(ccHObject* root) const;
@@ -236,10 +245,18 @@ private:
 	//! Relations no longer creates auto "IntersectionEdge" entities (user decision
 	//! 2026-07-12, option a). The parameter is kept explicit (no default) so any future
 	//! auto-entity call site is a deliberate decision.
+	//! R20: also backfills/reads SASR.EntityId on `entityA`/`entityB` (ensureEntityId(), not
+	//! const-safe -- see that method's doc comment) and writes it as SASR.Edge.FacetIdA/B, the
+	//! .bin-stable counterpart to SourceA/BUniqueID above.
 	ccPolyline* createEdgeEntity(const PlaneRelation& relation, ccHObject* entityA,
-	                             ccHObject* entityB, bool interactive) const;
-	ccPointCloud* createCornerEntity(const CornerPoint& corner, const QString& nameA,
-	                                 const QString& nameB, const QString& nameC) const;
+	                             ccHObject* entityB, bool interactive);
+	//! R20: signature changed from (nameA/B/C : QString) to the source entities themselves --
+	//! names are still read off `entityA/B/C->getName()` for the existing PlaneRelations.SourceA/
+	//! B/C metadata, and ensureEntityId() additionally backfills/reads each entity's stable
+	//! SASR.EntityId, written as SASR.Corner.FacetIdA/B/C (sole call site:
+	//! rebuildCornersFromExistingEdges()).
+	ccPointCloud* createCornerEntity(const CornerPoint& corner, ccHObject* entityA,
+	                                 ccHObject* entityB, ccHObject* entityC);
 
 	//! R10b: builds a ccFacet from a trimConvexPolygon() result polygon (Plan A, R10-V0),
 	//! named "<source> (trimmed)", attached as a SIBLING of `sourceEntity` (same parent, not
@@ -434,6 +451,28 @@ private:
 	//! longer found among its children (e.g. deleted by another means) -- ALL of these fall back
 	//! to today's unchanged, byte-identical export behaviour (Roadmap S2 regression requirement).
 	bool resolveActiveWorkingFrame(WorkingFrameBasis& outBasis, QString& outName) const;
+
+	//! R20 (docs/prompts/P22-r20-topologie-persistenz.md): finds (or lazily creates) the
+	//! project-wide "SASR Entity Registry" singleton root (EntityIdRegistry.h's
+	//! kRegistryRootName/kMetaCollectionType/kCollectionTypeValue) among
+	//! m_app->dbRootObject()'s DIRECT children -- same discovery pattern as
+	//! findWorkingFramesRoot()/findOrCreateWorkingFramesRoot() above. A pure metadata anchor
+	//! (never any children of its own), shared verbatim (same constants) with
+	//! SeededPlanePlugin's own identically-named trio so both plugin halves allocate
+	//! SASR.EntityId from the SAME counter -- see EntityIdRegistry.h's doc comment for why this
+	//! can't be a single shared CC-bound implementation instead.
+	ccHObject* findOrCreateEntityIdRegistryRoot();
+	//! R20: allocates and returns a fresh, project-wide-unique SASR.EntityId (>= 1; 0 only on
+	//! failure, e.g. no m_app). Pure allocation -- does NOT write it onto any entity; most
+	//! callers want ensureEntityId() instead.
+	int allocateEntityId();
+	//! R20: returns `entity`'s existing SASR.EntityId metadata if already present (an entity
+	//! from an earlier R20-aware session, or already touched earlier this session), otherwise
+	//! allocates a fresh id via allocateEntityId(), writes it onto `entity`, and returns it --
+	//! the backfill path for a facet that predates R20 tagging or was never created by this
+	//! plugin at all (e.g. loaded from qRANSAC_SD/a foreign source, still a valid
+	//! createEdgeEntity()/createTrimmedFacetEntity() participant via PlanarEntityAdapter).
+	int ensureEntityId(ccHObject* entity);
 
 	//! S2: anchors collected so far in an in-progress Define Frame gesture (0-2 entries: floor,
 	//! then wall).

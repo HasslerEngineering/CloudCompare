@@ -5,6 +5,7 @@
 #include "../include/RegularizeReportDialog.h"
 #include "../include/DefineWorkingFrameDialog.h"
 #include "../include/WorkingFrame.h"
+#include "../include/EntityIdRegistry.h"
 #include "../include/DxfCsvBuilder.h"
 #include "../include/DxfExporter.h"
 #include "../include/DxfUnits.h"
@@ -1273,7 +1274,7 @@ void qPlaneRelations::onRegularizePlanesRequested()
 }
 
 ccPolyline* qPlaneRelations::createEdgeEntity(const PlaneRelation& relation, ccHObject* entityA,
-                                              ccHObject* entityB, bool interactive) const
+                                              ccHObject* entityB, bool interactive)
 {
 	const QString nameA = entityA->getName();
 	const QString nameB = entityB->getName();
@@ -1310,6 +1311,10 @@ ccPolyline* qPlaneRelations::createEdgeEntity(const PlaneRelation& relation, ccH
 	metadata[kMetaSourceB] = nameB;
 	metadata[kMetaSourceAUniqueId] = entityA->getUniqueID();
 	metadata[kMetaSourceBUniqueId] = entityB->getUniqueID();
+	// R20: .bin-stable counterpart to SourceA/BUniqueID above (runtime UID, does not survive a
+	// reload, V82) -- backfills entityA/B's own SASR.EntityId if either predates R20 tagging.
+	metadata[EntityIdRegistry::kMetaEdgeFacetIdA] = ensureEntityId(entityA);
+	metadata[EntityIdRegistry::kMetaEdgeFacetIdB] = ensureEntityId(entityB);
 	metadata[kMetaDirX] = relation.edgeDirection.x;
 	metadata[kMetaDirY] = relation.edgeDirection.y;
 	metadata[kMetaDirZ] = relation.edgeDirection.z;
@@ -1325,9 +1330,17 @@ ccPolyline* qPlaneRelations::createEdgeEntity(const PlaneRelation& relation, ccH
 	return edge;
 }
 
-ccPointCloud* qPlaneRelations::createCornerEntity(const CornerPoint& corner, const QString& nameA,
-                                                  const QString& nameB, const QString& nameC) const
+ccPointCloud* qPlaneRelations::createCornerEntity(const CornerPoint& corner, ccHObject* entityA,
+                                                  ccHObject* entityB, ccHObject* entityC)
 {
+	if (!entityA || !entityB || !entityC)
+	{
+		return nullptr;
+	}
+	const QString nameA = entityA->getName();
+	const QString nameB = entityB->getName();
+	const QString nameC = entityC->getName();
+
 	ccPointCloud* cloud = new ccPointCloud();
 	if (!cloud->reserve(1))
 	{
@@ -1353,6 +1366,13 @@ ccPointCloud* qPlaneRelations::createCornerEntity(const CornerPoint& corner, con
 	metadata[kMetaSourceB] = nameB;
 	metadata[kMetaSourceC] = nameC;
 	metadata[kMetaEdgeCount] = corner.edgeCount;
+	// R20: .bin-stable facet-id triple (backfills SASR.EntityId on entityA/B/C if any predates
+	// R20 tagging) -- the corner-type distinguisher stays kMetaEdgeCount above (2 or 3, already
+	// .bin-stable, see EntityIdRegistry.h's doc comment / docs/metadataKeys.md), no new key
+	// needed for that.
+	metadata[EntityIdRegistry::kMetaCornerFacetIdA] = ensureEntityId(entityA);
+	metadata[EntityIdRegistry::kMetaCornerFacetIdB] = ensureEntityId(entityB);
+	metadata[EntityIdRegistry::kMetaCornerFacetIdC] = ensureEntityId(entityC);
 	// R9d: corner points only ever come from a "Compute Relations" run.
 	metadata[kMetaSource] = QString(kSourceAuto);
 	cloud->setMetaData(metadata, true);
@@ -1460,6 +1480,12 @@ ccHObject* qPlaneRelations::createTrimmedFacetEntity(ccHObject* sourceEntity, co
 	metadata[kMetaKeepPointX] = keepPoint.x;
 	metadata[kMetaKeepPointY] = keepPoint.y;
 	metadata[kMetaKeepPointZ] = keepPoint.z;
+	// R20: .bin-stable identity for the new facet, plus its .bin-stable lineage pointer to the
+	// source (parallels kMetaTrimSourceUniqueId above, which is runtime-UID-based and therefore
+	// session-local only, V82) -- ensureEntityId() backfills sourceEntity's own SASR.EntityId if
+	// it predates R20 tagging (or was never created by this plugin) before reading it.
+	metadata[EntityIdRegistry::kMetaSupersedesId] = ensureEntityId(sourceEntity);
+	metadata[EntityIdRegistry::kMetaEntityId] = allocateEntityId();
 	facet->setMetaData(metadata, true);
 
 	// R10b: sibling of the source (same parent), NOT under the results root -- reuses
@@ -1558,6 +1584,10 @@ ccHObject* qPlaneRelations::createRegularizedFacetEntity(ccHObject* sourceEntity
 	{
 		metadata[kMetaRegularizeFamilyLeaderUniqueId] = familyLeaderEntity->getUniqueID();
 	}
+	// R20: same .bin-stable identity/lineage pair as createTrimmedFacetEntity() -- see that
+	// method's own R20 doc comment.
+	metadata[EntityIdRegistry::kMetaSupersedesId] = ensureEntityId(sourceEntity);
+	metadata[EntityIdRegistry::kMetaEntityId] = allocateEntityId();
 	facet->setMetaData(metadata, true);
 
 	// Sibling of the source (same parent), never under the results root -- same convention as
@@ -3051,13 +3081,53 @@ namespace
 		}
 		return -1;
 	}
+
+	//! R20: read-only counterpart to qPlaneRelations::ensureEntityId() -- never backfills/
+	//! writes, just reads `entity`'s SASR.EntityId if present (0 if absent, same "no id"
+	//! convention as EntityIdRegistry.h). Kept as a free function (not a class method) so it can
+	//! be called from resolveEdgeRelation()'s const context.
+	int readEntityId(ccHObject* entity)
+	{
+		if (!entity || !entity->hasMetaData(EntityIdRegistry::kMetaEntityId))
+		{
+			return 0;
+		}
+		return entity->getMetaData(EntityIdRegistry::kMetaEntityId).toInt();
+	}
+
+	//! R20: fallback counterpart to resolveUniqueIdWithRedirects() above -- finds `stableId` (a
+	//! SASR.EntityId) among `collected`'s own SASR.EntityId metadata. This is the ordinary
+	//! resolution path for an edge that was created in an EARLIER session and then survived a
+	//! .bin reload: V82 means every runtime UID (and therefore every supersession redirect entry
+	//! built from them) changes on load, but SASR.EntityId does not (EntityIdRegistry.h).
+	//! Returns -1 if `stableId <= 0` (no fallback id available, e.g. a pre-R20 edge) or no
+	//! current entity carries a matching SASR.EntityId.
+	int resolveStableEntityId(int stableId, const std::vector<PlanarEntityAdapter::CollectedEntity>& collected)
+	{
+		if (stableId <= 0)
+		{
+			return -1;
+		}
+		for (size_t i = 0; i < collected.size(); ++i)
+		{
+			if (readEntityId(collected[i].entity) == stableId)
+			{
+				return static_cast<int>(i);
+			}
+		}
+		return -1;
+	}
 }
 
 bool qPlaneRelations::resolveEdgeRelation(ccPolyline* edge,
                                          const std::vector<PlanarEntityAdapter::CollectedEntity>& collected,
                                          const std::unordered_map<unsigned, unsigned>& supersessionRedirects,
-                                         PlaneRelation& outRelation) const
+                                         PlaneRelation& outRelation, bool* usedStableIdFallback) const
 {
+	if (usedStableIdFallback)
+	{
+		*usedStableIdFallback = false;
+	}
 	if (!edge || edge->size() < 2)
 	{
 		return false;
@@ -3071,12 +3141,32 @@ bool qPlaneRelations::resolveEdgeRelation(ccPolyline* edge,
 	const unsigned uidA = edge->getMetaData(kMetaSourceAUniqueId).toUInt();
 	const unsigned uidB = edge->getMetaData(kMetaSourceBUniqueId).toUInt();
 
-	const int indexA = resolveUniqueIdWithRedirects(uidA, collected, supersessionRedirects);
-	const int indexB = resolveUniqueIdWithRedirects(uidB, collected, supersessionRedirects);
+	int indexA = resolveUniqueIdWithRedirects(uidA, collected, supersessionRedirects);
+	int indexB = resolveUniqueIdWithRedirects(uidB, collected, supersessionRedirects);
+	// R20: the raw-UID/redirect path above is a same-session fast path only -- it always fails
+	// for an edge that was persisted, then reloaded (every runtime UID changes on load, V82).
+	// Fall back to the .bin-stable SASR.Edge.FacetIdA/B (absent on a pre-R20 edge, in which case
+	// resolveStableEntityId() itself returns -1 and behaviour is unchanged from before R20).
+	if (indexA < 0)
+	{
+		indexA = resolveStableEntityId(edge->getMetaData(EntityIdRegistry::kMetaEdgeFacetIdA).toInt(), collected);
+		if (indexA >= 0 && usedStableIdFallback)
+		{
+			*usedStableIdFallback = true;
+		}
+	}
+	if (indexB < 0)
+	{
+		indexB = resolveStableEntityId(edge->getMetaData(EntityIdRegistry::kMetaEdgeFacetIdB).toInt(), collected);
+		if (indexB >= 0 && usedStableIdFallback)
+		{
+			*usedStableIdFallback = true;
+		}
+	}
 	if (indexA < 0 || indexB < 0 || indexA == indexB)
 	{
 		// One (or both) source planes aren't part of the current collection, even after
-		// following any supersession redirect chain.
+		// following any supersession redirect chain AND the SASR.EntityId fallback.
 		return false;
 	}
 
@@ -3110,7 +3200,8 @@ void qPlaneRelations::collectResolvedEdgeRelations(ccHObject* group,
                                                    const std::vector<PlanarEntityAdapter::CollectedEntity>& collected,
                                                    const std::unordered_map<unsigned, unsigned>& supersessionRedirects,
                                                    std::vector<PlaneRelation>& outRelations,
-                                                   QStringList* skippedEdgeNames) const
+                                                   QStringList* skippedEdgeNames,
+                                                   int* stableIdFallbackCount) const
 {
 	if (!group)
 	{
@@ -3127,9 +3218,14 @@ void qPlaneRelations::collectResolvedEdgeRelations(ccHObject* group,
 		ccPolyline* edge = static_cast<ccPolyline*>(child);
 
 		PlaneRelation relation;
-		if (resolveEdgeRelation(edge, collected, supersessionRedirects, relation))
+		bool usedStableIdFallback = false;
+		if (resolveEdgeRelation(edge, collected, supersessionRedirects, relation, &usedStableIdFallback))
 		{
 			outRelations.push_back(relation);
+			if (usedStableIdFallback && stableIdFallbackCount)
+			{
+				++(*stableIdFallbackCount);
+			}
 		}
 		else if (skippedEdgeNames)
 		{
@@ -3218,12 +3314,36 @@ qPlaneRelations::MaintainEdgesResult qPlaneRelations::maintainAffectedEdges(ccHO
 		             .arg(edge->getUniqueID())
 		             .arg(uidA)
 		             .arg(uidB));
-		const int indexA = resolveUniqueIdWithRedirects(uidA, collected, supersessionRedirects);
-		const int indexB = resolveUniqueIdWithRedirects(uidB, collected, supersessionRedirects);
+		int indexA = resolveUniqueIdWithRedirects(uidA, collected, supersessionRedirects);
+		int indexB = resolveUniqueIdWithRedirects(uidB, collected, supersessionRedirects);
+		// R20: same SASR.EntityId fallback as resolveEdgeRelation() -- the raw-UID path above
+		// only ever resolves within the SAME session an edge was created in; after a .bin
+		// reload every runtime UID (and redirect entry built from them) changes, V82, but
+		// SASR.Edge.FacetIdA/B do not.
+		bool usedStableIdFallback = false;
+		if (indexA < 0)
+		{
+			indexA = resolveStableEntityId(edge->getMetaData(EntityIdRegistry::kMetaEdgeFacetIdA).toInt(), collected);
+			usedStableIdFallback = usedStableIdFallback || (indexA >= 0);
+		}
+		if (indexB < 0)
+		{
+			indexB = resolveStableEntityId(edge->getMetaData(EntityIdRegistry::kMetaEdgeFacetIdB).toInt(), collected);
+			usedStableIdFallback = usedStableIdFallback || (indexB >= 0);
+		}
+		if (usedStableIdFallback)
+		{
+			// R20 verification trace (P22): confirms the fallback actually engaged for a
+			// specific edge, e.g. the first Trim/Close Corner run after a .bin reload touching
+			// a pair whose edge predates that reload.
+			traceB27(QStringLiteral("CloseCorner/MaintainEdges: edgeUid=%1 resolved via SASR.EntityId fallback (raw UID unresolvable).")
+			             .arg(edge->getUniqueID()));
+		}
 		if (indexA < 0 || indexB < 0 || indexA == indexB)
 		{
 			// Item 3: unresolvable facet lineage (or a source outside `commonParent`'s subtree
-			// entirely) -- leave this edge untouched, no assumption about what it means.
+			// entirely), even after the R20 SASR.EntityId fallback -- leave this edge untouched,
+			// no assumption about what it means.
 			++skippedUnresolvable;
 			traceB27(QStringLiteral("CloseCorner/MaintainEdges: edgeUid=%1 result=unchanged reason=unresolvable indexA=%2 indexB=%3")
 			             .arg(edge->getUniqueID())
@@ -3321,7 +3441,16 @@ int qPlaneRelations::rebuildCornersFromExistingEdges(ccHObject* root,
 	// swept by the next Compute Relations run and never read here. Result: no corner marker
 	// can exist without live interactive edges backing it (B32 impossible by construction).
 	std::vector<PlaneRelation> relations;
-	collectResolvedEdgeRelations(findInteractiveGroup(root), collected, supersessionRedirects, relations, skippedEdgeNames);
+	int stableIdFallbackCount = 0;
+	collectResolvedEdgeRelations(findInteractiveGroup(root), collected, supersessionRedirects, relations, skippedEdgeNames, &stableIdFallbackCount);
+	if (stableIdFallbackCount > 0)
+	{
+		// R20 verification trace (P22): confirms the SASR.EntityId fallback is actually doing
+		// its job -- e.g. right after a .bin reload, where every runtime UID/redirect changed
+		// (V82) but the persisted edges' SASR.Edge.FacetIdA/B still matched their source facets.
+		traceB27(QStringLiteral("R20: %1 edge(s) under 'Interactive' resolved via the SASR.EntityId fallback (raw UID unresolvable, e.g. after a .bin reload).")
+		             .arg(stableIdFallbackCount));
+	}
 
 	const std::vector<CornerPoint> corners = RelationEngine::computeCornerPoints(surfaces, relations, params);
 
@@ -3347,11 +3476,11 @@ int qPlaneRelations::rebuildCornersFromExistingEdges(ccHObject* root,
 	int cornerCount = 0;
 	for (const CornerPoint& corner : corners)
 	{
-		const QString nameA = collected[corner.indexA].entity->getName();
-		const QString nameB = collected[corner.indexB].entity->getName();
-		const QString nameC = collected[corner.indexC].entity->getName();
+		ccHObject* entityA = collected[corner.indexA].entity;
+		ccHObject* entityB = collected[corner.indexB].entity;
+		ccHObject* entityC = collected[corner.indexC].entity;
 
-		ccPointCloud* cornerEntity = createCornerEntity(corner, nameA, nameB, nameC);
+		ccPointCloud* cornerEntity = createCornerEntity(corner, entityA, entityB, entityC);
 		if (cornerEntity)
 		{
 			root->addChild(cornerEntity);
@@ -3464,7 +3593,16 @@ void qPlaneRelations::computeAndBuildResults(const RelationParams& params)
 	// the (untouched) Interactive subfolder's edges against THIS run's collection first.
 	std::vector<PlaneRelation> manualRelations;
 	QStringList skippedInteractiveEdges;
-	collectResolvedEdgeRelations(findInteractiveGroup(root), collected, supersessionRedirects, manualRelations, &skippedInteractiveEdges);
+	int stableIdFallbackCount = 0;
+	collectResolvedEdgeRelations(findInteractiveGroup(root), collected, supersessionRedirects, manualRelations, &skippedInteractiveEdges, &stableIdFallbackCount);
+	if (stableIdFallbackCount > 0)
+	{
+		// R20 verification trace (P22): same fallback as rebuildCornersFromExistingEdges()'s own
+		// trace call -- surfaced here too since Compute Relations is the entry point a user
+		// actually clicks after reloading a project.
+		traceB27(QStringLiteral("R20: %1 edge(s) under 'Interactive' resolved via the SASR.EntityId fallback (raw UID unresolvable, e.g. after a .bin reload).")
+		             .arg(stableIdFallbackCount));
+	}
 	std::vector<std::pair<int, int>> excludePairs;
 	excludePairs.reserve(manualRelations.size());
 	for (const PlaneRelation& manual : manualRelations)
@@ -5482,6 +5620,70 @@ ccHObject* qPlaneRelations::findOrCreateWorkingFramesRoot()
 	// root.
 	attachResultsRoot(root, m_app->dbRootObject());
 	return root;
+}
+
+ccHObject* qPlaneRelations::findOrCreateEntityIdRegistryRoot()
+{
+	if (!m_app || !m_app->dbRootObject())
+	{
+		return nullptr;
+	}
+
+	ccHObject* dbRoot = m_app->dbRootObject();
+	for (unsigned i = 0; i < dbRoot->getChildrenNumber(); ++i)
+	{
+		ccHObject* child = dbRoot->getChild(i);
+		if (child && child->getMetaData(EntityIdRegistry::kMetaCollectionType).toString()
+		                 == QString(EntityIdRegistry::kCollectionTypeValue))
+		{
+			return child;
+		}
+	}
+
+	// R20: same project-wide-singleton pattern as findOrCreateWorkingFramesRoot() above, but a
+	// pure metadata anchor (no children ever) -- SeededPlanePlugin has its own copy of this
+	// method (same EntityIdRegistry.h constants) so whichever plugin half creates it first is
+	// found by the other.
+	ccHObject* root = makeResultsGroup(EntityIdRegistry::kRegistryRootName);
+	QVariantMap metadata;
+	metadata[EntityIdRegistry::kMetaCollectionType] = QString(EntityIdRegistry::kCollectionTypeValue);
+	metadata[EntityIdRegistry::kMetaNextEntityId] = 1;
+	root->setMetaData(metadata, true);
+	root->setEnabled(false); // internal bookkeeping, never meant to be seen/edited by the user
+	attachResultsRoot(root, dbRoot);
+	return root;
+}
+
+int qPlaneRelations::allocateEntityId()
+{
+	ccHObject* root = findOrCreateEntityIdRegistryRoot();
+	if (!root)
+	{
+		return 0; // no m_app/dbRoot -- should not happen in practice
+	}
+	const int currentNextFreeId = root->getMetaData(EntityIdRegistry::kMetaNextEntityId).toInt();
+	const EntityIdRegistry::AllocationResult result = EntityIdRegistry::allocate(currentNextFreeId);
+	root->setMetaData(EntityIdRegistry::kMetaNextEntityId, result.nextFreeId);
+	return result.assignedId;
+}
+
+int qPlaneRelations::ensureEntityId(ccHObject* entity)
+{
+	if (!entity)
+	{
+		return 0;
+	}
+	if (entity->hasMetaData(EntityIdRegistry::kMetaEntityId))
+	{
+		const int existing = entity->getMetaData(EntityIdRegistry::kMetaEntityId).toInt();
+		if (existing > 0)
+		{
+			return existing;
+		}
+	}
+	const int freshId = allocateEntityId();
+	entity->setMetaData(EntityIdRegistry::kMetaEntityId, freshId);
+	return freshId;
 }
 
 void qPlaneRelations::refreshWorkingFrameCombo()
