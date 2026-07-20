@@ -4216,3 +4216,185 @@ jedes Mal sauber (nur `qSemiAutoRecon.dll` im Plugin-Verzeichnis).
   eigener Restpunkte-Eintrag hat das bereits vorgemerkt).
 - Kein Settings-Editor/keine JSON-Config fuer Frames -- Roadmap/Auftrag bestaetigt: Frames sind
   Projektdaten (im DB-Baum), keine Plugin-Defaults, daher KEIN neuer S0-Config-Key.
+
+## R20 umgesetzt (2026-07-20, P22-Session): Kanten-/Ecken-Topologie .bin-fest
+
+**Auftrag:** `docs/prompts/P22-r20-topologie-persistenz.md`. Anlass: qFloorPlan (G-Serie) und das
+X0-Schnittstellendokument brauchen eine maschinenlesbare, .bin-feste Zuordnung "welche Kante
+gehoert zu welchem Facet-Paar, welcher Corner zu welchen Kanten/Facetten, T-Stoss vs. L-Ecke".
+
+### V-Schritt (Pflicht, vor der finalen Konvention durchgefuehrt)
+
+Kartiert im Code (`TrimRelations/src/qPlaneRelations.cpp`, Stand vor R20):
+
+- **Kanten-Erzeugung/-Pflege:** `createEdgeEntity()` (:1275), aufgerufen von
+  `createOrUpdatePairEdge()` (:1936, Pick & Trim/Close Corner) und
+  `maintainAffectedEdges()` (:3370, Kanten-Nachpflege nach Trim/Regularize/Undo-Restore). ALLE
+  Kanten liefen bereits durch diese eine Stelle -- kein zweiter Erzeugungspfad.
+- **Corner-Erzeugung:** `createCornerEntity()` (:1333), einziger Aufrufer
+  `rebuildCornersFromExistingEdges()` (:3374, alt) -- Corners werden NIE aus Metadaten
+  zurueckgelesen, sondern bei jedem "Compute Relations"/Close Corner-Lauf aus den aktuell
+  live vorhandenen Kanten NEU berechnet (R18-Architektur, `RelationEngine::computeCornerPoints()`).
+- **Wiedererkennungs-Mechanismus (B28-Muster) fuer Reiter 2:** existiert bereits und funktioniert
+  korrekt -- `qPlaneRelations::findExistingResultsRoot(commonParent)` (Metadaten-Marker
+  `PlaneRelations.CollectionType == "RelationResults"`, Scan der direkten Kinder), aufgerufen vor
+  JEDER Trim-/Corner-/Compute-Operation. Reiter 2 hatte die B28-Fehlerklasse laut B28-Eintrag
+  NIE (bereits vor B28 korrekt implementiert).
+- **Facet-Identitaet (Kernfrage):** KEINE stabile, .bin-feste, projektweit eindeutige Identitaet
+  vorhanden -- bestaetigt genau die P22-Annahme, kein Widerspruch gefunden:
+  - `createEdgeEntity()` schreibt `PlaneRelations.SourceAUniqueID`/`B` = `entity->getUniqueID()`
+    (Laufzeit-UID).
+  - `createTrimmedFacetEntity()`/`createRegularizedFacetEntity()` schreiben
+    `PlaneRelations.TrimSourceUniqueID`/`TrimSourceChain` ebenfalls als Laufzeit-UID(s).
+  - `createCornerEntity()` (alt) schrieb NUR Namen (`PlaneRelations.SourceA/B/C`), keine ID
+    ueberhaupt -- Namen sind laut Auftrag kollisionsanfaellig bei Duplikaten.
+  - `resolveUniqueIdWithRedirects()`/`resolveEdgeRelation()` loesen Laufzeit-UIDs gegen die
+    JEWEILS AKTUELL LIVE gesammelten Facetten auf (`PlanarEntityAdapter::collect()`), inkl.
+    Supersession-Redirects (`PlaneRelations.TrimSourceUniqueID`-Kette) -- funktioniert INNERHALB
+    einer Session zuverlaessig (auch ueber mehrere Re-Trims hinweg), aber NIE ueber einen
+    `.bin`-Reload hinweg: `ccObject::fromFile()` vergibt jeder geladenen Entity eine neue
+    Laufzeit-UID (V82), eine VOR dem Speichern erzeugte Kante referenziert danach UIDs, die keine
+    aktuell lebende Entity mehr traegt -- `resolveEdgeRelation()` gibt `false` zurueck, die Kante
+    wird bei der naechsten Corner-/Kanten-Pflege stillschweigend uebersprungen ("unresolvable"),
+    OBWOHL ihre beiden Quell-Facetten (unter neuer UID) weiterhin im Baum stehen. Konkret
+    reproduzierbar bereits im einfachsten Fall (zwei nie getrimmte Original-Facetten, eine Kante
+    dazwischen, Speichern+Neuladen -- kein Trim noetig, um das Symptom auszuloesen).
+  - **Corner-Typ (T-Stoss/L-Ecke):** die Maschinerie unterscheidet das BEREITS, ueber
+    `CornerPoint::edgeCount` (`RelationEngine.h:113`, 2 oder 3 -- wie viele der drei paarweisen
+    Kanten real existieren) -- bereits seit R9d als `PlaneRelations.EdgeCount` persistiert, reiner
+    `int` ohne UID-Abhaengigkeit, uebersteht den `.bin`-Roundtrip bereits unveraendert. Keine der
+    P22-Annahmen musste hier revidiert werden, aber die Konsequenz ist: **kein neuer Key fuer den
+    Corner-Typ noetig**, nur Dokumentation (s. `docs/metadataKeys.md`).
+
+**Ergebnis:** P22s Kernannahme ("keine stabile, kollisionsfreie Facet-Identitaet vorhanden")
+bestaetigt, eigener Identitaets-Key war tatsaechlich der Kern des Tasks. Einzige Abweichung von der
+P22-Skizze: Corner-Typ brauchte keine neue Persistenz (bereits vorhanden), daher `SASR.Corner.*`
+nur als Facet-Id-Tripel umgesetzt (keine "EdgeIds"-Variante -- Kanten werden bei jeder Pflege
+geloescht+neu erzeugt, eine eigene Kanten-Identitaet waere ohne Nutzen gewesen, s. u.
+"Design-Entscheidungen").
+
+### Design-Entscheidungen
+
+- **`SASR.EntityId`:** fortlaufende, projektweit eindeutige `int`-Id. Zaehler-Persistenz auf einem
+  NEUEN, projektweiten Singleton-Root `"SASR Entity Registry"`
+  (`EntityIdRegistry::kRegistryRootName`, Marker `SASR.CollectionType == "EntityIdRegistry"`,
+  gefunden unter `m_app->dbRootObject()`s direkten Kindern -- exakt das S2-"Working Frames"-Muster).
+  **Warum ein NEUER Root statt Wiederverwendung von "Working Frames":** beide Plugin-Haelften
+  (Reiter 1 `SeededPlanePlugin`, Reiter 2 `qPlaneRelations`) muessen aus DEMSELBEN Zaehler
+  vergeben (projektweite Eindeutigkeit ueber BEIDE Reiter hinweg) -- eine dedizierte, klar
+  benannte Registry vermeidet die konzeptionelle Vermischung "Working Frames" (S2, rein Reiter-2)
+  mit einer reiter-uebergreifenden Zaehler-Ressource. Da `SeededPlanePlugin` und `qPlaneRelations`
+  getrennte Klassen sind (nur auf Plugin-DLL-Ebene vereint, s. AGENTS.md), gibt es ohnehin KEINE
+  gemeinsame CC-gebundene Implementierung ohne neue Kopplung -- die reine Zaehler-Arithmetik ist
+  daher in ein eigenes CC-/Qt-freies Modul geschnitten (`EntityIdRegistry.h/.cpp`, testbar in
+  `qPlaneRelationsTests`), die CC-gebundene "Root finden/anlegen, Metadaten lesen/schreiben"-Glue
+  ist in JEDER der beiden Klassen ein eigenes, aber identisches (gleiche Konstanten) Methodentrio
+  `findOrCreateEntityIdRegistryRoot()`/`allocateEntityId()`/`ensureEntityId()`.
+- **`ensureEntityId(entity)`:** liest eine vorhandene `SASR.EntityId` oder vergibt/schreibt eine
+  frische (Backfill) -- so bekommt auch eine Facette, die R20 noch nicht kannte (aelteres Projekt,
+  oder eine fremde Quelle wie qRANSAC_SD/geladenes `ccFacet`), beim naechsten Kontakt mit dieser
+  Plugin-Logik eine gueltige Id, ohne bestehende Ids neu zu vergeben.
+- **Supersession (Trim/Regularize):** `createTrimmedFacetEntity()`/`createRegularizedFacetEntity()`
+  vergeben der Nachfolger-Entity eine FRISCHE `SASR.EntityId` (`allocateEntityId()`) und schreiben
+  `SASR.SupersedesId` = `ensureEntityId(sourceEntity)` (Vorgaenger-Id, ggf. nachtraeglich vergeben).
+  Reiter 1 (Refits) hat KEIN Supersession-Konzept (kein Hide+Tag-Mechanismus wie in Reiter 2 --
+  jeder Refit ersetzt die Entity komplett) -- dort daher IMMER eine frische Id, NIE ein
+  `SASR.SupersedesId` (dokumentierte Luecke, s. `docs/metadataKeys.md`).
+- **Kanten:** `SASR.Edge.FacetIdA`/`B` in `createEdgeEntity()` (via `ensureEntityId()` auf
+  `entityA`/`entityB`) -- automatisch an ALLEN Erzeugungs-/Pflegestellen mit dabei, da jede Kante
+  durch diese eine Funktion laeuft (`createOrUpdatePairEdge()`, `maintainAffectedEdges()`).
+- **Corners:** Signaturaenderung `createCornerEntity(corner, nameA, nameB, nameC)` ->
+  `createCornerEntity(corner, entityA, entityB, entityC)` (einziger Aufrufer angepasst) --
+  schreibt zusaetzlich `SASR.Corner.FacetIdA/B/C`. Kein `SASR.Corner.EdgeIds`: Kanten werden bei
+  jeder Pflege geloescht+neu erzeugt (`maintainAffectedEdges()`), eine "Kanten-Identitaet" ueber
+  diese Neuerzeugungen hinweg waere ohne downstream-Nutzen gewesen -- das Facet-Id-Tripel
+  identifiziert die Ecke bereits eindeutig genug fuer X0/qFloorPlan.
+- **Wiedererkennung nach Reload (Umsetzung, kein Scope-Creep):** `resolveUniqueIdWithRedirects()`
+  bleibt der PRIMAERE (Session-lokale, schnelle) Pfad, unveraendert. NEU: `resolveStableEntityId()`
+  als FALLBACK, wenn die UID-Aufloesung scheitert -- sucht `SASR.Edge.FacetIdA/B` gegen die aktuell
+  gesammelten Facetten' `SASR.EntityId`. Eingebaut in `resolveEdgeRelation()` (genutzt von
+  `collectResolvedEdgeRelations()` -> `computeAndBuildResults()`/`rebuildCornersFromExistingEdges()`/
+  `onExportDxfRequested()`) UND direkt in `maintainAffectedEdges()` (das denselben Rohmechanismus
+  dupliziert nutzt). Bewusst KEIN automatischer Re-Sync beim Dialog-Oeffnen -- der Fallback greift
+  beim NAECHSTEN bereits bestehenden Trigger (Compute Relations/Trim/Close Corner), das ist exakt
+  der in P22 erlaubte minimale Umfang ("nur Metadaten schreiben/lesen + Verifikations-Trace,
+  Integrationsrest als Ausbaustufe"). Trace-Ausgabe: `traceB27()`-Zeilen in
+  `computeAndBuildResults()`, `rebuildCornersFromExistingEdges()` und `maintainAffectedEdges()`
+  melden, wie viele Kanten NUR ueber den Fallback aufgeloest werden konnten.
+
+### Umsetzung (Datei:Zeile)
+
+- **Neu:** `TrimRelations/include/EntityIdRegistry.h` + `src/EntityIdRegistry.cpp` -- CC-/Qt-frei,
+  reine Zaehler-Arithmetik (`EntityIdRegistry::allocate()`) + gemeinsame Key-/Namens-Konstanten.
+  6 neue Unit-Tests `TrimRelations/tests/test_entity_id_registry.cpp`.
+- `TrimRelations/include/qPlaneRelations.h`: neue Methoden `findOrCreateEntityIdRegistryRoot()`/
+  `allocateEntityId()`/`ensureEntityId()`; `createEdgeEntity()`/`createCornerEntity()` nicht mehr
+  `const` (schreiben jetzt Metadaten auf ihre Quell-Entities); `createCornerEntity()`-Signatur
+  Namen->Entities; `resolveEdgeRelation()` neuer optionaler `bool* usedStableIdFallback`-Parameter;
+  `collectResolvedEdgeRelations()` neuer optionaler `int* stableIdFallbackCount`-Parameter.
+- `TrimRelations/src/qPlaneRelations.cpp`: `findOrCreateEntityIdRegistryRoot()`/`allocateEntityId()`/
+  `ensureEntityId()` (nach `findOrCreateWorkingFramesRoot()`, gleiches Muster); `readEntityId()`/
+  `resolveStableEntityId()` als neue freie Funktionen im anonymen Namespace (neben
+  `resolveUniqueIdWithRedirects()`); `createEdgeEntity()` (Zeile ~1276) schreibt
+  `SASR.Edge.FacetIdA/B`; `createCornerEntity()` (Zeile ~1333) nimmt Entities statt Namen, schreibt
+  `SASR.Corner.FacetIdA/B/C`; `createTrimmedFacetEntity()` (Zeile ~1383) und
+  `createRegularizedFacetEntity()` (Zeile ~1518) schreiben `SASR.EntityId`/`SASR.SupersedesId`;
+  `resolveEdgeRelation()` (Zeile ~3117) und `maintainAffectedEdges()` (Zeile ~3237) mit dem R20-
+  Fallback + Trace; `computeAndBuildResults()`/`rebuildCornersFromExistingEdges()` mit
+  Fallback-Zaehlung + Trace-Ausgabe.
+- `SeededPlanes/include/SeededPlanePlugin.h` + `src/SeededPlanePlugin.cpp`: eigenes, identisches
+  Methodentrio `findOrCreateEntityIdRegistryRoot()`/`allocateEntityId()`/`ensureEntityId()` (gleiche
+  `EntityIdRegistry.h`-Konstanten wie `qPlaneRelations`); `applyPlaneMetadata()`
+  (Zeile ~2022) schreibt `SASR.EntityId` = `allocateEntityId()` (IMMER frisch, s. o.).
+- **Neu:** `docs/metadataKeys.md` -- vollstaendige Key-Tabelle (bestehend + neu).
+
+### Build-/Test-Nachweis (2026-07-20)
+
+`cmake --build CloudCompare-build --config Release --parallel` gruen (keine Fehler). Test-Ergebnisse:
+
+- `SeededPlanePluginTests.exe`: **26/26** (unveraendert).
+- `qPlaneRelationsTests.exe`: **108/108** (102 bestehend + 6 neue `EntityIdRegistry`-Tests:
+  Erstvergabe, Fortsetzung vom persistierten Zaehler, sequentielle Eindeutigkeit/Monotonie,
+  Clamping bei 0/negativem Input, Reinheit/Wiederholbarkeit).
+- `EvaluationEngineTests.exe`: **15/15** (unveraendert).
+
+`tasklist`-Check vor Install: keine laufende `CloudCompare.exe` (beide Male sauber). `cmake --install
+CloudCompare-build --config Release` erfolgreich. Stale-DLL-Check:
+`CloudCompare-install/CloudCompare/plugins/` enthaelt genau EINE `qSemiAutoRecon.dll`, kein
+`SeededPlanePlugin.dll`/`qPlaneRelations.dll`.
+
+### Manuelle Pruefung (R20)
+
+1. Szene mit >= 3 Facetten, "Compute Relations" + Pick & Trim + Close Corner ausfuehren ->
+   Properties-Panel "Meta data" zeigt auf jeder Facette `SASR.EntityId`; auf jeder Kante
+   `SASR.Edge.FacetIdA`/`FacetIdB`; auf jedem Corner-Marker `SASR.Corner.FacetIdA/B/C`. Fehlschlag:
+   einer der Keys fehlt oder ist 0/leer.
+2. Projekt als `.bin` speichern, qCC neu starten, laden -> dieselben `SASR.EntityId`-Werte auf
+   denselben Facetten vorhanden (Namen/Position identifizieren die Facette wieder); die von Kanten/
+   Corners referenzierten `SASR.Edge.FacetIdA/B`/`SASR.Corner.FacetIdA/B/C` existieren paarweise/
+   dreifach als `SASR.EntityId` auf noch vorhandenen Facetten (keine Waisen). Fehlschlag: Ids
+   haben sich veraendert, oder eine Referenz zeigt ins Leere.
+3. **Reload + Compute Relations (Kernszenario):** nach Schritt 2 "Compute Relations" erneut
+   klicken -> Ecken/Kanten werden korrekt wiederhergestellt (keine "N interactive edge(s)
+   skipped"-Meldung fuer Kanten, deren beide Facetten weiterhin existieren). Bei aktiviertem
+   `qPlaneRelations_trace.ON`-Marker (AGENTS.md-Trace-Konvention) zeigt das Trace-Log eine Zeile
+   "R20: N edge(s) ... resolved via the SASR.EntityId fallback" mit N > 0. Fehlschlag: Kanten
+   bleiben nach dem Reload dauerhaft unaufgeloest/verschwinden aus der Ecken-Berechnung.
+4. Trim NACH dem Reload: Nachfolger-Facette hat eine NEUE `SASR.EntityId` + `SASR.SupersedesId`
+   des Vorgaengers (dessen `SASR.EntityId` unveraendert). Fehlschlag: `SASR.SupersedesId` fehlt
+   oder referenziert eine falsche/nicht existente Id.
+5. Undo/Redo eines Trims: `SASR.EntityId`/`SASR.SupersedesId` bleiben auf allen beteiligten
+   Entities unveraendert (kein doppelter Id-Vergabe-Sprung) -- der globale Zaehler
+   (`SASR.NextEntityId` auf dem "SASR Entity Registry"-Root) darf dabei Luecken haben (bereits
+   waehrend eines einzelnen Refits/Trims vergebene, dann verworfene Ids). Fehlschlag: eine Id
+   taucht doppelt auf zwei verschiedenen gleichzeitig existierenden Entities auf.
+6. Regressions-Smoke Reiter 2: Compute/Trim/Close Corner/Regularize/Export (DXF+CSV)
+   unveraendert funktionsfaehig, keine neuen Fehlermeldungen. Reiter 1: Seed setzen/fitten/Keep
+   Results unveraendert funktionsfaehig.
+
+### Bewusste Luecken/Ausbaustufen
+
+Siehe `docs/metadataKeys.md`, Abschnitt "Bekannte Luecken/Ausbaustufen" (kein automatischer
+Re-Sync beim Dialog-Oeffnen; kein `SASR.SupersedesId`-Aequivalent fuer Reiter-1-Refits; Zaehler-
+Luecken akzeptiert; manuelles Loeschen des Registry-Roots dokumentiert statt verhindert; Holes
+bleiben Laufzeit-UID-basiert).

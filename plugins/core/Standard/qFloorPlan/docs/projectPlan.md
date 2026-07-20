@@ -26,13 +26,20 @@ Kern-Deliverable im Bestandsaufmaß.
   S2-Boden (Z=0 des aktiven Frames); Export läuft im Arbeits-KS.
 - **X3 DXF-Durchreiche** (qCadExport) laut Roadmap-Reihenfolge vor G2 — der
   Grundriss-Export nutzt die R13/X3-Schicht. G1 kann davor beginnen.
-- **HARTE VORAUSSETZUNG (Review-Befund 2026-07-20): R20 — Topologie-Persistenz.** Die
+- **HARTE VORAUSSETZUNG (Review-Befund 2026-07-20): R20 — Topologie-Persistenz.** ~~Die
   Corner-/Kanten-Topologie aus qSemiAutoRecon (T-Stöße, L-Ecken, Kante↔Facet-Paare) muss
   .bin-fest als Metadaten-Konvention vorliegen, BEVOR G1/G2 startet — heute existiert sie
-  nur zur Laufzeit, und UIDs überleben den Reload nicht (V82). Spezifiziert als
-  `qSemiAutoRecon/docs/prompts/P22-r20-topologie-persistenz.md`; die Key-Referenz entsteht
-  in `qSemiAutoRecon/docs/metadataKeys.md`. G-Sessions lesen die Topologie ausschließlich
-  über diese Keys, nicht per Link.
+  nur zur Laufzeit, und UIDs überleben den Reload nicht (V82).~~ **Erledigt (2026-07-20,
+  P22-Session):** Auftrag war `qSemiAutoRecon/docs/prompts/P22-r20-topologie-persistenz.md`;
+  die Key-Referenz liegt vor in `qSemiAutoRecon/docs/metadataKeys.md` (Pfade verifiziert,
+  beide relativ zu `plugins/core/Standard/`). Stabile Facet-Identität `SASR.EntityId`
+  (+ `SASR.SupersedesId` bei Trim/Regularize) sowie `SASR.Edge.FacetIdA/B`/
+  `SASR.Corner.FacetIdA/B/C` sind implementiert und .bin-fest; Corner-Typ (T-Stoß vs. volle
+  Ecke) war bereits vorher .bin-fest (`PlaneRelations.EdgeCount`, kein neuer Key nötig).
+  G-Sessions lesen die Topologie ausschließlich über diese Keys, nicht per Link. Bekannte
+  Lücken (kein automatischer Re-Sync beim Dialog-Öffnen, kein Refit-Lineage in Reiter 1,
+  s. `metadataKeys.md`) sind für G1/G2 unkritisch, da G-Sessions ohnehin `.bin`-Dateien lesen,
+  nachdem qSemiAutoRecon "Compute Relations" zuletzt gelaufen ist.
 
 ## 3. Task-Backlog
 
